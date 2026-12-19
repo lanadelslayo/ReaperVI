@@ -1,0 +1,132 @@
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub hotkey_vk: i32,
+    pub hover_clearance_m: f32,
+    pub patrol_radius_m: f32,
+    pub patrol_speed_mps: f32,
+    pub beam_interval_s: f32,
+    pub beam_enabled: bool,
+    pub target_player: bool,
+    pub storm_weather: bool,
+    pub show_blip: bool,
+    pub show_hud: bool,
+    pub audio_volume: f32,
+    pub follow_player_district: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            hotkey_vk: 0x77, // F8
+            hover_clearance_m: 0.0,
+            patrol_radius_m: 320.0,
+            patrol_speed_mps: 2.4,
+            beam_interval_s: 20.0,
+            beam_enabled: true,
+            target_player: true,
+            storm_weather: true,
+            show_blip: true,
+            show_hud: true,
+            audio_volume: 1.0,
+            follow_player_district: true,
+        }
+    }
+}
+
+static CFG_PATH: OnceLock<PathBuf> = OnceLock::new();
+static CFG: OnceLock<Mutex<Config>> = OnceLock::new();
+
+fn slot() -> &'static Mutex<Config> {
+    CFG.get_or_init(|| Mutex::new(Config::default()))
+}
+
+pub fn current() -> Config {
+    slot().lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+pub fn update<F: FnOnce(&mut Config)>(f: F) {
+    let mut g = slot().lock().unwrap_or_else(|e| e.into_inner());
+    f(&mut g);
+}
+
+pub fn load_or_create(dir: &Path) -> Config {
+    let path = dir.join("ReaperVI.ini");
+    let _ = CFG_PATH.set(path.clone());
+    let mut cfg = Config::default();
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        for raw in text.lines() {
+            let line = raw.split('#').next().unwrap_or("").trim();
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let k = k.trim();
+            let v = v.trim();
+            match k {
+                "hotkey_vk" => {
+                    if let Some(hex) = v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
+                        if let Ok(n) = i32::from_str_radix(hex, 16) {
+                            cfg.hotkey_vk = n;
+                        }
+                    } else if let Ok(n) = v.parse() {
+                        cfg.hotkey_vk = n;
+                    }
+                }
+                "hover_clearance_m" => if let Ok(n) = v.parse::<f32>() { cfg.hover_clearance_m = n.clamp(-15.0, 140.0); },
+                "patrol_radius_m" => if let Ok(n) = v.parse::<f32>() { cfg.patrol_radius_m = n.clamp(120.0, 800.0); },
+                "patrol_speed_mps" => if let Ok(n) = v.parse::<f32>() { cfg.patrol_speed_mps = n.clamp(0.6, 8.0); },
+                "beam_interval_s" => if let Ok(n) = v.parse::<f32>() { cfg.beam_interval_s = n.clamp(6.0, 60.0); },
+                "beam_enabled" => cfg.beam_enabled = v.eq_ignore_ascii_case("true") || v == "1",
+                "target_player" => cfg.target_player = v.eq_ignore_ascii_case("true") || v == "1",
+                "storm_weather" => cfg.storm_weather = v.eq_ignore_ascii_case("true") || v == "1",
+                "show_blip" => cfg.show_blip = v.eq_ignore_ascii_case("true") || v == "1",
+                "show_hud" => cfg.show_hud = v.eq_ignore_ascii_case("true") || v == "1",
+                "audio_volume" => if let Ok(n) = v.parse::<f32>() { cfg.audio_volume = n.clamp(0.0, 2.5); },
+                "follow_player_district" => cfg.follow_player_district = v.eq_ignore_ascii_case("true") || v == "1",
+                _ => {}
+            }
+        }
+    } else {
+        save_to(&path, &cfg);
+    }
+    *slot().lock().unwrap_or_else(|e| e.into_inner()) = cfg.clone();
+    cfg
+}
+
+pub fn save() {
+    let cfg = current();
+    if let Some(p) = CFG_PATH.get() {
+        save_to(p, &cfg);
+    }
+}
+
+fn save_to(path: &Path, c: &Config) {
+    let content = format!(
+        "# ReaperVI configuration\n\
+hotkey_vk = {:#x}\n\
+hover_clearance_m = {:.1}\n\
+patrol_radius_m = {:.1}\n\
+patrol_speed_mps = {:.1}\n\
+beam_interval_s = {:.1}\n\
+beam_enabled = {}\n\
+target_player = {}\n\
+storm_weather = {}\n\
+show_blip = {}\n\
+show_hud = {}\n\
+audio_volume = {:.2}\n\
+follow_player_district = {}\n",
+        c.hotkey_vk,
+        c.hover_clearance_m,
+        c.patrol_radius_m,
+        c.patrol_speed_mps,
+        c.beam_interval_s,
+        c.beam_enabled,
+        c.target_player,
+        c.storm_weather,
+        c.show_blip,
+        c.show_hud,
+        c.audio_volume,
+        c.follow_player_district,
+    );
+    let _ = std::fs::write(path, content);
+}
