@@ -1,0 +1,501 @@
+#![allow(dead_code)]
+//! Binary-verified GTA VI 1.0.2.1 native wrappers (cross-checked against
+//! `VISE/plugins/vise-menu/src/natives.hpp` and `profiles/natives.1.0.2.1.json`).
+
+use crate::vise_abi::{HostPtr, ViseNativeCtxV1};
+
+pub type Entity = [u64; 2];
+
+#[inline]
+pub fn handle_valid(h: Entity) -> bool {
+    h[0] != 0 || h[1] != 0
+}
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Default)]
+pub struct AlignedVec3 {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub w: f32,
+}
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Default)]
+pub struct AlignedHandle {
+    pub lo: u64,
+    pub hi: u64,
+}
+
+pub mod hash {
+    pub const PLAYER_PED_ID: u64 = 0x6471_F11F_F69D_8A77;
+    pub const DOES_ENTITY_EXIST: u64 = 0xD1F0_E988_2BD4_2914;
+    pub const GET_ENTITY_COORDS: u64 = 0x6C66_0BB2_5792_A0F9;
+    pub const GET_ENTITY_HEADING: u64 = 0x91D0_AAF8_3DCF_226A;
+    pub const GET_ENTITY_MODEL: u64 = 0x6DEF_2C9A_2589_560C;
+    pub const SET_ENTITY_COORDS_NO_OFFSET: u64 = 0x53E2_5C7A_DC65_CCAE;
+    pub const SET_ENTITY_ROTATION: u64 = 0x0121_BBE1_6337_CEB2;
+    pub const SET_ENTITY_COLLISION: u64 = 0xF6BA_C473_0990_7DF6;
+    pub const SET_ENTITY_COMPLETELY_DISABLE_COL: u64 = 0xB7EC_78A5_1FA7_F137;
+    pub const FREEZE_ENTITY_POSITION: u64 = 0x294E_68AB_8261_0485;
+    pub const SET_ENTITY_VISIBLE: u64 = 0x37B2_7ED0_E86B_4B03;
+    pub const SET_ENTITY_VISIBLE_REAL: u64 = 0x7CD0_27BC_1586_0A21;
+    pub const SET_ENTITY_ALPHA: u64 = 0xE261_8458_F208_96D4;
+    pub const RESET_ENTITY_ALPHA: u64 = 0xB886_2654_8BB4_610B;
+    pub const SET_ENTITY_LOD_DIST: u64 = 0x5837_8840_A04B_F80F;
+    pub const SET_ENTITY_AS_MISSION_ENTITY: u64 = 0xF7D1_A791_23E6_3D77;
+
+    pub const DELETE_OBJECT: u64 = 0x78DD_3D9C_6CE6_EBD9;
+    pub const GET_CLOSEST_OBJECT_OF_TYPE: u64 = 0xB6C9_BC96_1EBC_05DD;
+
+    pub const IS_MODEL_VALID: u64 = 0xF848_F103_C6D3_7271;
+    pub const REQUEST_MODEL: u64 = 0x9DB9_03CF_05D7_01C5;
+    pub const HAS_MODEL_LOADED: u64 = 0x622A_2E49_ED7C_4747;
+    pub const REQUEST_COLLISION_AT_COORD: u64 = 0x9D5F_CC36_F5C8_DF0E;
+
+    pub const GET_GAMEPLAY_CAM_COORD: u64 = 0xF467_A691_A6AC_DFDF;
+    pub const GET_GAMEPLAY_CAM_ROT: u64 = 0xA7D6_A859_FDAD_2D4A;
+    pub const GET_FINAL_RENDERED_CAM_COORD: u64 = 0x13D4_BE90_ACAD_1FDA;
+    pub const GET_SCREEN_COORD_FROM_WORLD_COORD: u64 = 0x3374_F139_34AF_2850;
+    pub const SHAKE_GAMEPLAY_CAM: u64 = 0xAFAD_FAD6_264C_E4B9;
+
+    pub const GET_GROUND_Z_AND_NORMAL: u64 = 0x9CE6_1954_D5D6_3565;
+    pub const PATH_GET_APPROX_HEIGHT_FOR_POINT: u64 = 0x1275_4704_D63D_B404;
+    pub const START_EXPENSIVE_SYNC_LOS_PROBE: u64 = 0x5CE1_AA79_C886_F927;
+    pub const GET_SHAPE_TEST_RESULT: u64 = 0xAEF7_04E2_1217_5383;
+
+    pub const ADD_EXPLOSION: u64 = 0x6256_DACF_8290_A709;
+    pub const START_SCRIPT_FIRE: u64 = 0xFBAF_C777_947C_9E81;
+    pub const DRAW_LIGHT_WITH_RANGE: u64 = 0xF206_D80B_2D26_1FB3;
+
+    pub const SET_CURR_WEATHER_STATE: u64 = 0x5E21_92A2_05C1_C357;
+    pub const SET_WEATHER_TYPE_FROZEN: u64 = 0x247E_EB50_28B5_3208;
+    pub const FORCE_LIGHTNING_FLASH: u64 = 0xAEF0_5F7F_C962_4A4D;
+    pub const FORCE_LIGHTNING_STRIKE_AT_COORDS: u64 = 0x2E86_A683_986B_CAC8;
+
+    pub const BLIP_ADD_FOR_COORDS: u64 = 0x0969_2FFD_AAB2_62AC;
+    pub const SET_BLIP_COORDS: u64 = 0x1DC2_B631_B009_8B0A;
+    pub const BLIP_OVERRIDE_COLOUR: u64 = 0xB812_2E32_2D15_FD34;
+    pub const REMOVE_BLIP: u64 = 0xB855_5AB5_0D3C_3625;
+}
+
+pub const fn joaat32(s: &str) -> u32 {
+    let bytes = s.as_bytes();
+    let mut h: u32 = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let mut c = bytes[i];
+        if c >= b'A' && c <= b'Z' {
+            c += b'a' - b'A';
+        }
+        h = h.wrapping_add(c as u32);
+        h = h.wrapping_add(h << 10);
+        h ^= h >> 6;
+        i += 1;
+    }
+    h = h.wrapping_add(h << 3);
+    h ^= h >> 11;
+    h = h.wrapping_add(h << 15);
+    h
+}
+
+pub const SHAKE_JOLT: u32 = joaat32("JOLT_SHAKE");
+pub const BLIP_STYLE_DEBUG_PINK: u32 = 0x9A7F_B0BF;
+pub const COLOR_RED: u32 = 0x333F_C632;
+
+pub fn player_ped_id(host: HostPtr) -> Option<Entity> {
+    let mut c = ViseNativeCtxV1::new();
+    if host.call_native(hash::PLAYER_PED_ID, &mut c) {
+        let h = c.ret_handle();
+        if handle_valid(h) { return Some(h); }
+    }
+    None
+}
+
+pub fn does_entity_exist(host: HostPtr, e: Entity) -> bool {
+    if !handle_valid(e) { return false; }
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    host.call_native(hash::DOES_ENTITY_EXIST, &mut c) && c.ret_bool()
+}
+
+pub fn get_entity_coords(host: HostPtr, e: Entity) -> Option<[f32; 3]> {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    c.push_bool(true);
+    if host.call_native(hash::GET_ENTITY_COORDS, &mut c) {
+        let v = c.ret_vec3();
+        if v[0].is_finite() && v[1].is_finite() && v[2].is_finite() {
+            return Some(v);
+        }
+    }
+    None
+}
+
+pub fn get_entity_heading(host: HostPtr, e: Entity) -> f32 {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    if host.call_native(hash::GET_ENTITY_HEADING, &mut c) {
+        let v = c.ret_f32();
+        if v.is_finite() { return v; }
+    }
+    0.0
+}
+
+pub fn get_entity_model(host: HostPtr, e: Entity) -> u64 {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    if host.call_native(hash::GET_ENTITY_MODEL, &mut c) { c.returns[0] } else { 0 }
+}
+
+pub fn is_model_valid(host: HostPtr, model: u64) -> bool {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u64(model);
+    host.call_native(hash::IS_MODEL_VALID, &mut c) && c.ret_bool()
+}
+
+pub fn request_model(host: HostPtr, model: u64) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u64(model);
+    let _ = host.call_native(hash::REQUEST_MODEL, &mut c);
+}
+
+pub fn has_model_loaded(host: HostPtr, model: u64) -> bool {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u64(model);
+    host.call_native(hash::HAS_MODEL_LOADED, &mut c) && c.ret_bool()
+}
+
+pub fn vise_create_object(host: HostPtr, create_obj_hash: u64, model: u64, pos: [f32; 3]) -> i32 {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u64(model);
+    c.push_vec3(pos);
+    c.push_bool(false);
+    if host.call_native(create_obj_hash, &mut c) { c.ret_i32() } else { 0 }
+}
+
+pub fn get_closest_object_of_type(host: HostPtr, pos: [f32; 3], radius: f32, model: u64, mission: bool) -> Option<Entity> {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_vec3(pos);
+    c.push_f32(radius);
+    c.push_u64(model);
+    c.push_u64(0); // mandatory unread padding cell
+    c.push_bool(mission);
+    if host.call_native(hash::GET_CLOSEST_OBJECT_OF_TYPE, &mut c) {
+        let h = c.ret_handle();
+        if handle_valid(h) { return Some(h); }
+    }
+    None
+}
+
+pub fn delete_object(host: HostPtr, e: Entity) {
+    if !handle_valid(e) { return; }
+    let mut aligned = AlignedHandle { lo: e[0], hi: e[1] };
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u64((&mut aligned as *mut AlignedHandle) as usize as u64);
+    let _ = host.call_native(hash::DELETE_OBJECT, &mut c);
+}
+
+pub fn set_entity_as_mission_entity(host: HostPtr, e: Entity) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    c.push_bool(true);
+    c.push_bool(true);
+    let _ = host.call_native(hash::SET_ENTITY_AS_MISSION_ENTITY, &mut c);
+}
+
+pub fn set_entity_coords_no_offset(host: HostPtr, e: Entity, pos: [f32; 3]) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    c.push_vec3(pos);
+    c.push_bool(false);
+    c.push_bool(false);
+    c.push_bool(false);
+    c.push_f32(0.0);
+    let _ = host.call_native(hash::SET_ENTITY_COORDS_NO_OFFSET, &mut c);
+}
+
+/// Rotation is in RADIANS in GTA VI 1.0.2.1 (order 2 = ZXY/YXZ standard).
+pub fn set_entity_rotation_rad(host: HostPtr, e: Entity, rot: [f32; 3]) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    c.push_vec3(rot);
+    c.push_i32(2);
+    c.push_bool(true);
+    let _ = host.call_native(hash::SET_ENTITY_ROTATION, &mut c);
+}
+
+pub fn freeze_entity_position(host: HostPtr, e: Entity, frozen: bool) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    c.push_bool(frozen);
+    let _ = host.call_native(hash::FREEZE_ENTITY_POSITION, &mut c);
+}
+
+pub fn disable_entity_collision(host: HostPtr, e: Entity) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    c.push_bool(false);
+    c.push_bool(false);
+    c.push_bool(false);
+    let _ = host.call_native(hash::SET_ENTITY_COLLISION, &mut c);
+    let mut c2 = ViseNativeCtxV1::new();
+    c2.push_handle(e);
+    c2.push_bool(false);
+    c2.push_bool(false);
+    let _ = host.call_native(hash::SET_ENTITY_COMPLETELY_DISABLE_COL, &mut c2);
+}
+
+/// Safe GTA VI 1.0.2.1 visibility toggle (matching VISE `set_entity_visibility_safe`):
+/// hides via `SET_ENTITY_ALPHA(0)` so component visibility flags stay intact, and restores
+/// via `RESET_ENTITY_ALPHA` + `SET_ENTITY_VISIBLE(true)` + `SET_ENTITY_VISIBLE_REAL(true, true)`.
+pub fn set_entity_visible(host: HostPtr, e: Entity, visible: bool) {
+    if !visible {
+        let mut c = ViseNativeCtxV1::new();
+        c.push_handle(e);
+        c.push_i32(0);
+        c.push_bool(false);
+        let _ = host.call_native(hash::SET_ENTITY_ALPHA, &mut c);
+    } else {
+        let mut c0 = ViseNativeCtxV1::new();
+        c0.push_handle(e);
+        let _ = host.call_native(hash::RESET_ENTITY_ALPHA, &mut c0);
+
+        let mut c1 = ViseNativeCtxV1::new();
+        c1.push_handle(e);
+        c1.push_bool(true);
+        let _ = host.call_native(hash::SET_ENTITY_VISIBLE, &mut c1);
+
+        let mut c2 = ViseNativeCtxV1::new();
+        c2.push_handle(e);
+        c2.push_bool(true);
+        c2.push_bool(true);
+        let _ = host.call_native(hash::SET_ENTITY_VISIBLE_REAL, &mut c2);
+    }
+}
+
+pub fn set_entity_lod_dist(host: HostPtr, e: Entity, dist: i32) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    c.push_i32(dist);
+    let _ = host.call_native(hash::SET_ENTITY_LOD_DIST, &mut c);
+}
+
+pub fn request_collision_at_coord(host: HostPtr, pos: [f32; 3]) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_vec3(pos);
+    let _ = host.call_native(hash::REQUEST_COLLISION_AT_COORD, &mut c);
+}
+
+pub fn get_ground_z(host: HostPtr, x: f32, y: f32, hint_z: f32) -> f32 {
+    // First ask the street/road nav height so tall building rooftops do not pull Sovereign into the sky.
+    let mut approx_z: Option<f32> = None;
+    let mut c_approx = ViseNativeCtxV1::new();
+    c_approx.push_f32(x);
+    c_approx.push_f32(y);
+    if host.call_native(hash::PATH_GET_APPROX_HEIGHT_FOR_POINT, &mut c_approx) {
+        let az = c_approx.ret_f32();
+        if az.is_finite() && az > -80.0 && az < 1200.0 {
+            approx_z = Some(az);
+        }
+    }
+
+    let base_hint = approx_z.unwrap_or(hint_z);
+    for &probe in &[base_hint + 14.0, base_hint + 35.0, hint_z + 25.0] {
+        let mut gz: f32 = 0.0;
+        let mut norm = AlignedVec3::default();
+        let mut c = ViseNativeCtxV1::new();
+        c.push_vec3([x, y, probe]);
+        c.push_u64((&mut gz as *mut f32) as usize as u64);
+        c.push_u64((&mut norm as *mut AlignedVec3) as usize as u64);
+        if host.call_native(hash::GET_GROUND_Z_AND_NORMAL, &mut c)
+            && c.ret_bool()
+            && gz.is_finite()
+            && gz > -80.0
+            && gz < 1200.0
+        {
+            // Reject rooftop hits sitting high above street level
+            if let Some(az) = approx_z {
+                if (gz - az) > 10.0 {
+                    continue;
+                }
+            }
+            return gz;
+        }
+    }
+    approx_z.unwrap_or(hint_z)
+}
+
+pub fn probe_los(host: HostPtr, from: [f32; 3], to: [f32; 3], ignore: Entity) -> Option<[f32; 3]> {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_vec3(from);
+    c.push_vec3(to);
+    c.push_i32(1 | 2 | 4 | 8 | 16); // world + vehicles + peds + ragdolls + objects
+    c.push_handle(ignore);
+    c.push_i32(7);
+    if !host.call_native(hash::START_EXPENSIVE_SYNC_LOS_PROBE, &mut c) {
+        return None;
+    }
+    let sh = c.ret_i32();
+    if sh == 0 { return None; }
+    let mut did_hit: i32 = 0;
+    let mut hit_pos = AlignedVec3::default();
+    let mut hit_norm = AlignedVec3::default();
+    let mut hit_ent = AlignedHandle::default();
+    let mut c2 = ViseNativeCtxV1::new();
+    c2.push_i32(sh);
+    c2.push_u64((&mut did_hit as *mut i32) as usize as u64);
+    c2.push_u64((&mut hit_pos as *mut AlignedVec3) as usize as u64);
+    c2.push_u64((&mut hit_norm as *mut AlignedVec3) as usize as u64);
+    c2.push_u64((&mut hit_ent as *mut AlignedHandle) as usize as u64);
+    c2.push_bool(false);
+    if host.call_native(hash::GET_SHAPE_TEST_RESULT, &mut c2) && c2.ret_i32() == 2 && did_hit != 0 {
+        if hit_pos.x.is_finite() && hit_pos.y.is_finite() && hit_pos.z.is_finite() {
+            return Some([hit_pos.x, hit_pos.y, hit_pos.z]);
+        }
+    }
+    None
+}
+
+pub fn add_explosion(host: HostPtr, pos: [f32; 3], exp_type: i32, scale: f32, cam_shake: f32) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_vec3(pos);
+    c.push_i32(exp_type);
+    c.push_f32(scale);
+    c.push_bool(true);  // audible
+    c.push_bool(false); // visible
+    c.push_f32(cam_shake);
+    let _ = host.call_native(hash::ADD_EXPLOSION, &mut c);
+}
+
+pub fn start_script_fire(host: HostPtr, pos: [f32; 3]) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_vec3(pos);
+    c.push_f32(20.0);
+    c.push_u64(0);
+    c.push_f32(1.0);
+    c.push_i32(0);
+    let _ = host.call_native(hash::START_SCRIPT_FIRE, &mut c);
+}
+
+pub fn draw_light(host: HostPtr, pos: [f32; 3], r: i32, g: i32, b: i32, range: f32, intensity: f32) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_vec3(pos);
+    c.push_i32(r);
+    c.push_i32(g);
+    c.push_i32(b);
+    c.push_f32(range);
+    c.push_f32(intensity);
+    let _ = host.call_native(hash::DRAW_LIGHT_WITH_RANGE, &mut c);
+}
+
+pub fn shake_gameplay_cam(host: HostPtr, amp: f32) {
+    if amp <= 0.01 { return; }
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u32(SHAKE_JOLT);
+    c.push_f32(amp.min(3.5));
+    let _ = host.call_native(hash::SHAKE_GAMEPLAY_CAM, &mut c);
+}
+
+pub fn get_gameplay_cam_coord(host: HostPtr) -> Option<[f32; 3]> {
+    let mut c = ViseNativeCtxV1::new();
+    if host.call_native(hash::GET_FINAL_RENDERED_CAM_COORD, &mut c) {
+        let v = c.ret_vec3();
+        if v[0].is_finite() && v[1].is_finite() && v[2].is_finite() { return Some(v); }
+    }
+    let mut c2 = ViseNativeCtxV1::new();
+    if host.call_native(hash::GET_GAMEPLAY_CAM_COORD, &mut c2) {
+        let v = c2.ret_vec3();
+        if v[0].is_finite() && v[1].is_finite() && v[2].is_finite() { return Some(v); }
+    }
+    None
+}
+
+/// Projects a 3D world point to normalized `[0..1, 0..1]` screen coordinates using GTA VI's active render camera.
+pub fn world_to_screen(host: HostPtr, pos: [f32; 3]) -> Option<[f32; 2]> {
+    let mut sx: f32 = 0.0;
+    let mut sy: f32 = 0.0;
+    let mut c = ViseNativeCtxV1::new();
+    c.push_vec3(pos);
+    c.push_u64((&mut sx as *mut f32) as usize as u64);
+    c.push_u64((&mut sy as *mut f32) as usize as u64);
+    if host.call_native(hash::GET_SCREEN_COORD_FROM_WORLD_COORD, &mut c)
+        && c.ret_bool()
+        && sx.is_finite()
+        && sy.is_finite()
+    {
+        return Some([sx, sy]);
+    }
+    None
+}
+
+pub fn get_gameplay_cam_rot(host: HostPtr) -> Option<[f32; 3]> {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_i32(2);
+    if host.call_native(hash::GET_GAMEPLAY_CAM_ROT, &mut c) {
+        let v = c.ret_vec3();
+        if v[0].is_finite() && v[1].is_finite() && v[2].is_finite() { return Some(v); }
+    }
+    None
+}
+
+pub fn set_storm_weather(host: HostPtr, enable: bool) {
+    if enable {
+        let w = joaat32("am_thunder_storm");
+        let mut c = ViseNativeCtxV1::new();
+        c.push_u32(w);
+        c.push_u32(w);
+        c.push_f32(1.0);
+        c.push_bool(true);
+        let _ = host.call_native(hash::SET_CURR_WEATHER_STATE, &mut c);
+    } else {
+        let mut c = ViseNativeCtxV1::new();
+        c.push_bool(false);
+        let _ = host.call_native(hash::SET_WEATHER_TYPE_FROZEN, &mut c);
+    }
+}
+
+pub fn force_lightning_flash(host: HostPtr) {
+    let mut c = ViseNativeCtxV1::new();
+    let _ = host.call_native(hash::FORCE_LIGHTNING_FLASH, &mut c);
+}
+
+/// Verified GTA VI 1.0.2.1 (`v3 -> void`): triggers a real 3D storm lightning strike at world `pos`.
+pub fn force_lightning_strike_at_coords(host: HostPtr, pos: [f32; 3]) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_vec3(pos);
+    let _ = host.call_native(hash::FORCE_LIGHTNING_STRIKE_AT_COORDS, &mut c);
+}
+
+pub fn create_reaper_blip(host: HostPtr, pos: [f32; 3]) -> i32 {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u32(BLIP_STYLE_DEBUG_PINK);
+    c.push_vec3(pos);
+    if !host.call_native(hash::BLIP_ADD_FOR_COORDS, &mut c) {
+        return 0;
+    }
+    let blip = c.ret_i32();
+    if blip != 0 {
+        let mut c2 = ViseNativeCtxV1::new();
+        c2.push_i32(blip);
+        c2.push_bool(true);
+        c2.push_u32(COLOR_RED);
+        let _ = host.call_native(hash::BLIP_OVERRIDE_COLOUR, &mut c2);
+    }
+    blip
+}
+
+pub fn move_blip(host: HostPtr, blip: i32, pos: [f32; 3]) {
+    if blip == 0 { return; }
+    let mut c = ViseNativeCtxV1::new();
+    c.push_i32(blip);
+    c.push_vec3(pos);
+    let _ = host.call_native(hash::SET_BLIP_COORDS, &mut c);
+}
+
+pub fn remove_blip(host: HostPtr, mut blip: i32) {
+    if blip == 0 { return; }
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u64((&mut blip as *mut i32) as usize as u64);
+    let _ = host.call_native(hash::REMOVE_BLIP, &mut c);
+}

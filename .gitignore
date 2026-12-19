@@ -1,0 +1,29 @@
+# Rust build artifacts
+/target/
+*.dll
+*.asi
+*.pdb
+*.lib
+*.exp
+
+# Runtime logs & local config overrides
+*.log
+ReaperVI.ini
+
+# Extracted / baked game assets (NEVER commit Mass Effect 3 or GTA VI files!)
+src/reaper_anims.bin
+*.zdr
+*.ztyp
+*.dgtex
+*.psk
+*.psa
+*.wav
+*.png
+*.jpg
+*.dds
+
+# Python / OS / Editor
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

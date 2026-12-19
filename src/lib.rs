@@ -1,0 +1,173 @@
+//! ReaperVI — Mass Effect 3 Sovereign-class Reaper patrolling hazard for GTA VI (VISE ABI 1.2..1.7).
+
+mod anim;
+mod config;
+mod log;
+mod maptypes;
+mod natives;
+mod object_spawn;
+mod reaper;
+mod rig;
+mod ui;
+mod vise_abi;
+
+use std::ffi::c_void;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use windows_sys::Win32::Foundation::HINSTANCE;
+use windows_sys::Win32::System::LibraryLoader::{DisableThreadLibraryCalls, GetModuleFileNameW};
+use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
+
+use crate::vise_abi::{
+    HOST_ABI_1_2_SIZE, HostPtr, VISE_ABI_MAJOR, VISE_ABI_MIN_MINOR, VISE_ERR_ABI_MISMATCH,
+    VISE_ERR_ALREADY_REGISTERED, VISE_ERR_INVALID_ARG, VISE_OK, ViseHandle, ViseHostApiV1,
+    VisePluginInfoV1, ViseStrView,
+};
+
+static MODULE_HANDLE: AtomicUsize = AtomicUsize::new(0);
+
+const PLUGIN_NAME: &[u8] = b"ReaperVI";
+const PLUGIN_VERSION: &[u8] = env!("CARGO_PKG_VERSION").as_bytes();
+const PLUGIN_AUTHOR: &[u8] = b"ReaperVI";
+
+struct Session {
+    host: HostPtr,
+    tick: ViseHandle,
+    hud: ViseHandle,
+    ui: ViseHandle,
+    key: ViseHandle,
+}
+
+static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+
+fn resolve_plugin_dir(module: usize) -> PathBuf {
+    let mut buf = [0u16; 520];
+    let n = unsafe { GetModuleFileNameW(module as _, buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return PathBuf::from(".");
+    }
+    let path = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
+    let dir = path.parent().map(std::path::Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+    if dir.file_name().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case(".vise-hot")) {
+        if let Some(p) = dir.parent() {
+            return p.to_path_buf();
+        }
+    }
+    dir
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vise_plugin_init(
+    host: *const ViseHostApiV1,
+    info: *mut VisePluginInfoV1,
+) -> i32 {
+    if host.is_null() || info.is_null() {
+        return VISE_ERR_INVALID_ARG;
+    }
+    let h = unsafe { &*host };
+    if h.abi_major != VISE_ABI_MAJOR || h.abi_minor < VISE_ABI_MIN_MINOR || h.size < HOST_ABI_1_2_SIZE {
+        return VISE_ERR_ABI_MISMATCH;
+    }
+
+    let mut slot = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_some() {
+        return VISE_ERR_ALREADY_REGISTERED;
+    }
+
+    unsafe {
+        (*info).size = std::mem::size_of::<VisePluginInfoV1>() as u32;
+        (*info).abi_major = VISE_ABI_MAJOR;
+        (*info).abi_minor = h.abi_minor.min(7);
+        (*info).name = ViseStrView::from_bytes(PLUGIN_NAME);
+        (*info).version = ViseStrView::from_bytes(PLUGIN_VERSION);
+        (*info).author = ViseStrView::from_bytes(PLUGIN_AUTHOR);
+    }
+
+    let dir = resolve_plugin_dir(MODULE_HANDLE.load(Ordering::Acquire));
+    log::init(&dir);
+    maptypes::set_plugin_dir(&dir);
+    let cfg = config::load_or_create(&dir);
+    let host_ptr = HostPtr(host);
+
+    log::info(&format!(
+        "ReaperVI v{} loaded from {} (hotkey={:#x}, patrol_r={:.0}m, beam={})",
+        env!("CARGO_PKG_VERSION"),
+        dir.display(),
+        cfg.hotkey_vk,
+        cfg.patrol_radius_m,
+        cfg.beam_enabled
+    ));
+
+    reaper::init(host_ptr);
+
+    let mut tick_handle = ViseHandle::default();
+    if let Some(reg_tick) = h.register_tick {
+        let rc = unsafe { reg_tick(h.ctx, reaper::on_tick, std::ptr::null_mut(), &mut tick_handle) };
+        if rc != VISE_OK {
+            log::warn(&format!("register_tick failed ({rc})"));
+            reaper::shutdown();
+            return rc;
+        }
+    }
+
+    let mut hud_handle = ViseHandle::default();
+    if host_ptr.supports_abi_1_4() && host_ptr.has_capability("overlay_draw") {
+        if let Some(reg_hud) = h.register_hud {
+            let _ = unsafe { reg_hud(h.ctx, ui::on_hud, std::ptr::null_mut(), &mut hud_handle) };
+        }
+    }
+
+    let mut ui_handle = ViseHandle::default();
+    if let Some(reg_ui) = h.register_ui {
+        let _ = unsafe { reg_ui(h.ctx, ViseStrView::from_bytes(PLUGIN_NAME), ui::on_ui, std::ptr::null_mut(), &mut ui_handle) };
+    }
+
+    let mut key_handle = ViseHandle::default();
+    if host_ptr.supports_abi_1_4() && host_ptr.has_capability("keyboard") {
+        if let Some(reg_key) = h.register_key {
+            let _ = unsafe { reg_key(h.ctx, reaper::on_key, std::ptr::null_mut(), &mut key_handle) };
+        }
+    }
+
+    *slot = Some(Session { host: host_ptr, tick: tick_handle, hud: hud_handle, ui: ui_handle, key: key_handle });
+    host_ptr.log_info("ReaperVI ready (press F8 or open Insert -> ReaperVI)");
+    VISE_OK
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vise_plugin_shutdown(host: *const ViseHostApiV1) {
+    let session = {
+        let mut slot = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(|s| s.host.0 == host) { slot.take() } else { None }
+    };
+    let Some(s) = session else { return };
+    unsafe {
+        let h = &*s.host.0;
+        if s.key.is_valid() && s.host.supports_abi_1_4() {
+            if let Some(f) = h.unregister_key { let _ = f(h.ctx, s.key); }
+        }
+        if s.ui.is_valid() {
+            if let Some(f) = h.unregister_ui { let _ = f(h.ctx, s.ui); }
+        }
+        if s.hud.is_valid() && s.host.supports_abi_1_4() {
+            if let Some(f) = h.unregister_hud { let _ = f(h.ctx, s.hud); }
+        }
+        if s.tick.is_valid() {
+            if let Some(f) = h.unregister_tick { let _ = f(h.ctx, s.tick); }
+        }
+    }
+    reaper::shutdown();
+    vise_abi::reset_bridges();
+    log::info("ReaperVI shut down cleanly");
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn DllMain(module: HINSTANCE, reason: u32, _lpv_reserved: *mut c_void) -> i32 {
+    if reason == DLL_PROCESS_ATTACH {
+        unsafe { DisableThreadLibraryCalls(module) };
+        MODULE_HANDLE.store(module as usize, Ordering::Release);
+    }
+    1
+}

@@ -1,0 +1,24 @@
+[package]
+name = "reaper_vi"
+version = "0.1.0"
+edition = "2024"
+description = "Mass Effect 3 Sovereign-class Reaper patrolling hazard for GTA VI (VISE)"
+license = "MIT"
+
+[lib]
+name = "reaper_vi"
+crate-type = ["cdylib"]
+
+[dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemServices",
+] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
