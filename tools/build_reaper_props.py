@@ -1055,16 +1055,18 @@ def write_parts_gen_rs(path: str, height_m: float, parts: list, eye_hash: int, b
 
 
 def main():
-    global PSK_PATH, PSA_PATH, TEX_DIR, DONOR_DR, DONOR_TYP, STOCK_POOL_1_3
+    global PSK_PATH, PSA_PATH, TEX_DIR, DONOR_DR, DONOR_TYP, STOCK_POOL_1_3, EMISSIVE_DONOR_DR
 
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    ap = argparse.ArgumentParser(description="Build 320 m Sovereign-class Reaper RAGE9 props, .dgtex textures, and animations")
+    ap = argparse.ArgumentParser(description="Build the Sovereign-class Reaper's RAGE9 props, .dgtex textures, animations and src/parts_gen.rs")
     ap.add_argument("--vise-dir", default=DEFAULT_VISE_DIR, help="Path to local VISE repo clone")
     ap.add_argument("--psk", default=PSK_PATH, help="Path to extracted SovereignA_MDL.psk")
     ap.add_argument("--psa", default=PSA_PATH, help="Path to extracted BioAnimSetData_0.psa")
     ap.add_argument("--tex-dir", default=TEX_DIR, help="Directory with extracted SovereignA_*_{Diff,Norm,Spec}.png")
     ap.add_argument("--donor-dr", default=DONOR_DR, help="Path to extracted Prop_Am_Camera_Action_01a.#dr")
     ap.add_argument("--donor-typ", default=DONOR_TYP, help="Path to extracted am_electronics.#typ")
+    ap.add_argument("--emissive-donor", default=EMISSIVE_DONOR_DR,
+                    help="Path to extracted le_led_diode_02_red.#dr (self-lit shader for the beams and projector cores)")
     ap.add_argument("--stock-pool", default=STOCK_POOL_1_3, help="Path to GTA VI data/ttdb/props/ttdb_props_1_3.ttpf")
     ap.add_argument("--height", type=float, default=TARGET_HEIGHT_M)
     ap.add_argument("--out", default=r"G:\Game Modding\_me3_reaper_extract\rage9_stream")
@@ -1078,6 +1080,7 @@ def main():
     TEX_DIR = args.tex_dir
     DONOR_DR = args.donor_dr
     DONOR_TYP = args.donor_typ
+    EMISSIVE_DONOR_DR = args.emissive_donor
     STOCK_POOL_1_3 = args.stock_pool
     load_vise_modules(args.vise_dir)
 

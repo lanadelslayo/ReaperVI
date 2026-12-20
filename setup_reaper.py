@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """All-in-one setup, tool downloader, extractor, converter, builder, and installer for ReaperVI.
 
-Handles the entire pipeline on a clean Windows PC with zero proprietary files shipped:
+Rebuilds and installs the whole mod on a clean Windows PC from your own game installs; the
+repository ships no game files:
   1. Ensures Python Pillow (PIL) is installed.
-  2. Downloads & unpacks required open-source tools (VISE scripts, OpenRAGE, UE Viewer/umodel, vgmstream-cli).
-  3. Extracts Sovereign's mesh, BioWare animations, and 4K textures from your Mass Effect 3 LE install.
-  4. Extracts & decodes the 5 spatial Reaper WAV clips from your Mass Effect 3 LE install.
-  5. Extracts the stock GTA VI prop donor from your GTA VI install with OpenRAGE.
-  6. Converts everything into 36 standalone RAGE9 .zdr/.ztyp props, 5 runtime .dgtex 2K/1K textures,
-     and src/reaper_anims.bin.
+  2. Downloads & unpacks the open-source tools (VISE, OpenRAGE, UE Viewer/umodel, vgmstream-cli).
+  3. Extracts Sovereign's mesh, BioWare animations and 4K textures from Mass Effect 3 LE.
+  4. Extracts & decodes the Reaper audio from Mass Effect 3 LE: the landing horn, 7 hunting
+     horns (Tuchanka, London, Earth prologue), footstep stomp, beam charge/sweep and servos.
+  5. Extracts the stock GTA VI prop donors with OpenRAGE: Prop_Am_Camera_Action_01a.#dr and
+     am_electronics.#typ (body parts), le_led_diode_02_red.#dr (self-lit beams and projector cores).
+  6. Converts everything into standalone RAGE9 .zdr/.ztyp props (one per body part, the two
+     aimable projector arms, eye and beam), 6 runtime .dgtex textures, src/reaper_anims.bin and
+     src/parts_gen.rs (the part table the plugin is compiled against), at --height (640 m).
   7. Builds plugins/ReaperVI.asi via Cargo + MSVC (if Rust & VS Build Tools are installed).
   8. Installs everything into your VISE runner folder (vodka-win64) with zero base-game overrides.
 
@@ -35,7 +39,7 @@ import urllib.request
 import zipfile
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent
-USER_AGENT = "ReaperVI-Setup/0.1 (+https://github.com/lanadelslayo/ReaperVI)"
+USER_AGENT = "ReaperVI-Setup/0.2 (+https://github.com/lanadelslayo/ReaperVI)"
 
 FALLBACK_OPENRAGE_URL = (
     "https://github.com/Two-Play/openRAGE/releases/download/v0.9.0/openrage-v0.9.0-windows-x86_64.zip"
@@ -49,6 +53,27 @@ VISE_ZIP_URL = "https://github.com/letilav0/VISE/archive/refs/heads/main.zip"
 
 DONOR_DR_RPF_PATH = "levels.rpf/levels/americas/props/electronics/am_electronics.rpf/Prop_Am_Camera_Action_01a.#dr"
 DONOR_TYP_RPF_PATH = "levels.rpf/levels/americas/props/electronics/am_electronics_metadata.rpf/am_electronics.#typ"
+# Self-lit (emissive) shader donor for the beam rods and projector cores
+EMISSIVE_DONOR_RPF_PATH = "levels.rpf/levels/americas/props/lighting/am_lights_emitters.rpf/le_led_diode_02_red.#dr"
+
+
+def audio_pack_names() -> list[str]:
+    """The WAV files tools/resolve_me3_audio.py produces (its REAPER_AUDIO_PACK)."""
+    sys.path.insert(0, str(REPO_ROOT / "tools"))
+    try:
+        import resolve_me3_audio
+        return [entry[0] for entry in resolve_me3_audio.REAPER_AUDIO_PACK]
+    finally:
+        sys.path.pop(0)
+
+
+def expected_model_count() -> int:
+    """Unique prop models the build produces: the body parts listed in src/parts_gen.rs
+    (written by build_reaper_props.py) plus the eye and the beam."""
+    text = (REPO_ROOT / "src" / "parts_gen.rs").read_text(encoding="utf-8")
+    return len(re.findall(r"BodyPart \{ name:", text)) + 2
+
+EXPECTED_DGTEX = 6  # body/legs diffuse + normal, molten_diff, beam_red
 
 
 # ---- Console helpers -----------------------------------------------------------------------------
@@ -481,9 +506,9 @@ def extract_me3_reaper_assets(umodel_exe: pathlib.Path, me3_dir: pathlib.Path, o
 
 
 def extract_me3_audio(me3_dir: pathlib.Path, vgmstream_exe: pathlib.Path, out_final_dir: pathlib.Path, force: bool):
-    expected = [out_final_dir / n for n in ("horn.wav", "stomp.wav", "beam_charge.wav", "beam_sweep.wav", "servos.wav")]
+    expected = [out_final_dir / n for n in audio_pack_names()]
     if not force and all(p.is_file() and p.stat().st_size > 1000 for p in expected):
-        print(f"  5 spatial Reaper WAV clips already decoded in {out_final_dir}")
+        print(f"  {len(expected)} spatial Reaper WAV clips already decoded in {out_final_dir}")
         return out_final_dir
 
     run_checked([
@@ -500,22 +525,21 @@ def extract_me3_audio(me3_dir: pathlib.Path, vgmstream_exe: pathlib.Path, out_fi
 
 
 def extract_gta6_donor(openrage_exe: pathlib.Path, gta6_dir: pathlib.Path, donor_dir: pathlib.Path, force: bool):
-    dr = None if force else find_file_recursive(donor_dir, "Prop_Am_Camera_Action_01a.#dr")
-    typ = None if force else find_file_recursive(donor_dir, "am_electronics.#typ")
-    if dr and typ:
-        print(f"  Stock GTA VI donor already extracted: {dr.name}, {typ.name}")
-        return dr, typ
+    names = ("Prop_Am_Camera_Action_01a.#dr", "am_electronics.#typ", "le_led_diode_02_red.#dr")
+    found = [None if force else find_file_recursive(donor_dir, n) for n in names]
+    if all(found):
+        print(f"  Stock GTA VI donors already extracted: {', '.join(p.name for p in found)}")
+        return tuple(found)
 
     donor_dir.mkdir(parents=True, exist_ok=True)
-    run_checked([str(openrage_exe), "--game", str(gta6_dir), "extract", DONOR_DR_RPF_PATH, "-o", str(donor_dir)])
-    run_checked([str(openrage_exe), "--game", str(gta6_dir), "extract", DONOR_TYP_RPF_PATH, "-o", str(donor_dir)])
+    for rpf_path in (DONOR_DR_RPF_PATH, DONOR_TYP_RPF_PATH, EMISSIVE_DONOR_RPF_PATH):
+        run_checked([str(openrage_exe), "--game", str(gta6_dir), "extract", rpf_path, "-o", str(donor_dir)])
 
-    dr = find_file_recursive(donor_dir, "Prop_Am_Camera_Action_01a.#dr")
-    typ = find_file_recursive(donor_dir, "am_electronics.#typ")
-    if not (dr and typ):
-        fail(f"OpenRAGE extract did not produce Prop_Am_Camera_Action_01a.#dr and am_electronics.#typ under {donor_dir}")
-    print(f"  Extracted GTA VI donor -> {donor_dir}")
-    return dr, typ
+    found = [find_file_recursive(donor_dir, n) for n in names]
+    if not all(found):
+        fail(f"OpenRAGE extract did not produce {', '.join(names)} under {donor_dir}")
+    print(f"  Extracted GTA VI donors -> {donor_dir}")
+    return tuple(found)
 
 
 def convert_reaper_assets(
@@ -525,6 +549,7 @@ def convert_reaper_assets(
     tex_dir: pathlib.Path,
     donor_dr: pathlib.Path,
     donor_typ: pathlib.Path,
+    emissive_donor: pathlib.Path,
     stock_pool: pathlib.Path,
     stream_out: pathlib.Path,
     dgtex_out: pathlib.Path,
@@ -541,6 +566,7 @@ def convert_reaper_assets(
         "--tex-dir", str(tex_dir),
         "--donor-dr", str(donor_dr),
         "--donor-typ", str(donor_typ),
+        "--emissive-donor", str(emissive_donor),
         "--stock-pool", str(stock_pool),
         "--height", str(height_m),
         "--out", str(stream_out),
@@ -553,12 +579,14 @@ def convert_reaper_assets(
     zdrs = list(addon_dir.glob("reaper_sov_*.zdr"))
     ztyps = list(addon_dir.glob("reaper_sov_*.ztyp"))
     dgtexs = list(dgtex_out.glob("*.dgtex"))
-    if len(zdrs) != 18 or len(ztyps) != 18 or len(dgtexs) != 5 or not anims_bin.is_file():
+    models = expected_model_count()
+    if len(zdrs) != models or len(ztyps) != models or len(dgtexs) != EXPECTED_DGTEX or not anims_bin.is_file():
         fail(
-            f"Conversion check failed: {len(zdrs)} zdr, {len(ztyps)} ztyp, {len(dgtexs)} dgtex, "
-            f"anims={anims_bin.is_file()}"
+            f"Conversion check failed: {len(zdrs)} zdr, {len(ztyps)} ztyp (expected {models} each), "
+            f"{len(dgtexs)} dgtex (expected {EXPECTED_DGTEX}), anims={anims_bin.is_file()}"
         )
-    print(f"  Verified 18 .zdr + 18 .ztyp + 5 .dgtex + {anims_bin.name} ({anims_bin.stat().st_size:,} B)")
+    print(f"  Verified {models} .zdr + {models} .ztyp + {EXPECTED_DGTEX} .dgtex + {anims_bin.name} "
+          f"({anims_bin.stat().st_size:,} B) + src/parts_gen.rs")
     return addon_dir, dgtex_out
 
 
@@ -752,11 +780,19 @@ def install_to_vodka(
     print(f"  Installed {scripts_dir / 'reaper_vi_audio.luau'}")
 
     wav_cnt = 0
+    pack = audio_pack_names()
     if audio_final_dir and audio_final_dir.is_dir():
         audio_dst.mkdir(parents=True, exist_ok=True)
-        for f in sorted(audio_final_dir.glob("*.wav")):
-            shutil.copy2(f, audio_dst / f.name)
-            wav_cnt += 1
+        # Clips from older versions (e.g. horn.wav) are no longer played
+        for old in audio_dst.glob("*.wav"):
+            if old.name not in pack:
+                old.unlink()
+                print(f"  Removed old clip {old.name}")
+        for name in pack:
+            f = audio_final_dir / name
+            if f.is_file():
+                shutil.copy2(f, audio_dst / name)
+                wav_cnt += 1
         print(f"  Installed {wav_cnt} spatial WAV clips -> {audio_dst}")
 
     ensure_vise_textures_junction(vodka_dir, gta6_dir)
@@ -766,8 +802,8 @@ def install_to_vodka(
     luau_ok = safe_is_file(scripts_dir / "reaper_vi_audio.luau")
     print(
         f"  Install check: ReaperVI.asi={'OK' if asi_ok else 'MISSING'}, "
-        f"props={prop_cnt}/36, textures={tex_cnt}/5, "
-        f"audio_bridge={'OK' if luau_ok else 'MISSING'}, wavs={wav_cnt}/12"
+        f"props={prop_cnt}/{2 * expected_model_count()}, textures={tex_cnt}/{EXPECTED_DGTEX}, "
+        f"audio_bridge={'OK' if luau_ok else 'MISSING'}, wavs={wav_cnt}/{len(pack)}"
     )
     for warn in verify_vise_runtime(vodka_dir, gta6_dir):
         print(f"  WARNING: {warn}")
@@ -788,7 +824,7 @@ def main():
     ap.add_argument("--tools-dir", default=str(REPO_ROOT / ".tools"), help="Directory where tools are downloaded/cached (default: .tools)")
     ap.add_argument("--work-dir", default=str(REPO_ROOT / ".work"), help="Directory for extracted intermediate assets (default: .work)")
     ap.add_argument("--height", type=float, default=640.0, help="Target Sovereign height in meters (default: 640.0)")
-    ap.add_argument("--skip-audio", action="store_true", help="Skip extracting the 5 ME3 spatial WAV audio clips")
+    ap.add_argument("--skip-audio", action="store_true", help="Skip extracting the ME3 Reaper audio clips (horns, stomp, beam, servos)")
     ap.add_argument("--skip-build", action="store_true", help="Skip compiling ReaperVI.asi with Cargo")
     ap.add_argument("--skip-install", action="store_true", help="Skip copying built assets/plugin into vodka-win64")
     ap.add_argument("--force", action="store_true", help="Re-download tools and re-extract assets even if already present")
@@ -863,15 +899,15 @@ def main():
     banner(2, total_steps, "Extracting Sovereign mesh, animations & 4K textures from Mass Effect 3")
     psk, psa, tex_dir = extract_me3_reaper_assets(umodel_exe, me3_dir, work_dir / "umodel_out", force=args.force)
 
-    banner(3, total_steps, "Extracting & decoding 5 spatial Reaper WAV clips from Mass Effect 3")
+    banner(3, total_steps, "Extracting & decoding the Reaper horns, stomp, beam and servo audio from Mass Effect 3")
     audio_final_dir = None
     if args.skip_audio:
         print("  Skipped (--skip-audio).")
     else:
         audio_final_dir = extract_me3_audio(me3_dir, vgmstream_exe, work_dir / "audio" / "final", force=args.force)
 
-    banner(4, total_steps, "Extracting stock GTA VI prop donor with OpenRAGE")
-    donor_dr, donor_typ = extract_gta6_donor(openrage_exe, gta6_dir, work_dir / "donor", force=args.force)
+    banner(4, total_steps, "Extracting stock GTA VI prop donors with OpenRAGE")
+    donor_dr, donor_typ, emissive_donor = extract_gta6_donor(openrage_exe, gta6_dir, work_dir / "donor", force=args.force)
 
     banner(5, total_steps, f"Converting Sovereign to {args.height:.0f} m RAGE9 props, .dgtex textures & animations")
     addon_dir, dgtex_out = convert_reaper_assets(
@@ -881,6 +917,7 @@ def main():
         tex_dir=tex_dir,
         donor_dr=donor_dr,
         donor_typ=donor_typ,
+        emissive_donor=emissive_donor,
         stock_pool=stock_pool,
         stream_out=work_dir / "rage9_stream",
         dgtex_out=work_dir / "dgtex_out",

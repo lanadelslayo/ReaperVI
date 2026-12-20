@@ -591,3 +591,25 @@
 - **Installed** (game closed): asi, script, `horn_land.wav`, `horn_hunt_1..7.wav`. Removed `scripts\reaper_vi_audio\horn.wav`.
 - **Backup:** `backup\pre-horns-20261220\` (asi, script, old `horn.wav`).
 - **Not verified in game yet.**
+
+## 2026-12-20 — Repo and setup script brought up to date, v0.2.0 (Claude Code)
+- **User:** "update the entire repo", including the script that recreates and installs the whole mod from an ME3 LE and a GTA VI + VISE install.
+- **`tools/build_reaper_props.py`:** new `--emissive-donor` option (the LED donor path was hard-coded). The description no longer says 320 m.
+- **`setup_reaper.py`:**
+  - Docstring rewritten for the current pipeline.
+  - `EMISSIVE_DONOR_RPF_PATH` = `levels.rpf/levels/americas/props/lighting/am_lights_emitters.rpf/le_led_diode_02_red.#dr`. The OpenRAGE extract is byte-identical to `_tools\donor\le_led_diode_02_red.#dr`.
+  - `extract_gta6_donor` now extracts 3 donors. `convert_reaper_assets` passes `--emissive-donor`.
+  - `audio_pack_names()` reads `REAPER_AUDIO_PACK` (12 clips); it was a fixed list of 5.
+  - `expected_model_count()` = the `BodyPart` entries in `src/parts_gen.rs` + 2 (23 today). `EXPECTED_DGTEX` = 6. The old checks expected 18/18/5.
+  - Install removes clips that are not in the pack (the old `horn.wav`) and checks the counts dynamically.
+  - `USER_AGENT` 0.2.
+- **`README.md`:** rewritten for 640 m, the self-lit beams, aimable arms, horns, the 3 donors, the manual steps, the ini keys and uninstall.
+- **`Cargo.toml`:** 0.1.0 → 0.2.0.
+- **Verification:**
+  - `setup_reaper.py --dry-run --non-interactive` detects ME3, GTA VI and vodka-win64.
+  - Steps 2–5 were run from scratch with the local tools into the scratchpad `setup_work`: umodel export (50/50), audio (12 clips), OpenRAGE (3 donors), conversion ("Verified 23 .zdr + 23 .ztyp + 6 .dgtex").
+  - The output is byte-identical to the installed mod: 46 props, 6 textures and 12 wavs. `src/parts_gen.rs`, `src/reaper_anims.bin` and `reaper_rig_meta.json` are unchanged.
+  - `install_to_vodka` was run into a throwaway folder that has its own `data\ttdb`, so no junction was made. Result: 46/46 props, 6/6 textures, 12/12 wavs, old `horn.wav` removed.
+- **Build:** 0 warnings, 554,496 B (v0.2.0).
+  - Not installed yet, because GTA VI was running (PID 31092). The installed asi (`e701ea0f…`) is the same code labelled 0.1.0.
+- While searching OpenRAGE's CLI, `openrage-gui.exe` was launched by mistake (a `find` picked it). The user saw the window open. It was closed by stopping that task. Only `openrage.exe` is called now.

@@ -1,28 +1,56 @@
 # ReaperVI — Sovereign-Class Reaper for GTA VI (VISE)
 
-A **320 m supertall Sovereign-class Reaper** patrolling hazard for single-player PC **GTA VI (`1.0.2.1`)** built as a native Rust [VISE](https://github.com/letilav0/VISE) plugin (`ReaperVI.asi`), with **zero base-game file overrides**.
+A **640 m Sovereign-class Reaper** that descends on Vice City in single-player PC **GTA VI (`1.0.2.1`)**: it lands, stalks the area, hunts you and the traffic around you, and burns the streets with its twin red beams. It's a native Rust [VISE](https://github.com/letilav0/VISE) plugin (`ReaperVI.asi`) with **zero base-game file overrides**. It's offline and story mode only.
+
+This repository ships **code only**. Every model, texture and sound is rebuilt on your PC from your own copies of *Mass Effect 3 Legendary Edition* and *GTA VI* by the setup script.
 
 ## Features
-- **320 m Articulated Rig (30 entities / 18 standalone `.zdr`/`.ztyp` add-ons):** Split into 16 rigid body parts (`hull`, `crest`, `claws`, `FrontClav`, and 12 articulated leg segments) driven by BioWare's real *Mass Effect 3* `SOV_Idle` and `SOV_Walk` animations plus an orbital "Take Earth Back" vertical descent pose.
-- **Genuine Mass Effect 3 2K Textures:** Streams Sovereign's 2K diffuse + 1K normal maps at runtime through VISE `v0.9.0`'s `vise-textures.asi` (`.dgtex`), keeping matte-satin metallic specular with zero `.rpf` repacking.
-- **Foot-Pinned 3D Step-Turning & Terrain IK:** 5-leg Law-of-Cosines 2-bone IK conforms every foot bottom to slopes/hills and pins planted feet to their world `(X, Y)` touchdown spot while lifted legs step into sweeping district patrol turns.
-- **Twin Underside Front-Leg Beam Projectors:** Fires converging Destroyer-style crimson/white-pink beams strictly within the projectors' forward cone (`±14°`), with 3D LOS occlusion, volumetric world lights, molten impact explosions, and fire trenches.
-- **3D Spatial Audio:** Companion VISE Luau script (`scripts/reaper_vi_audio.luau`) plays spatialized Reaper horn, footstep stomps, servos, and beam charge/sweep audio via XAudio2.
-- **Zero Base-Game Overrides:** All add-on models load from `plugins/ReaperVI_assets/` and all runtime textures load from `mods/textures/reaper_vi/`.
+- **640 m articulated rig (35 entities, 23 add-on models).**
+  - The body has 21 rigid parts: the hull, crest, claws, FrontClav, 12 leg segments and the two projector arms. They're driven by BioWare's own *Mass Effect 3* `SOV_Idle` and `SOV_Walk` animations, plus a descent-and-unfold landing.
+  - The size is set at build time (`--height`). `src/parts_gen.rs` is generated to match.
+- **Real ME3 textures.** Sovereign's 2K diffuse and 1K normal maps stream at runtime through `vise-textures.asi` (`.dgtex`), with no `.rpf` repacking.
+- **Terrain IK and foot pinning.** Each of the 5 legs uses a two-bone IK that fits its foot to slopes, and planted feet stay pinned while the others step.
+- **Aimable twin projectors.**
+  - Each underside projector arm (collar, arm and barrel) is its own part. It turns about its collar, up to 45°, to point its barrel at what it's firing at.
+  - The beams are **self-lit 3D rods**, on a stock GTA VI emissive shader, so they stay red in any weather or time of day. A soft 2D glow is drawn around them.
+  - The rods are hidden behind the Reaper's own legs: the leg collision comes from 48 capsules fitted to the leg meshes. When a beam hits, you get explosions, fire and camera shake.
+- **Hunting.** It picks targets near you (you, vehicles, pedestrians), commits to each for 20–35 s, and charges and fires each projector on its own timer.
+- **The Reaper horn.**
+  - ME3's iconic horn sounds once as it lands (a London horn).
+  - While it hunts, it plays one of 7 takes from Tuchanka, London and the Earth prologue, chosen at random every 22–34 s.
+  - Its range scales with the Reaper, so you hear it across the map. Footstep stomps, servo whine and beam charge/sweep sounds play too, all positioned in 3D through VISE's XAudio2 audio (`scripts/reaper_vi_audio.luau`).
+- **Storm weather and lightning** as it arrives (optional).
+- **Zero base-game overrides.** Models load from `plugins/ReaperVI_assets/`, textures from `mods/textures/reaper_vi/` and audio from `scripts/reaper_vi_audio/`.
 
 ## Requirements
-- Owned PC copy of **GTA VI (`1.0.2.1`)** with **VISE `v0.9.0+`** (`vise-textures.asi` enabled).
-- Owned PC copy of **Mass Effect 3 / Mass Effect Legendary Edition** (this repository ships **code only** — no BioWare or Rockstar game assets are included).
-- Python 3.10+ (for extraction & asset conversion) and Rust (`msvc` toolchain + Visual Studio C++ Build Tools) to compile `ReaperVI.asi`.
+- An owned PC copy of **GTA VI (`1.0.2.1`)** with **VISE `v0.9.0+`**, with `vise-textures.asi` and `vise-luau.asi` enabled.
+- An owned PC copy of **Mass Effect Legendary Edition** (ME3).
+- **Python 3.10+.**
+- **Rust** (`msvc` toolchain) plus the **Visual Studio C++ Build Tools**, to compile `ReaperVI.asi`.
 
-## Quick Start (All-in-One Installer)
-Double-click [`setup_reaper.cmd`](setup_reaper.cmd) or run [`setup_reaper.py`](setup_reaper.py) to handle the entire process start-to-finish: downloads open-source tools (VISE scripts, OpenRAGE, UE Viewer/`umodel`, `vgmstream-cli`, Pillow), extracts Sovereign's model, animations, 4K textures, and 5 spatial WAV clips from your local ME3 LE install, extracts the GTA VI prop donor, converts all 36 `.zdr`/`.ztyp` props + 5 `.dgtex` textures + `src/reaper_anims.bin`, compiles `ReaperVI.asi`, installs everything into `vodka-win64`, sets up the `vise-textures.asi` pool junction, and verifies the install:
+## Quick start (all-in-one setup)
+Close GTA VI first: the plugin and its files are locked while the game runs. Then double-click [`setup_reaper.cmd`](setup_reaper.cmd), or run:
 
 ```powershell
 python setup_reaper.py
 ```
 
-Pass paths explicitly if auto-detection doesn't find your installs (or add `--dry-run` to preview first):
+It does the whole job, start to finish:
+
+1. Installs Pillow. Downloads the open-source tools: VISE, OpenRAGE, UE Viewer (`umodel`) and `vgmstream-cli`.
+2. Extracts Sovereign's mesh, animations and 4K textures from ME3 LE (`BioD_Cat002_080Reapers.pcc`).
+3. Extracts and decodes the Reaper audio from ME3 LE: the landing horn, 7 hunting horns, stomp, beam charge/sweep and servos.
+4. Extracts 3 stock GTA VI files with OpenRAGE:
+   - `Prop_Am_Camera_Action_01a.#dr` and `am_electronics.#typ`, the model and archetype templates for the body parts.
+   - `le_led_diode_02_red.#dr`, the self-lit shader for the beams and projector cores.
+5. Converts everything:
+   - 23 `.zdr` + 23 `.ztyp` props
+   - 6 `.dgtex` textures
+   - `src/reaper_anims.bin` and `src/parts_gen.rs`
+6. Compiles `ReaperVI.asi`.
+7. Installs into `vodka-win64`, sets up the `vise-textures` pool junction, and checks the result.
+
+Pass the paths yourself if they aren't detected. Add `--dry-run` to preview without changing anything:
 
 ```powershell
 python setup_reaper.py `
@@ -31,34 +59,77 @@ python setup_reaper.py `
   --vodka-dir "G:\Games\GTA VI\vodka-win64"
 ```
 
-Useful flags: `--uninstall` (cleanly remove all ReaperVI files), `--skip-build` (assets only), `--skip-audio`, `--skip-install`, `--tools-dir`, `--work-dir`, `--force`, `--dry-run`.
+Other flags:
 
-## Manual Build Steps
-If you prefer running each tool individually:
-1. **Extract Sovereign from your own Mass Effect 3 LE install** using `umodel_64.exe` (`-game=massl -png -psk BioD_Cat002_080Reapers.pcc`):
-   - `SovereignA_MDL.psk`, `BioAnimSetData_0.psa`, and `SovereignA_{Body,Legs}_{Diff,Norm,Spec}.png`.
-2. **Extract the 5 spatial WAVs** with `python tools/resolve_me3_audio.py --me3-dir <ME3> --vgmstream <vgmstream-cli.exe> --out <dir>`.
-3. **Extract the stock GTA VI prop donor** using `openrage`:
-   - `Prop_Am_Camera_Action_01a.#dr` and `am_electronics.#typ`.
-4. **Generate the 36 `.zdr`/`.ztyp` props, 5 `.dgtex` textures, and `src/reaper_anims.bin`**:
+| Flag | What it does |
+|---|---|
+| `--height <m>` | Reaper height in metres (default 640) |
+| `--uninstall` | Removes every ReaperVI file |
+| `--skip-build` | Assets only, no compile |
+| `--skip-audio` | Skips the audio extraction |
+| `--skip-install` | Builds everything but doesn't install |
+| `--tools-dir`, `--work-dir` | Where tools and intermediate files go |
+| `--force` | Re-downloads and re-extracts |
+| `--non-interactive` | Fails instead of asking for paths |
+
+## Manual build
+1. **Extract Sovereign from ME3 LE** with `umodel_64.exe -export -game=massl -png -psk BioD_Cat002_080Reapers.pcc`. You need `SovereignA_MDL.psk`, `BioAnimSetData_0.psa` and `SovereignA_{Body,Legs}_{Diff,Norm,Spec}.png`.
+2. **Extract the audio:**
    ```powershell
-   python tools/build_reaper_props.py --vise-dir <VISE> --psk <...> --psa <...> --tex-dir <...> --donor-dr <...> --donor-typ <...> --stock-pool <...>
+   python tools/resolve_me3_audio.py --me3-dir <ME3> --vgmstream <vgmstream-cli.exe> --out <dir>
    ```
-5. **Build `ReaperVI.asi`** (from a Visual Studio x64 Developer Prompt):
+   The clips and their exact ME3 sources are listed in `REAPER_AUDIO_PACK` in that file.
+3. **Extract the GTA VI donors** with `openrage.exe --game <GTA VI> extract <path> -o <dir>`:
+   - `levels.rpf/levels/americas/props/electronics/am_electronics.rpf/Prop_Am_Camera_Action_01a.#dr`
+   - `levels.rpf/levels/americas/props/electronics/am_electronics_metadata.rpf/am_electronics.#typ`
+   - `levels.rpf/levels/americas/props/lighting/am_lights_emitters.rpf/le_led_diode_02_red.#dr`
+4. **Build the props, textures, animations and part table:**
    ```powershell
-   cargo build --release
+   python tools/build_reaper_props.py --vise-dir <VISE> --psk <...> --psa <...> --tex-dir <...> `
+     --donor-dr <...> --donor-typ <...> --emissive-donor <...> --stock-pool <GTA VI>\data\ttdb\props\ttdb_props_1_3.ttpf `
+     --height 640 --out <dir> --dgtex-out <dir>
    ```
-6. **Install into your VISE runner folder (`vodka-win64`):**
-   - Copy `target/release/reaper_vi.dll` to `plugins/ReaperVI.asi`.
-   - Copy generated `*.zdr` and `*.ztyp` to `plugins/ReaperVI_assets/`.
-   - Copy generated `*.dgtex` to `mods/textures/reaper_vi/`.
-   - Copy `scripts/reaper_vi_audio.luau` to `scripts/` and the 5 extracted `.wav` clips to `scripts/reaper_vi_audio/`.
+   This step also writes `src/parts_gen.rs` and `src/reaper_anims.bin`, which the plugin compiles against. Rebuild the plugin after it.
+5. **Build `ReaperVI.asi`** (use a Visual Studio x64 Developer Prompt if linking fails):
+   ```powershell
+   cargo build --release --offline
+   ```
+6. **Install into `vodka-win64`:**
+   - `target/release/reaper_vi.dll` goes to `plugins/ReaperVI.asi`.
+   - The `.zdr`/`.ztyp` files go to `plugins/ReaperVI_assets/`.
+   - The `.dgtex` files go to `mods/textures/reaper_vi/`.
+   - `scripts/reaper_vi_audio.luau` goes to `scripts/`, and the 12 `.wav` clips to `scripts/reaper_vi_audio/`.
 
-## Controls & Configuration
-- **`F8`** — Spawn / Despawn Sovereign (configurable via `hotkey_vk` in `plugins/ReaperVI.ini`).
-- **`plugins/ReaperVI.ini`** — Auto-created on first launch (`patrol_radius_m`, `patrol_speed_mps`, `beam_interval_s`, `storm_weather`, `audio_volume`, `show_hud`).
+## Controls and configuration
+- **`F8`** spawns or despawns Sovereign. Change it with `hotkey_vk` in `plugins/ReaperVI.ini`.
+- **VISE menu:** spawn (patrol or static), despawn, fire a beam, sound the horn.
+- **`plugins/ReaperVI.ini`** is created on first launch. Its keys:
 
-## Credits & Disclosure
-- Built on [VISE](https://github.com/letilav0/VISE) (`stream-prop`, `stream-texture`, `vise-textures.asi`) and [OpenRAGE](https://github.com/Two-Play/openrage).
-- *Mass Effect* and Sovereign are trademarks of Electronic Arts / BioWare; *Grand Theft Auto VI* is a trademark of Rockstar Games. No proprietary game assets are distributed in this repository.
-- Developed with AI coding assistance (Antigravity / universal-modder).
+| Key | What it sets |
+|---|---|
+| `hotkey_vk` | Spawn/despawn key |
+| `patrol_radius_m`, `patrol_speed_mps`, `follow_player_district` | Where and how fast it roams |
+| `beam_enabled`, `beam_interval_s`, `target_player` | Firing |
+| `beam_3d`, `beam_2d_glow` | Self-lit rods, and the glow drawn around them |
+| `storm_weather` | Storm and lightning as it arrives |
+| `audio_volume` | Volume of all its sounds |
+| `show_blip`, `show_hud` | Map blip and on-screen info |
+| `hover_clearance_m` | Static-preview height |
+
+Logs go to `plugins/ReaperVI.log` and `vise.log`. The full development history, with offsets, hashes and fixes, is in [`MODLOG.md`](MODLOG.md).
+
+## Uninstall
+```powershell
+python setup_reaper.py --uninstall
+```
+It removes:
+- `plugins/ReaperVI.asi`, `ReaperVI.ini`, `ReaperVI.log` and `ReaperVI_assets/`
+- `mods/textures/reaper_vi/`
+- `scripts/reaper_vi_audio.luau` and `scripts/reaper_vi_audio/`
+
+## Credits and disclosure
+- Built on [VISE](https://github.com/letilav0/VISE) (prop and texture streaming, `vise-textures.asi`, Luau, XAudio2 audio) and [OpenRAGE](https://github.com/Two-Play/openrage). Assets are extracted with [UE Viewer](https://www.gildor.org/en/projects/umodel) and [vgmstream](https://github.com/vgmstream/vgmstream).
+- *Mass Effect* and Sovereign are trademarks of Electronic Arts / BioWare. *Grand Theft Auto VI* is a trademark of Rockstar Games.
+  - No proprietary game assets are distributed in this repository.
+  - Files the setup script builds come from your own game installs. Don't redistribute them.
+- Developed with AI coding assistance (Antigravity / universal-modder, Claude Code).
