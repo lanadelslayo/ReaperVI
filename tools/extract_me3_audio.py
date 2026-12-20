@@ -4,33 +4,49 @@ Decompresses Oodle-compressed LE3 .pcc packages using the game's own
 oo2core_8_win64.dll, parses WwiseStream AFC references and embedded WwiseBank
 (BKHD/DIDX/DATA) chunks, and decodes selected clips to PCM WAV with vgmstream-cli.
 """
+import argparse
 import ctypes
 import os
 import re
 import struct
 import subprocess
-import sys
 
-ME3_ROOT = r"G:\SteamLibrary\steamapps\common\Mass Effect Legendary Edition\Game\ME3"
+DEFAULT_ME3_ROOT = r"G:\SteamLibrary\steamapps\common\Mass Effect Legendary Edition\Game\ME3"
+DEFAULT_VGMSTREAM = r"G:\Game Modding\_tools\vgmstream\vgmstream-cli.exe"
+DEFAULT_OUT_DIR = r"G:\Game Modding\_me3_reaper_extract\audio"
+
+# Backwards-compatible defaults for callers that import module constants
+ME3_ROOT = DEFAULT_ME3_ROOT
 COOKED = os.path.join(ME3_ROOT, "BioGame", "CookedPCConsole")
 OODLE_DLL = os.path.join(ME3_ROOT, "Binaries", "Win64", "oo2core_8_win64.dll")
-VGMSTREAM = r"G:\Game Modding\_tools\vgmstream\vgmstream-cli.exe"
-OUT_DIR = r"G:\Game Modding\_me3_reaper_extract\audio"
+VGMSTREAM = DEFAULT_VGMSTREAM
+OUT_DIR = DEFAULT_OUT_DIR
 
-_oodle = ctypes.WinDLL(OODLE_DLL)
-_oodle.OodleLZ_Decompress.argtypes = [
-    ctypes.c_void_p, ctypes.c_size_t,
-    ctypes.c_void_p, ctypes.c_size_t,
-    ctypes.c_int, ctypes.c_int, ctypes.c_int,
-    ctypes.c_void_p, ctypes.c_size_t,
-    ctypes.c_void_p, ctypes.c_void_p,
-    ctypes.c_void_p, ctypes.c_size_t,
-    ctypes.c_int,
-]
-_oodle.OodleLZ_Decompress.restype = ctypes.c_ssize_t
+_OODLE_CACHE = {}
 
 
-def decompress_pcc(path: str) -> bytes:
+def get_oodle(me3_root: str | None = None):
+    root = me3_root or ME3_ROOT
+    dll_path = os.path.join(root, "Binaries", "Win64", "oo2core_8_win64.dll")
+    if dll_path not in _OODLE_CACHE:
+        if not os.path.isfile(dll_path):
+            raise FileNotFoundError(f"oo2core_8_win64.dll not found at {dll_path}")
+        lib = ctypes.WinDLL(dll_path)
+        lib.OodleLZ_Decompress.argtypes = [
+            ctypes.c_void_p, ctypes.c_size_t,
+            ctypes.c_void_p, ctypes.c_size_t,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            ctypes.c_void_p, ctypes.c_size_t,
+            ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_void_p, ctypes.c_size_t,
+            ctypes.c_int,
+        ]
+        lib.OodleLZ_Decompress.restype = ctypes.c_ssize_t
+        _OODLE_CACHE[dll_path] = lib
+    return _OODLE_CACHE[dll_path]
+
+
+def decompress_pcc(path: str, me3_root: str | None = None) -> bytes:
     raw = open(path, "rb").read()
     magic = struct.unpack_from("<I", raw, 0)[0]
     assert magic == 0x9E2A83C1, f"bad magic {magic:#x}"
@@ -54,6 +70,7 @@ def decompress_pcc(path: str) -> bytes:
     max_end = max(uoff + usz for uoff, usz, _, _ in chunks)
     out = bytearray(max_end)
     out[:chunks[0][0]] = raw[:chunks[0][0]]
+    oodle = get_oodle(me3_root) if comp_flags == 0x400 else None
     for uoff, usz, coff, csz in chunks:
         # Chunk header: magic 0x9E2A83C1, block_size, total_comp, total_uncomp
         cmagic, block_sz, tot_c, tot_u = struct.unpack_from("<4I", raw, coff)
@@ -66,7 +83,7 @@ def decompress_pcc(path: str) -> bytes:
         for bc, bu in blocks:
             if comp_flags == 0x400:  # Oodle
                 buf = ctypes.create_string_buffer(bu)
-                res = _oodle.OodleLZ_Decompress(
+                res = oodle.OodleLZ_Decompress(
                     raw[src:src + bc], bc,
                     buf, bu,
                     1, 0, 0, None, 0, None, None, None, 0, 3,

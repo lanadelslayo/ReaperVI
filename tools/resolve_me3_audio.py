@@ -1,10 +1,13 @@
 """Resolve named ME3 LE Reaper WwiseEvents and WwiseStreams to clean PCM WAV files."""
+import argparse
 import os
 import struct
 import subprocess
+import sys
 import wave
 
-from extract_me3_audio import COOKED, OUT_DIR, VGMSTREAM, decompress_pcc, parse_names
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from extract_me3_audio import DEFAULT_ME3_ROOT, DEFAULT_OUT_DIR, DEFAULT_VGMSTREAM, decompress_pcc, parse_names  # noqa: E402
 
 
 def fnv1_32(s: str) -> int:
@@ -40,8 +43,9 @@ def parse_exports(data: bytes):
     return names, exports
 
 
-def extract_wwise_streams(pcc_name: str, filter_substrs):
-    data = decompress_pcc(os.path.join(COOKED, pcc_name))
+def extract_wwise_streams(pcc_name: str, filter_substrs, me3_root: str = DEFAULT_ME3_ROOT):
+    cooked = os.path.join(me3_root, "BioGame", "CookedPCConsole")
+    data = decompress_pcc(os.path.join(cooked, pcc_name), me3_root=me3_root)
     names, exports = parse_exports(data)
     found = []
     for idx, cls_name, obj_name, off, sz in exports:
@@ -58,7 +62,7 @@ def extract_wwise_streams(pcc_name: str, filter_substrs):
         for pos in range(0, len(blob) - 8, 4):
             ni = struct.unpack_from("<I", blob, pos)[0]
             if 0 <= ni < len(names) and ("wwise_" in names[ni].lower() or "cinedes" in names[ni].lower()):
-                if os.path.exists(os.path.join(COOKED, names[ni] + ".afc")):
+                if os.path.exists(os.path.join(cooked, names[ni] + ".afc")):
                     afc_name = names[ni] + ".afc"
                     break
         # Find None property index
@@ -71,7 +75,7 @@ def extract_wwise_streams(pcc_name: str, filter_substrs):
         if afc_name and none_pos > 0 and none_pos + 16 <= len(blob):
             # ME3 LE WwiseStream tail: flags(4), elemCount/size(4), dataSize(4), dataOffset(4)
             u0, u1, u2, u3 = struct.unpack_from("<4I", blob, none_pos)
-            afc_path = os.path.join(COOKED, afc_name)
+            afc_path = os.path.join(cooked, afc_name)
             afc_len = os.path.getsize(afc_path)
             # Check which pair is (size, offset) pointing to RIFF
             with open(afc_path, "rb") as af:
@@ -161,33 +165,101 @@ def map_hirc_events(data: bytes, event_names: list[str]):
     return results
 
 
-def decode_to_wav(wem_bytes: bytes, out_wav: str) -> float:
+def decode_to_wav(wem_bytes: bytes, out_wav: str, vgmstream_exe: str = DEFAULT_VGMSTREAM) -> float:
     tmp_wem = out_wav + ".wem"
-    open(tmp_wem, "wb").write(wem_bytes)
-    subprocess.run([VGMSTREAM, "-o", out_wav, tmp_wem], capture_output=True, check=True)
-    os.remove(tmp_wem)
+    with open(tmp_wem, "wb") as f:
+        f.write(wem_bytes)
+    try:
+        subprocess.run([vgmstream_exe, "-o", out_wav, tmp_wem], capture_output=True, check=True)
+    finally:
+        if os.path.exists(tmp_wem):
+            os.remove(tmp_wem)
     with wave.open(out_wav) as w:
         return w.getnframes() / w.getframerate()
 
 
-if __name__ == "__main__":
-    out_named = os.path.join(OUT_DIR, "named")
-    os.makedirs(out_named, exist_ok=True)
-    for pcc in ["BioD_Gth002_220ReaperAwakes.pcc", "BioD_Gth002_310OnFoot.pcc", "BioD_Cat002_080Reapers.pcc"]:
-        print(f"=== {pcc} ===")
-        data, names, exports, streams = extract_wwise_streams(pcc, ["reaper", "beam", "laser", "horn", "roar", "stomp", "foot", "eye"])
-        for sname, afc, off, sz in streams:
-            with open(os.path.join(COOKED, afc), "rb") as af:
+# Exact 5 ReaperVI spatial WAV clips mapped from ME3 LE packages
+REAPER_AUDIO_PACK = [
+    ("horn.wav",        "BioD_Gth002_220ReaperAwakes.pcc", "event",  "Play_cinedes_gth002_reaper_reveal_roar",     1053518555),
+    ("stomp.wav",       "BioD_Gth002_220ReaperAwakes.pcc", "event",  "Play_cinedes_gth002_reaper_emerge_footstep_02", 412097578),
+    ("beam_charge.wav", "BioD_Gth002_220ReaperAwakes.pcc", "stream", "cinedes_gth002_reaper_eye_on_wav",           None),
+    ("beam_sweep.wav",  "BioD_Cat002_080Reapers.pcc",      "stream", "env_cat002_reaper_gunships_wav",             None),
+    ("servos.wav",      "BioD_Cat002_080Reapers.pcc",      "stream", "env_cat002_reaper_walk_servos_wav",          None),
+]
+
+
+def export_reaper_audio_pack(me3_root: str, vgmstream_exe: str, out_final_dir: str) -> dict[str, str]:
+    """Deterministically extract and decode the exact 5 ReaperVI spatial WAV files."""
+    cooked = os.path.join(me3_root, "BioGame", "CookedPCConsole")
+    os.makedirs(out_final_dir, exist_ok=True)
+
+    pcc_cache = {}
+    outputs = {}
+    for wav_name, pcc_name, kind, target_name, target_wem_id in REAPER_AUDIO_PACK:
+        if pcc_name not in pcc_cache:
+            pcc_cache[pcc_name] = extract_wwise_streams(pcc_name, None, me3_root=me3_root)
+        data, _names, _exports, streams = pcc_cache[pcc_name]
+        out_wav = os.path.join(out_final_dir, wav_name)
+
+        if kind == "stream":
+            match = [s for s in streams if s[0].lower() == target_name.lower()]
+            if not match:
+                raise RuntimeError(f"WwiseStream '{target_name}' not found in {pcc_name}")
+            _, afc, off, sz = match[0]
+            with open(os.path.join(cooked, afc), "rb") as af:
                 af.seek(off)
                 wem = af.read(sz)
-            out_wav = os.path.join(out_named, f"stream_{sname}.wav")
-            dur = decode_to_wav(wem, out_wav)
+        else:
+            ev_map = map_hirc_events(data, [target_name])
+            if target_name not in ev_map:
+                raise RuntimeError(f"WwiseEvent '{target_name}' not found in {pcc_name}")
+            _bi, data_off, wems = ev_map[target_name]
+            if target_wem_id not in wems:
+                raise RuntimeError(f"WEM {target_wem_id} not found under '{target_name}' in {pcc_name}")
+            woff, wsz = wems[target_wem_id]
+            wem = data[data_off + woff:data_off + woff + wsz]
+
+        dur = decode_to_wav(wem, out_wav, vgmstream_exe=vgmstream_exe)
+        print(f"  [AUDIO] {wav_name:16s} <- {pcc_name} ({target_name}) -> {dur:.2f}s ({os.path.getsize(out_wav):,} B)")
+        outputs[wav_name] = out_wav
+    return outputs
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Extract ReaperVI spatial WAV audio from Mass Effect 3 LE")
+    ap.add_argument("--me3-dir", default=DEFAULT_ME3_ROOT, help="Path to Mass Effect LE Game/ME3 directory")
+    ap.add_argument("--vgmstream", default=DEFAULT_VGMSTREAM, help="Path to vgmstream-cli.exe")
+    ap.add_argument("--out", default=os.path.join(DEFAULT_OUT_DIR, "final"), help="Output directory for the 5 WAV clips")
+    ap.add_argument("--dump-all", action="store_true", help="Dump all matching Reaper events/streams instead of only the 5 pack WAVs")
+    args = ap.parse_args()
+
+    if not args.dump_all:
+        export_reaper_audio_pack(args.me3_dir, args.vgmstream, args.out)
+        return
+
+    cooked = os.path.join(args.me3_dir, "BioGame", "CookedPCConsole")
+    os.makedirs(args.out, exist_ok=True)
+    for pcc in ["BioD_Gth002_220ReaperAwakes.pcc", "BioD_Gth002_310OnFoot.pcc", "BioD_Cat002_080Reapers.pcc"]:
+        print(f"=== {pcc} ===")
+        data, names, exports, streams = extract_wwise_streams(
+            pcc, ["reaper", "beam", "laser", "horn", "roar", "stomp", "foot", "eye"], me3_root=args.me3_dir
+        )
+        for sname, afc, off, sz in streams:
+            with open(os.path.join(cooked, afc), "rb") as af:
+                af.seek(off)
+                wem = af.read(sz)
+            out_wav = os.path.join(args.out, f"stream_{sname}.wav")
+            dur = decode_to_wav(wem, out_wav, vgmstream_exe=args.vgmstream)
             print(f"  [STREAM] {sname} ({afc} @ {off:#x}, {sz}B) -> {dur:.2f}s")
         ev_names = [e[2] for e in exports if e[1] == "WwiseEvent" and any(k in e[2].lower() for k in ["reaper", "beam", "laser", "horn", "roar", "stomp", "foot", "eye"])]
         ev_map = map_hirc_events(data, ev_names)
         for ename, (bi, data_off, wems) in sorted(ev_map.items()):
             for wid, (woff, wsz) in wems.items():
                 wem = data[data_off + woff:data_off + woff + wsz]
-                out_wav = os.path.join(out_named, f"evt_{ename}_{wid}.wav")
-                dur = decode_to_wav(wem, out_wav)
+                out_wav = os.path.join(args.out, f"evt_{ename}_{wid}.wav")
+                dur = decode_to_wav(wem, out_wav, vgmstream_exe=args.vgmstream)
                 print(f"  [EVENT ] {ename} -> WEM {wid} ({wsz}B) -> {dur:.2f}s")
+
+
+if __name__ == "__main__":
+    main()

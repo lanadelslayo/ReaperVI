@@ -1,0 +1,913 @@
+#!/usr/bin/env python3
+"""All-in-one setup, tool downloader, extractor, converter, builder, and installer for ReaperVI.
+
+Handles the entire pipeline on a clean Windows PC with zero proprietary files shipped:
+  1. Ensures Python Pillow (PIL) is installed.
+  2. Downloads & unpacks required open-source tools (VISE scripts, OpenRAGE, UE Viewer/umodel, vgmstream-cli).
+  3. Extracts Sovereign's mesh, BioWare animations, and 4K textures from your Mass Effect 3 LE install.
+  4. Extracts & decodes the 5 spatial Reaper WAV clips from your Mass Effect 3 LE install.
+  5. Extracts the stock GTA VI prop donor from your GTA VI install with OpenRAGE.
+  6. Converts everything into 36 standalone RAGE9 .zdr/.ztyp props, 5 runtime .dgtex 2K/1K textures,
+     and src/reaper_anims.bin.
+  7. Builds plugins/ReaperVI.asi via Cargo + MSVC (if Rust & VS Build Tools are installed).
+  8. Installs everything into your VISE runner folder (vodka-win64) with zero base-game overrides.
+
+Usage:
+    python setup_reaper.py
+    python setup_reaper.py --me3-dir "D:\\SteamLibrary\\steamapps\\common\\Mass Effect Legendary Edition\\Game\\ME3" --gta6-dir "D:\\Games\\GTA VI"
+    python setup_reaper.py --help
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import io
+import json
+import os
+import pathlib
+import re
+import shutil
+import string
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+import zipfile
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent
+USER_AGENT = "ReaperVI-Setup/0.1 (+https://github.com/lanadelslayo/ReaperVI)"
+
+FALLBACK_OPENRAGE_URL = (
+    "https://github.com/Two-Play/openRAGE/releases/download/v0.9.0/openrage-v0.9.0-windows-x86_64.zip"
+)
+FALLBACK_UMODEL_URL = "https://www.gildor.org/down/47/umodel/umodel_win32.zip"
+FALLBACK_VGMSTREAM_URL = (
+    "https://github.com/vgmstream/vgmstream-releases/releases/download/nightly/vgmstream-win64.zip"
+)
+VISE_REPO_URL = "https://github.com/letilav0/VISE.git"
+VISE_ZIP_URL = "https://github.com/letilav0/VISE/archive/refs/heads/main.zip"
+
+DONOR_DR_RPF_PATH = "levels.rpf/levels/americas/props/electronics/am_electronics.rpf/Prop_Am_Camera_Action_01a.#dr"
+DONOR_TYP_RPF_PATH = "levels.rpf/levels/americas/props/electronics/am_electronics_metadata.rpf/am_electronics.#typ"
+
+
+# ---- Console helpers -----------------------------------------------------------------------------
+
+def banner(step: int, total: int, title: str):
+    print(f"\n[{step}/{total}] {title}")
+    print("-" * 72)
+
+
+def fail(msg: str) -> None:
+    print(f"\nERROR: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def run_checked(cmd: list[str], env: dict[str, str] | None = None, cwd: str | None = None, quiet: bool = False):
+    print(f"  > {' '.join(cmd)}", flush=True)
+    if quiet:
+        res = subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True)
+        if res.returncode != 0:
+            if res.stdout:
+                print(res.stdout)
+            if res.stderr:
+                print(res.stderr, file=sys.stderr)
+            raise RuntimeError(f"Command failed (exit {res.returncode}): {cmd[0]}")
+        return res
+    res = subprocess.run(cmd, env=env, cwd=cwd)
+    if res.returncode != 0:
+        raise RuntimeError(f"Command failed (exit {res.returncode}): {cmd[0]}")
+    return res
+
+
+# ---- Windows game installation auto-detection ----------------------------------------------------
+
+def get_windows_drives() -> list[str]:
+    if os.name != "nt":
+        return []
+    mask = ctypes.windll.kernel32.GetLogicalDrives()
+    return [f"{letter}:\\" for i, letter in enumerate(string.ascii_uppercase) if mask & (1 << i)]
+
+
+def steam_library_roots() -> list[pathlib.Path]:
+    roots: list[pathlib.Path] = []
+    if os.name == "nt":
+        try:
+            import winreg
+
+            for hive, sub in (
+                (winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Valve\Steam"),
+            ):
+                try:
+                    with winreg.OpenKey(hive, sub) as k:
+                        for val in ("SteamPath", "InstallPath"):
+                            try:
+                                p, _ = winreg.QueryValueEx(k, val)
+                                if p:
+                                    roots.append(pathlib.Path(p))
+                            except OSError:
+                                pass
+                except OSError:
+                    pass
+        except ImportError:
+            pass
+
+    expanded: list[pathlib.Path] = []
+    seen = set()
+    for base in roots:
+        if safe_is_dir(base):
+            for p in [base]:
+                k = str(p).lower()
+                if k not in seen:
+                    seen.add(k)
+                    expanded.append(p)
+            vdf = base / "steamapps" / "libraryfolders.vdf"
+            if safe_is_file(vdf):
+                text = vdf.read_text(encoding="utf-8", errors="ignore")
+                for m in re.finditer(r'"path"\s+"([^"]+)"', text):
+                    lp = pathlib.Path(m.group(1).replace("\\\\", "\\"))
+                    k = str(lp).lower()
+                    if safe_is_dir(lp) and k not in seen:
+                        seen.add(k)
+                        expanded.append(lp)
+    return expanded
+
+
+def safe_is_file(p: pathlib.Path) -> bool:
+    try:
+        return p.is_file()
+    except OSError:
+        return False
+
+
+def safe_is_dir(p: pathlib.Path) -> bool:
+    try:
+        return p.is_dir()
+    except OSError:
+        return False
+
+
+def is_valid_me3_dir(p: pathlib.Path) -> bool:
+    cooked = p / "BioGame" / "CookedPCConsole"
+    return safe_is_file(cooked / "BioD_Cat002_080Reapers.pcc")
+
+
+def normalize_me3_dir(raw: str | pathlib.Path) -> pathlib.Path:
+    p = pathlib.Path(raw).expanduser().resolve()
+    for cand in (p, p / "Game" / "ME3", p.parent, p.parent.parent):
+        if is_valid_me3_dir(cand):
+            return cand
+    return p
+
+
+def detect_me3_dir() -> pathlib.Path | None:
+    candidates: list[pathlib.Path] = []
+    for lib in steam_library_roots():
+        candidates.append(lib / "steamapps" / "common" / "Mass Effect Legendary Edition" / "Game" / "ME3")
+        candidates.append(lib / "steamapps" / "common" / "Mass Effect 3")
+
+    for drv in get_windows_drives():
+        d = pathlib.Path(drv)
+        for rel in (
+            r"SteamLibrary\steamapps\common\Mass Effect Legendary Edition\Game\ME3",
+            r"Program Files (x86)\Steam\steamapps\common\Mass Effect Legendary Edition\Game\ME3",
+            r"Program Files\EA Games\Mass Effect Legendary Edition\Game\ME3",
+            r"Program Files (x86)\Origin Games\Mass Effect Legendary Edition\Game\ME3",
+            r"Games\Mass Effect Legendary Edition\Game\ME3",
+            r"Mass Effect Legendary Edition\Game\ME3",
+        ):
+            candidates.append(d / rel)
+
+    for c in candidates:
+        if is_valid_me3_dir(c):
+            return c
+    return None
+
+
+def is_valid_gta6_dir(p: pathlib.Path) -> bool:
+    return safe_is_file(p / "data" / "ttdb" / "props" / "ttdb_props_1_3.ttpf") and safe_is_file(p / "levels.rpf")
+
+
+def detect_gta6_dir(vodka_hint: pathlib.Path | None = None) -> pathlib.Path | None:
+    candidates: list[pathlib.Path] = []
+    if vodka_hint:
+        candidates.extend([vodka_hint, vodka_hint.parent, vodka_hint.parent.parent])
+    for drv in get_windows_drives():
+        d = pathlib.Path(drv)
+        for rel in (
+            r"Games\GTA VI",
+            r"GTA VI",
+            r"Games\Grand Theft Auto VI",
+            r"Grand Theft Auto VI",
+            r"SteamLibrary\steamapps\common\Grand Theft Auto VI",
+            r"Program Files\Rockstar Games\Grand Theft Auto VI",
+        ):
+            candidates.append(d / rel)
+    for c in candidates:
+        if is_valid_gta6_dir(c):
+            return c
+    return None
+
+
+def is_valid_vodka_dir(p: pathlib.Path) -> bool:
+    return safe_is_file(p / "vise_core.dll") or safe_is_dir(p / "plugins")
+
+
+def detect_vodka_dir(gta6_dir: pathlib.Path | None) -> pathlib.Path | None:
+    candidates: list[pathlib.Path] = []
+    if gta6_dir:
+        candidates.extend([
+            gta6_dir / "vodka-win64",
+            gta6_dir / "vodka",
+            gta6_dir.parent / "vodka-win64",
+            gta6_dir,
+        ])
+    for c in candidates:
+        if is_valid_vodka_dir(c):
+            return c
+    return None
+
+
+def prompt_path(label: str, validator, normalizer=None, optional: bool = False) -> pathlib.Path | None:
+    while True:
+        suffix = " (press Enter to skip)" if optional else ""
+        val = input(f"Enter path to {label}{suffix}: ").strip().strip('"')
+        if not val and optional:
+            return None
+        if not val:
+            continue
+        p = normalizer(val) if normalizer else pathlib.Path(val).expanduser().resolve()
+        if validator(p):
+            return p
+        print(f"  Path did not look valid: {p}")
+
+
+# ---- HTTP downloads & tool provisioning ----------------------------------------------------------
+
+def http_get_bytes(url: str, timeout: int = 30) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def http_download(url: str, dest: pathlib.Path) -> pathlib.Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_suffix(dest.suffix + ".part")
+    print(f"  Downloading {url}")
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=60) as resp, open(part, "wb") as out:
+        total = int(resp.headers.get("Content-Length") or 0)
+        done = 0
+        chunk_sz = 1024 * 128
+        last_pct = -1
+        while True:
+            chunk = resp.read(chunk_sz)
+            if not chunk:
+                break
+            out.write(chunk)
+            done += len(chunk)
+            if total > 0:
+                pct = int(done * 100 / total)
+                if pct >= last_pct + 10 or pct == 100:
+                    print(f"    ... {pct:3d}% ({done / (1024 * 1024):.1f} / {total / (1024 * 1024):.1f} MB)")
+                    last_pct = pct
+    part.replace(dest)
+    return dest
+
+
+def extract_zip(zip_path: pathlib.Path, out_dir: pathlib.Path):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        zf.extractall(out_dir)
+
+
+def resolve_github_asset_url(api_url: str, pattern: str, fallback: str) -> str:
+    try:
+        data = json.loads(http_get_bytes(api_url, timeout=20).decode("utf-8"))
+        for asset in data.get("assets", []):
+            name = asset.get("name", "")
+            if re.search(pattern, name, re.IGNORECASE):
+                return asset["browser_download_url"]
+    except Exception as exc:
+        print(f"  Note: GitHub API lookup failed ({exc}); using fallback URL.")
+    return fallback
+
+
+def resolve_umodel_url() -> str:
+    try:
+        html = http_get_bytes("https://www.gildor.org/downloads", timeout=20).decode("utf-8", errors="ignore")
+        m = re.search(r'href="([^"]*umodel_win32\.zip)"', html, re.IGNORECASE)
+        if m:
+            href = m.group(1)
+            return href if href.startswith("http") else f"https://www.gildor.org{href}"
+    except Exception as exc:
+        print(f"  Note: gildor.org lookup failed ({exc}); using fallback URL.")
+    return FALLBACK_UMODEL_URL
+
+
+def ensure_pillow():
+    try:
+        import PIL  # noqa: F401
+
+        print("  Pillow (PIL): already installed.")
+        return
+    except ImportError:
+        pass
+    print("  Pillow (PIL) not found; installing with pip...")
+    run_checked([sys.executable, "-m", "pip", "install", "--user", "Pillow"])
+
+
+def ensure_vise(tools_dir: pathlib.Path, force: bool = False) -> pathlib.Path:
+    vise_dir = tools_dir / "VISE"
+    marker_prop = vise_dir / "scripts" / "stream-prop" / "stream_prop.py"
+    marker_tex = vise_dir / "scripts" / "stream-texture" / "dgtex.py"
+    if not force and marker_prop.is_file() and marker_tex.is_file():
+        print(f"  VISE scripts: ready ({vise_dir})")
+        return vise_dir
+
+    if vise_dir.exists():
+        shutil.rmtree(vise_dir)
+
+    git_exe = shutil.which("git")
+    if git_exe:
+        print("  Cloning VISE (shallow)...")
+        run_checked([git_exe, "clone", "--depth", "1", VISE_REPO_URL, str(vise_dir)])
+    else:
+        dl = tools_dir / "_downloads" / "vise-main.zip"
+        http_download(VISE_ZIP_URL, dl)
+        tmp_dir = tools_dir / "_vise_extract"
+        if tmp_dir.exists():
+            shutil.rmtree(tmp_dir)
+        extract_zip(dl, tmp_dir)
+        inner = next(tmp_dir.iterdir())
+        inner.rename(vise_dir)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    if not (marker_prop.is_file() and marker_tex.is_file()):
+        fail(f"VISE download succeeded but stream-prop/stream-texture scripts are missing under {vise_dir}")
+    print(f"  VISE scripts: ready ({vise_dir})")
+    return vise_dir
+
+
+def find_file_recursive(root: pathlib.Path, filename: str) -> pathlib.Path | None:
+    if not root.is_dir():
+        return None
+    low = filename.lower()
+    for p in root.rglob("*"):
+        if p.is_file() and p.name.lower() == low:
+            return p
+    return None
+
+
+def ensure_openrage(tools_dir: pathlib.Path, force: bool = False) -> pathlib.Path:
+    out_dir = tools_dir / "openrage"
+    existing = None if force else find_file_recursive(out_dir, "openrage.exe")
+    if existing:
+        print(f"  OpenRAGE: ready ({existing})")
+        return existing
+
+    url = resolve_github_asset_url(
+        "https://api.github.com/repos/Two-Play/openRAGE/releases/latest",
+        r"windows-x86_64\.zip$",
+        FALLBACK_OPENRAGE_URL,
+    )
+    dl = tools_dir / "_downloads" / os.path.basename(url)
+    if force or not dl.is_file():
+        http_download(url, dl)
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    extract_zip(dl, out_dir)
+    exe = find_file_recursive(out_dir, "openrage.exe")
+    if not exe:
+        fail(f"openrage.exe not found after extracting {dl}")
+    print(f"  OpenRAGE: ready ({exe})")
+    return exe
+
+
+def ensure_umodel(tools_dir: pathlib.Path, force: bool = False) -> pathlib.Path:
+    out_dir = tools_dir / "umodel"
+    existing = None if force else (
+        find_file_recursive(out_dir, "umodel_64.exe") or find_file_recursive(out_dir, "umodel.exe")
+    )
+    if existing:
+        print(f"  UE Viewer (umodel): ready ({existing})")
+        return existing
+
+    url = resolve_umodel_url()
+    dl = tools_dir / "_downloads" / "umodel_win32.zip"
+    if force or not dl.is_file():
+        http_download(url, dl)
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    extract_zip(dl, out_dir)
+    exe = find_file_recursive(out_dir, "umodel_64.exe") or find_file_recursive(out_dir, "umodel.exe")
+    if not exe:
+        fail(f"umodel_64.exe not found after extracting {dl}")
+    print(f"  UE Viewer (umodel): ready ({exe})")
+    return exe
+
+
+def ensure_vgmstream(tools_dir: pathlib.Path, force: bool = False) -> pathlib.Path:
+    out_dir = tools_dir / "vgmstream"
+    existing = None if force else find_file_recursive(out_dir, "vgmstream-cli.exe")
+    if existing:
+        print(f"  vgmstream-cli: ready ({existing})")
+        return existing
+
+    url = resolve_github_asset_url(
+        "https://api.github.com/repos/vgmstream/vgmstream-releases/releases/tags/nightly",
+        r"vgmstream-win64\.zip$",
+        FALLBACK_VGMSTREAM_URL,
+    )
+    dl = tools_dir / "_downloads" / "vgmstream-win64.zip"
+    if force or not dl.is_file():
+        http_download(url, dl)
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    extract_zip(dl, out_dir)
+    exe = find_file_recursive(out_dir, "vgmstream-cli.exe")
+    if not exe:
+        fail(f"vgmstream-cli.exe not found after extracting {dl}")
+    print(f"  vgmstream-cli: ready ({exe})")
+    return exe
+
+
+# ---- Pipeline stages -----------------------------------------------------------------------------
+
+def extract_me3_reaper_assets(umodel_exe: pathlib.Path, me3_dir: pathlib.Path, out_dir: pathlib.Path, force: bool):
+    base = out_dir / "BioD_Cat002_080Reapers"
+    expected = [
+        base / "SkeletalMesh3" / "SovereignA_MDL.psk",
+        base / "AnimSet" / "BioAnimSetData_0.psa",
+        base / "Texture2D" / "SovereignA_Body_Diff.png",
+        base / "Texture2D" / "SovereignA_Body_Norm.png",
+        base / "Texture2D" / "SovereignA_Body_Spec.png",
+        base / "Texture2D" / "SovereignA_Legs_Diff.png",
+        base / "Texture2D" / "SovereignA_Legs_Norm.png",
+        base / "Texture2D" / "SovereignA_Legs_Spec.png",
+    ]
+    if not force and all(p.is_file() for p in expected):
+        print(f"  Sovereign mesh, animations, and 4K textures already extracted in {base}")
+        return expected[0], expected[1], base / "Texture2D"
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cooked = me3_dir / "BioGame" / "CookedPCConsole"
+    is_le = (me3_dir / "Binaries" / "Win64" / "oo2core_8_win64.dll").is_file()
+    game_tag = "massl" if is_le else "mass3"
+
+    env = os.environ.copy()
+    win64_bin = me3_dir / "Binaries" / "Win64"
+    if win64_bin.is_dir():
+        env["PATH"] = str(win64_bin) + os.pathsep + env.get("PATH", "")
+
+    run_checked([
+        str(umodel_exe),
+        "-export",
+        f"-game={game_tag}",
+        f"-path={cooked}",
+        f"-out={out_dir}",
+        "-png",
+        "-psk",
+        "BioD_Cat002_080Reapers.pcc",
+    ], env=env)
+
+    missing = [str(p) for p in expected if not p.is_file()]
+    if missing:
+        fail("umodel export finished, but required Sovereign files are missing:\n  " + "\n  ".join(missing))
+    print(f"  Extracted Sovereign mesh, BioWare animations, and 6 4K textures -> {base}")
+    return expected[0], expected[1], base / "Texture2D"
+
+
+def extract_me3_audio(me3_dir: pathlib.Path, vgmstream_exe: pathlib.Path, out_final_dir: pathlib.Path, force: bool):
+    expected = [out_final_dir / n for n in ("horn.wav", "stomp.wav", "beam_charge.wav", "beam_sweep.wav", "servos.wav")]
+    if not force and all(p.is_file() and p.stat().st_size > 1000 for p in expected):
+        print(f"  5 spatial Reaper WAV clips already decoded in {out_final_dir}")
+        return out_final_dir
+
+    run_checked([
+        sys.executable,
+        str(REPO_ROOT / "tools" / "resolve_me3_audio.py"),
+        "--me3-dir", str(me3_dir),
+        "--vgmstream", str(vgmstream_exe),
+        "--out", str(out_final_dir),
+    ])
+    missing = [str(p) for p in expected if not p.is_file()]
+    if missing:
+        fail("Audio extraction missing expected WAVs:\n  " + "\n  ".join(missing))
+    return out_final_dir
+
+
+def extract_gta6_donor(openrage_exe: pathlib.Path, gta6_dir: pathlib.Path, donor_dir: pathlib.Path, force: bool):
+    dr = None if force else find_file_recursive(donor_dir, "Prop_Am_Camera_Action_01a.#dr")
+    typ = None if force else find_file_recursive(donor_dir, "am_electronics.#typ")
+    if dr and typ:
+        print(f"  Stock GTA VI donor already extracted: {dr.name}, {typ.name}")
+        return dr, typ
+
+    donor_dir.mkdir(parents=True, exist_ok=True)
+    run_checked([str(openrage_exe), "--game", str(gta6_dir), "extract", DONOR_DR_RPF_PATH, "-o", str(donor_dir)])
+    run_checked([str(openrage_exe), "--game", str(gta6_dir), "extract", DONOR_TYP_RPF_PATH, "-o", str(donor_dir)])
+
+    dr = find_file_recursive(donor_dir, "Prop_Am_Camera_Action_01a.#dr")
+    typ = find_file_recursive(donor_dir, "am_electronics.#typ")
+    if not (dr and typ):
+        fail(f"OpenRAGE extract did not produce Prop_Am_Camera_Action_01a.#dr and am_electronics.#typ under {donor_dir}")
+    print(f"  Extracted GTA VI donor -> {donor_dir}")
+    return dr, typ
+
+
+def convert_reaper_assets(
+    vise_dir: pathlib.Path,
+    psk: pathlib.Path,
+    psa: pathlib.Path,
+    tex_dir: pathlib.Path,
+    donor_dr: pathlib.Path,
+    donor_typ: pathlib.Path,
+    stock_pool: pathlib.Path,
+    stream_out: pathlib.Path,
+    dgtex_out: pathlib.Path,
+    height_m: float,
+):
+    anims_bin = REPO_ROOT / "src" / "reaper_anims.bin"
+    meta_json = REPO_ROOT / "reaper_rig_meta.json"
+    run_checked([
+        sys.executable,
+        str(REPO_ROOT / "tools" / "build_reaper_props.py"),
+        "--vise-dir", str(vise_dir),
+        "--psk", str(psk),
+        "--psa", str(psa),
+        "--tex-dir", str(tex_dir),
+        "--donor-dr", str(donor_dr),
+        "--donor-typ", str(donor_typ),
+        "--stock-pool", str(stock_pool),
+        "--height", str(height_m),
+        "--out", str(stream_out),
+        "--dgtex-out", str(dgtex_out),
+        "--meta", str(meta_json),
+        "--anims", str(anims_bin),
+    ])
+
+    addon_dir = stream_out / "addon"
+    zdrs = list(addon_dir.glob("reaper_sov_*.zdr"))
+    ztyps = list(addon_dir.glob("reaper_sov_*.ztyp"))
+    dgtexs = list(dgtex_out.glob("*.dgtex"))
+    if len(zdrs) != 18 or len(ztyps) != 18 or len(dgtexs) != 5 or not anims_bin.is_file():
+        fail(
+            f"Conversion check failed: {len(zdrs)} zdr, {len(ztyps)} ztyp, {len(dgtexs)} dgtex, "
+            f"anims={anims_bin.is_file()}"
+        )
+    print(f"  Verified 18 .zdr + 18 .ztyp + 5 .dgtex + {anims_bin.name} ({anims_bin.stat().st_size:,} B)")
+    return addon_dir, dgtex_out
+
+
+def find_cargo() -> pathlib.Path | None:
+    p = shutil.which("cargo")
+    if p:
+        return pathlib.Path(p)
+    home_cargo = pathlib.Path.home() / ".cargo" / "bin" / "cargo.exe"
+    return home_cargo if home_cargo.is_file() else None
+
+
+def find_vcvars64() -> pathlib.Path | None:
+    vswhere = pathlib.Path(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe")
+    if vswhere.is_file():
+        res = subprocess.run(
+            [str(vswhere), "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            cand = pathlib.Path(res.stdout.strip()) / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"
+            if cand.is_file():
+                return cand
+    for base in (
+        r"C:\Program Files\Microsoft Visual Studio\2022\Community",
+        r"C:\Program Files\Microsoft Visual Studio\2022\Professional",
+        r"C:\Program Files\Microsoft Visual Studio\2022\Enterprise",
+        r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools",
+        r"C:\Program Files\Microsoft Visual Studio\18\Community",
+        r"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools",
+    ):
+        cand = pathlib.Path(base) / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"
+        if cand.is_file():
+            return cand
+    return None
+
+
+def build_reaper_plugin() -> pathlib.Path | None:
+    cargo = find_cargo()
+    if not cargo:
+        print("  WARNING: Rust/Cargo not found. Skipping ReaperVI.asi build.")
+        print("           Install Rust (https://rustup.rs) and re-run with `python setup_reaper.py`.")
+        return None
+    vcvars = find_vcvars64()
+    if not vcvars:
+        print("  WARNING: Visual Studio C++ Build Tools (vcvars64.bat) not found. Skipping ReaperVI.asi build.")
+        print("           Install 'Desktop development with C++' via Visual Studio Installer and re-run.")
+        return None
+
+    manifest = REPO_ROOT / "Cargo.toml"
+    cmd_line = f'call "{vcvars}" >nul && "{cargo}" build --release --manifest-path "{manifest}"'
+    print(f"  > {cmd_line}", flush=True)
+    res = subprocess.run(cmd_line, cwd=str(REPO_ROOT), shell=True)
+    if res.returncode != 0:
+        fail("Cargo release build failed.")
+    dll = REPO_ROOT / "target" / "release" / "reaper_vi.dll"
+    if not dll.is_file():
+        fail(f"Build succeeded but {dll} was not found.")
+    print(f"  Built ReaperVI plugin -> {dll} ({dll.stat().st_size:,} B)")
+    return dll
+
+
+def ensure_vise_textures_junction(vodka_dir: pathlib.Path, gta6_dir: pathlib.Path):
+    """Ensure vise-textures.asi can find GTA VI's stock data/ttdb pool without editing base game files."""
+    if (vodka_dir / "data" / "ttdb").is_dir():
+        return
+    expected_game_data = vodka_dir.parent / "game" / "data"
+    if (expected_game_data / "ttdb").is_dir():
+        return
+    stock_data = gta6_dir / "data"
+    if not (stock_data / "ttdb").is_dir():
+        return
+    expected_game_data.parent.mkdir(parents=True, exist_ok=True)
+    print(f"  Creating read-only directory junction for vise-textures.asi: {expected_game_data} -> {stock_data}")
+    res = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(expected_game_data), str(stock_data)],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        print(f"  WARNING: Could not create junction ({res.stderr.strip() or res.stdout.strip()}).")
+        print(f"           Run manually: mklink /J \"{expected_game_data}\" \"{stock_data}\"")
+
+
+def verify_vise_runtime(vodka_dir: pathlib.Path, gta6_dir: pathlib.Path) -> list[str]:
+    """Verify required VISE v0.9.0+ runtime files and ttdb texture pool visibility."""
+    warnings: list[str] = []
+    required = [
+        vodka_dir / "vise_core.dll",
+        vodka_dir / "plugins" / "vise-vfs.asi",
+        vodka_dir / "plugins" / "vise-luau.asi",
+        vodka_dir / "plugins" / "vise-textures.asi",
+    ]
+    missing = [p.name for p in required if not safe_is_file(p)]
+    if missing:
+        warnings.append(
+            f"Missing VISE runtime files in {vodka_dir}: {', '.join(missing)}. "
+            "Install VISE v0.9.0+ from https://github.com/letilav0/VISE/releases."
+        )
+    has_ttdb = (
+        safe_is_dir(vodka_dir / "data" / "ttdb")
+        or safe_is_dir(vodka_dir.parent / "game" / "data" / "ttdb")
+        or safe_is_dir(gta6_dir / "game" / "data" / "ttdb")
+    )
+    if not has_ttdb:
+        warnings.append(
+            f"vise-textures.asi may not find data\\ttdb beside {vodka_dir}. "
+            f"Create junction: mklink /J \"{vodka_dir.parent / 'game' / 'data'}\" \"{gta6_dir / 'data'}\""
+        )
+    return warnings
+
+
+def uninstall_from_vodka(vodka_dir: pathlib.Path):
+    """Cleanly remove all ReaperVI mod files from vodka-win64 (zero base-game files touched)."""
+    targets = [
+        vodka_dir / "plugins" / "ReaperVI.asi",
+        vodka_dir / "plugins" / "ReaperVI.ini",
+        vodka_dir / "plugins" / "ReaperVI.log",
+        vodka_dir / "plugins" / "ReaperVI_assets",
+        vodka_dir / "mods" / "textures" / "reaper_vi",
+        vodka_dir / "scripts" / "reaper_vi_audio.luau",
+        vodka_dir / "scripts" / "reaper_vi_audio",
+    ]
+    removed = 0
+    for t in targets:
+        if t.is_dir():
+            shutil.rmtree(t)
+            print(f"  Removed directory: {t}")
+            removed += 1
+        elif t.is_file():
+            try:
+                t.unlink()
+            except PermissionError:
+                fail(f"Cannot remove {t} because GTA VI is currently running. Close the game and retry.")
+            print(f"  Removed file     : {t}")
+            removed += 1
+    if removed == 0:
+        print(f"  No ReaperVI files found in {vodka_dir}.")
+    else:
+        print(f"\nUninstalled ReaperVI ({removed} item(s) removed). Base game untouched.")
+
+
+def install_to_vodka(
+    vodka_dir: pathlib.Path,
+    gta6_dir: pathlib.Path,
+    addon_dir: pathlib.Path,
+    dgtex_out: pathlib.Path,
+    audio_final_dir: pathlib.Path | None,
+    built_dll: pathlib.Path | None,
+):
+    plugins_dir = vodka_dir / "plugins"
+    assets_dir = plugins_dir / "ReaperVI_assets"
+    tex_dir = vodka_dir / "mods" / "textures" / "reaper_vi"
+    scripts_dir = vodka_dir / "scripts"
+    audio_dst = scripts_dir / "reaper_vi_audio"
+
+    plugins_dir.mkdir(parents=True, exist_ok=True)
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    tex_dir.mkdir(parents=True, exist_ok=True)
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+
+    if built_dll and built_dll.is_file():
+        dst_asi = plugins_dir / "ReaperVI.asi"
+        try:
+            shutil.copy2(built_dll, dst_asi)
+        except PermissionError:
+            fail(f"Cannot overwrite {dst_asi} — GTA VI is currently running. Close the game and re-run setup_reaper.py.")
+        print(f"  Installed {dst_asi} ({dst_asi.stat().st_size:,} B)")
+
+    # Remove stale ReaperVI add-on props/textures before copying fresh outputs
+    for old in assets_dir.glob("reaper_sov_*"):
+        if old.is_file() and old.suffix.lower() in (".zdr", ".ztyp"):
+            old.unlink()
+    for old in tex_dir.glob("*.dgtex"):
+        old.unlink()
+
+    prop_cnt = 0
+    for f in sorted(addon_dir.iterdir()):
+        if f.suffix.lower() in (".zdr", ".ztyp"):
+            shutil.copy2(f, assets_dir / f.name)
+            prop_cnt += 1
+    print(f"  Installed {prop_cnt} add-on prop files -> {assets_dir}")
+
+    tex_cnt = 0
+    for f in sorted(dgtex_out.glob("*.dgtex")):
+        shutil.copy2(f, tex_dir / f.name)
+        tex_cnt += 1
+    print(f"  Installed {tex_cnt} runtime .dgtex textures -> {tex_dir}")
+
+    shutil.copy2(REPO_ROOT / "scripts" / "reaper_vi_audio.luau", scripts_dir / "reaper_vi_audio.luau")
+    print(f"  Installed {scripts_dir / 'reaper_vi_audio.luau'}")
+
+    wav_cnt = 0
+    if audio_final_dir and audio_final_dir.is_dir():
+        audio_dst.mkdir(parents=True, exist_ok=True)
+        for f in sorted(audio_final_dir.glob("*.wav")):
+            shutil.copy2(f, audio_dst / f.name)
+            wav_cnt += 1
+        print(f"  Installed {wav_cnt} spatial WAV clips -> {audio_dst}")
+
+    ensure_vise_textures_junction(vodka_dir, gta6_dir)
+
+    # Final post-install verification
+    asi_ok = safe_is_file(plugins_dir / "ReaperVI.asi")
+    luau_ok = safe_is_file(scripts_dir / "reaper_vi_audio.luau")
+    print(
+        f"  Install check: ReaperVI.asi={'OK' if asi_ok else 'MISSING'}, "
+        f"props={prop_cnt}/36, textures={tex_cnt}/5, "
+        f"audio_bridge={'OK' if luau_ok else 'MISSING'}, wavs={wav_cnt}/5"
+    )
+    for warn in verify_vise_runtime(vodka_dir, gta6_dir):
+        print(f"  WARNING: {warn}")
+
+
+# ---- Entry point ---------------------------------------------------------------------------------
+
+def main():
+    if sys.version_info < (3, 10):
+        fail("Python 3.10 or newer is required.")
+
+    ap = argparse.ArgumentParser(
+        description="All-in-one tool downloader, ME3 extractor, RAGE9 converter, builder, and installer for ReaperVI."
+    )
+    ap.add_argument("--me3-dir", help="Path to Mass Effect Legendary Edition Game\\ME3 folder (auto-detected if omitted)")
+    ap.add_argument("--gta6-dir", help="Path to GTA VI folder containing levels.rpf and data\\ttdb (auto-detected if omitted)")
+    ap.add_argument("--vodka-dir", help="Path to VISE runner folder e.g. vodka-win64 (auto-detected if omitted)")
+    ap.add_argument("--tools-dir", default=str(REPO_ROOT / ".tools"), help="Directory where tools are downloaded/cached (default: .tools)")
+    ap.add_argument("--work-dir", default=str(REPO_ROOT / ".work"), help="Directory for extracted intermediate assets (default: .work)")
+    ap.add_argument("--height", type=float, default=320.0, help="Target Sovereign height in meters (default: 320.0)")
+    ap.add_argument("--skip-audio", action="store_true", help="Skip extracting the 5 ME3 spatial WAV audio clips")
+    ap.add_argument("--skip-build", action="store_true", help="Skip compiling ReaperVI.asi with Cargo")
+    ap.add_argument("--skip-install", action="store_true", help="Skip copying built assets/plugin into vodka-win64")
+    ap.add_argument("--force", action="store_true", help="Re-download tools and re-extract assets even if already present")
+    ap.add_argument("--uninstall", action="store_true", help="Remove all ReaperVI files from the VISE runner folder and exit")
+    ap.add_argument("--non-interactive", action="store_true", help="Fail instead of prompting if game folders cannot be auto-detected")
+    ap.add_argument("--dry-run", action="store_true", help="Detect game/tool paths and print plan without modifying files")
+    args = ap.parse_args()
+
+    print("=== ReaperVI All-in-One Asset Extractor, Converter & Installer ===")
+
+    vodka_dir = pathlib.Path(args.vodka_dir).expanduser().resolve() if args.vodka_dir else None
+    if args.uninstall:
+        gta6_hint = pathlib.Path(args.gta6_dir).expanduser().resolve() if args.gta6_dir else detect_gta6_dir(vodka_dir)
+        if not vodka_dir:
+            vodka_dir = detect_vodka_dir(gta6_hint)
+        if not vodka_dir or not is_valid_vodka_dir(vodka_dir):
+            if args.non_interactive:
+                fail("Could not locate VISE runner folder to uninstall from. Pass --vodka-dir.")
+            vodka_dir = prompt_path("VISE runner folder (e.g. ...\\GTA VI\\vodka-win64)", is_valid_vodka_dir)
+        uninstall_from_vodka(vodka_dir)
+        return
+    me3_dir = normalize_me3_dir(args.me3_dir) if args.me3_dir else detect_me3_dir()
+    gta6_dir = pathlib.Path(args.gta6_dir).expanduser().resolve() if args.gta6_dir else detect_gta6_dir(vodka_dir)
+    if not vodka_dir and not args.skip_install:
+        vodka_dir = detect_vodka_dir(gta6_dir)
+
+    if not me3_dir or not is_valid_me3_dir(me3_dir):
+        if args.non_interactive:
+            fail("Could not locate Mass Effect 3 (BioD_Cat002_080Reapers.pcc). Pass --me3-dir.")
+        me3_dir = prompt_path(
+            "Mass Effect 3 folder (e.g. ...\\Mass Effect Legendary Edition\\Game\\ME3)",
+            is_valid_me3_dir,
+            normalizer=normalize_me3_dir,
+        )
+
+    if not gta6_dir or not is_valid_gta6_dir(gta6_dir):
+        if args.non_interactive:
+            fail("Could not locate GTA VI folder (levels.rpf + data\\ttdb\\props\\ttdb_props_1_3.ttpf). Pass --gta6-dir.")
+        gta6_dir = prompt_path("GTA VI root folder (containing levels.rpf and data\\ttdb)", is_valid_gta6_dir)
+
+    if not args.skip_install and (not vodka_dir or not is_valid_vodka_dir(vodka_dir)):
+        if args.non_interactive:
+            print("  Note: VISE runner folder not detected; skipping install step (pass --vodka-dir to install).")
+            vodka_dir = None
+        else:
+            vodka_dir = prompt_path("VISE runner folder (e.g. ...\\GTA VI\\vodka-win64)", is_valid_vodka_dir, optional=True)
+
+    tools_dir = pathlib.Path(args.tools_dir).expanduser().resolve()
+    work_dir = pathlib.Path(args.work_dir).expanduser().resolve()
+    stock_pool = gta6_dir / "data" / "ttdb" / "props" / "ttdb_props_1_3.ttpf"
+
+    print(f"  Mass Effect 3 : {me3_dir}")
+    print(f"  GTA VI        : {gta6_dir}")
+    print(f"  VISE runner   : {vodka_dir or '(skip install)'}")
+    print(f"  Tools cache   : {tools_dir}")
+    print(f"  Work output   : {work_dir}")
+    print(f"  Sovereign     : {args.height:.1f} m tall")
+
+    if args.dry_run:
+        print("\nDry run complete — no files were downloaded or modified.")
+        return
+
+    total_steps = 7
+
+    banner(1, total_steps, "Checking Python dependencies & downloading open-source tools")
+    ensure_pillow()
+    vise_dir = ensure_vise(tools_dir, force=args.force)
+    openrage_exe = ensure_openrage(tools_dir, force=args.force)
+    umodel_exe = ensure_umodel(tools_dir, force=args.force)
+    vgmstream_exe = None if args.skip_audio else ensure_vgmstream(tools_dir, force=args.force)
+
+    banner(2, total_steps, "Extracting Sovereign mesh, animations & 4K textures from Mass Effect 3")
+    psk, psa, tex_dir = extract_me3_reaper_assets(umodel_exe, me3_dir, work_dir / "umodel_out", force=args.force)
+
+    banner(3, total_steps, "Extracting & decoding 5 spatial Reaper WAV clips from Mass Effect 3")
+    audio_final_dir = None
+    if args.skip_audio:
+        print("  Skipped (--skip-audio).")
+    else:
+        audio_final_dir = extract_me3_audio(me3_dir, vgmstream_exe, work_dir / "audio" / "final", force=args.force)
+
+    banner(4, total_steps, "Extracting stock GTA VI prop donor with OpenRAGE")
+    donor_dr, donor_typ = extract_gta6_donor(openrage_exe, gta6_dir, work_dir / "donor", force=args.force)
+
+    banner(5, total_steps, f"Converting Sovereign to {args.height:.0f} m RAGE9 props, .dgtex textures & animations")
+    addon_dir, dgtex_out = convert_reaper_assets(
+        vise_dir=vise_dir,
+        psk=psk,
+        psa=psa,
+        tex_dir=tex_dir,
+        donor_dr=donor_dr,
+        donor_typ=donor_typ,
+        stock_pool=stock_pool,
+        stream_out=work_dir / "rage9_stream",
+        dgtex_out=work_dir / "dgtex_out",
+        height_m=args.height,
+    )
+
+    banner(6, total_steps, "Building ReaperVI.asi (Rust release)")
+    built_dll = None
+    if args.skip_build:
+        print("  Skipped (--skip-build).")
+    else:
+        built_dll = build_reaper_plugin()
+
+    banner(7, total_steps, "Installing into VISE runner (zero base-game overrides)")
+    if args.skip_install or not vodka_dir:
+        print("  Skipped install. Generated files are ready under:")
+        print(f"    Props   : {addon_dir}")
+        print(f"    Textures: {dgtex_out}")
+        if audio_final_dir:
+            print(f"    Audio   : {audio_final_dir}")
+        if built_dll:
+            print(f"    Plugin  : {built_dll}")
+    else:
+        install_to_vodka(vodka_dir, gta6_dir, addon_dir, dgtex_out, audio_final_dir, built_dll)
+
+    print("\n=== Done! Launch GTA VI with VISE (vise-textures.asi enabled) and press F8 to summon Sovereign. ===")
+
+
+if __name__ == "__main__":
+    main()

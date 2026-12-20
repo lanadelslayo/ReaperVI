@@ -22,7 +22,9 @@ src/reaper_anims.bin
 *.jpg
 *.dds
 
-# Python / OS / Editor
+# Python / OS / Editor / Setup workspace
+.tools/
+.work/
 __pycache__/
 *.pyc
 .DS_Store

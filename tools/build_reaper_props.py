@@ -27,22 +27,7 @@ import sys
 
 from PIL import Image, ImageEnhance
 
-VISE_STREAM_PROP = r"G:\Game Modding\_tools\VISE\scripts\stream-prop"
-VISE_STREAM_TEX = r"G:\Game Modding\_tools\VISE\scripts\stream-texture"
-sys.path.insert(0, VISE_STREAM_PROP)
-sys.path.insert(0, VISE_STREAM_TEX)
-
-import dgtex  # noqa: E402
-import drawable_write  # noqa: E402
-import map_types  # noqa: E402
-import mesh as vmesh  # noqa: E402
-import rsc8  # noqa: E402
-import ttpf  # noqa: E402
-import zdr as vzdr  # noqa: E402
-import zdr_slots  # noqa: E402
-from rhash import mm3_64  # noqa: E402
-from stream_prop import DEFAULT_DR_FLAGS, DEFAULT_MODEL, DEFAULT_TYP_FLAGS, PALETTE_SHADER, body_shader  # noqa: E402
-
+DEFAULT_VISE_DIR = r"G:\Game Modding\_tools\VISE"
 PSK_PATH = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Cat002_080Reapers\SkeletalMesh3\SovereignA_MDL.psk"
 PSA_PATH = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Cat002_080Reapers\AnimSet\BioAnimSetData_0.psa"
 TEX_DIR = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Cat002_080Reapers\Texture2D"
@@ -53,6 +38,56 @@ EMISSIVE_DR_FLAGS = (0x00000F3B, 0x000012C1)  # 3888 B sys, 4800 B gfx, shader 0
 EMISSIVE_TEX_PARAM = 0x8E0D63EE
 STOCK_POOL_1_3 = r"G:\Games\GTA VI\data\ttdb\props\ttdb_props_1_3.ttpf"
 STOCK_POOL_1_3_REL = r"data\ttdb\props\ttdb_props_1_3.ttpf"
+
+# Populated dynamically by load_vise_modules(vise_dir)
+dgtex = drawable_write = map_types = vmesh = rsc8 = ttpf = vzdr = zdr_slots = None
+mm3_64 = DEFAULT_DR_FLAGS = DEFAULT_MODEL = DEFAULT_TYP_FLAGS = PALETTE_SHADER = body_shader = None
+
+
+def load_vise_modules(vise_dir: str):
+    """Load VISE's stream-prop and stream-texture helper modules from any VISE checkout."""
+    global dgtex, drawable_write, map_types, vmesh, rsc8, ttpf, vzdr, zdr_slots
+    global mm3_64, DEFAULT_DR_FLAGS, DEFAULT_MODEL, DEFAULT_TYP_FLAGS, PALETTE_SHADER, body_shader
+
+    stream_prop_dir = os.path.join(vise_dir, "scripts", "stream-prop")
+    stream_tex_dir = os.path.join(vise_dir, "scripts", "stream-texture")
+    for d in (stream_prop_dir, stream_tex_dir):
+        if not os.path.isdir(d):
+            raise FileNotFoundError(f"VISE scripts folder missing: {d}")
+        if d not in sys.path:
+            sys.path.insert(0, d)
+
+    import dgtex as _dgtex
+    import drawable_write as _drawable_write
+    import map_types as _map_types
+    import mesh as _vmesh
+    import rsc8 as _rsc8
+    import ttpf as _ttpf
+    import zdr as _vzdr
+    import zdr_slots as _zdr_slots
+    from rhash import mm3_64 as _mm3_64
+    from stream_prop import (
+        DEFAULT_DR_FLAGS as _DEFAULT_DR_FLAGS,
+        DEFAULT_MODEL as _DEFAULT_MODEL,
+        DEFAULT_TYP_FLAGS as _DEFAULT_TYP_FLAGS,
+        PALETTE_SHADER as _PALETTE_SHADER,
+        body_shader as _body_shader,
+    )
+
+    dgtex = _dgtex
+    drawable_write = _drawable_write
+    map_types = _map_types
+    vmesh = _vmesh
+    rsc8 = _rsc8
+    ttpf = _ttpf
+    vzdr = _vzdr
+    zdr_slots = _zdr_slots
+    mm3_64 = _mm3_64
+    DEFAULT_DR_FLAGS = _DEFAULT_DR_FLAGS
+    DEFAULT_MODEL = _DEFAULT_MODEL
+    DEFAULT_TYP_FLAGS = _DEFAULT_TYP_FLAGS
+    PALETTE_SHADER = _PALETTE_SHADER
+    body_shader = _body_shader
 
 # Verified stock templates in ttdb_props_1_3.ttpf:
 TPL_DIFF_2K = 0x2B6AB4FAC09191D1  # BC1_UNORM_SRGB 2048x2048 mips=10 mode=0 (64 KiB tiles)
@@ -518,7 +553,7 @@ def patch_archetype_bounds(typ_bytes: bytes, model_name: str, sym_extent: float,
     return bytes(m.s)
 
 
-def export_mesh_to_rage(mesh_obj: vmesh.Mesh, name: str, out_stream_dir: str, donor_dr: bytes, donor_typ: bytes,
+def export_mesh_to_rage(mesh_obj, name: str, out_stream_dir: str, donor_dr: bytes, donor_typ: bytes,
                         diff_tex: dict, norm_tex: dict | None = None, lod_dist: float = 8000.0):
     body_sh = body_shader(donor_dr, DEFAULT_DR_FLAGS[0])
     lo, hi = mesh_obj.bounds()
@@ -564,7 +599,7 @@ def export_mesh_to_rage(mesh_obj: vmesh.Mesh, name: str, out_stream_dir: str, do
     }
 
 
-def make_projector_core_mesh(radius: float = 3.6) -> vmesh.Mesh:
+def make_projector_core_mesh(radius: float = 3.6):
     """Blazing molten-metal projector aperture seated in each underside FrontClav cannon."""
     m = vmesh.Mesh()
     rings, segs = 10, 16
@@ -589,7 +624,7 @@ def make_projector_core_mesh(radius: float = 3.6) -> vmesh.Mesh:
     return m
 
 
-def export_emissive_mesh_to_rage(mesh_obj: vmesh.Mesh, name: str, out_stream_dir: str,
+def export_emissive_mesh_to_rage(mesh_obj, name: str, out_stream_dir: str,
                                  emissive_donor_dr: bytes, donor_typ: bytes,
                                  emissive_tex: dict, lod_dist: float = 8000.0):
     """Export a truly self-lit HDR emissive RAGE9 prop using le_led_diode_02_red.#dr
@@ -663,7 +698,7 @@ def export_emissive_mesh_to_rage(mesh_obj: vmesh.Mesh, name: str, out_stream_dir
     }
 
 
-def make_molten_beam_mesh(length: float = 80.0, radius: float = 1.05) -> vmesh.Mesh:
+def make_molten_beam_mesh(length: float = 80.0, radius: float = 1.05):
     """Razor-straight, clean self-lit HDR molten-tinted crimson laser lance (no floating spaghetti strands!).
     Paired with GTA VI's 628-nit emissive shader for native DX12 HDR bloom in daylight and night.
     """
@@ -820,13 +855,31 @@ def bake_bioware_animations(bones, rwp, rwr, bone_idx, scale: float, height_m: f
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    global PSK_PATH, PSA_PATH, TEX_DIR, DONOR_DR, DONOR_TYP, STOCK_POOL_1_3
+
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ap = argparse.ArgumentParser(description="Build 320 m Sovereign-class Reaper RAGE9 props, .dgtex textures, and animations")
+    ap.add_argument("--vise-dir", default=DEFAULT_VISE_DIR, help="Path to local VISE repo clone")
+    ap.add_argument("--psk", default=PSK_PATH, help="Path to extracted SovereignA_MDL.psk")
+    ap.add_argument("--psa", default=PSA_PATH, help="Path to extracted BioAnimSetData_0.psa")
+    ap.add_argument("--tex-dir", default=TEX_DIR, help="Directory with extracted SovereignA_*_{Diff,Norm,Spec}.png")
+    ap.add_argument("--donor-dr", default=DONOR_DR, help="Path to extracted Prop_Am_Camera_Action_01a.#dr")
+    ap.add_argument("--donor-typ", default=DONOR_TYP, help="Path to extracted am_electronics.#typ")
+    ap.add_argument("--stock-pool", default=STOCK_POOL_1_3, help="Path to GTA VI data/ttdb/props/ttdb_props_1_3.ttpf")
     ap.add_argument("--height", type=float, default=TARGET_HEIGHT_M)
     ap.add_argument("--out", default=r"G:\Game Modding\_me3_reaper_extract\rage9_stream")
     ap.add_argument("--dgtex-out", default=r"G:\Game Modding\_me3_reaper_extract\dgtex_out")
-    ap.add_argument("--meta", default=r"G:\Game Modding\ReaperVI\reaper_rig_meta.json")
-    ap.add_argument("--anims", default=r"G:\Game Modding\ReaperVI\src\reaper_anims.bin")
+    ap.add_argument("--meta", default=os.path.join(repo_root, "reaper_rig_meta.json"))
+    ap.add_argument("--anims", default=os.path.join(repo_root, "src", "reaper_anims.bin"))
     args = ap.parse_args()
+
+    PSK_PATH = args.psk
+    PSA_PATH = args.psa
+    TEX_DIR = args.tex_dir
+    DONOR_DR = args.donor_dr
+    DONOR_TYP = args.donor_typ
+    STOCK_POOL_1_3 = args.stock_pool
+    load_vise_modules(args.vise_dir)
 
     pts, wedges, faces, bones, rwp, rwr, best_w = parse_psk(PSK_PATH)
     bone_names = [b[0] for b in bones]
