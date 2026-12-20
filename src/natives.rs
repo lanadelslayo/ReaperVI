@@ -45,6 +45,9 @@ pub mod hash {
     pub const SET_ENTITY_LOD_DIST: u64 = 0x5837_8840_A04B_F80F;
     pub const SET_ENTITY_AS_MISSION_ENTITY: u64 = 0xF7D1_A791_23E6_3D77;
 
+    pub const GET_PED_NEARBY_VEHICLES: u64 = 0x05DE_F27D_3007_9634;
+    pub const GET_PED_NEARBY_PEDS: u64 = 0x8173_B594_DC07_0A03;
+
     pub const DELETE_OBJECT: u64 = 0x78DD_3D9C_6CE6_EBD9;
     pub const GET_CLOSEST_OBJECT_OF_TYPE: u64 = 0xB6C9_BC96_1EBC_05DD;
 
@@ -56,6 +59,7 @@ pub mod hash {
     pub const GET_GAMEPLAY_CAM_COORD: u64 = 0xF467_A691_A6AC_DFDF;
     pub const GET_GAMEPLAY_CAM_ROT: u64 = 0xA7D6_A859_FDAD_2D4A;
     pub const GET_FINAL_RENDERED_CAM_COORD: u64 = 0x13D4_BE90_ACAD_1FDA;
+    pub const GET_FINAL_RENDERED_CAM_ROT: u64 = 0x7A22_D935_9FD9_7A42;
     pub const GET_SCREEN_COORD_FROM_WORLD_COORD: u64 = 0x3374_F139_34AF_2850;
     pub const SHAKE_GAMEPLAY_CAM: u64 = 0xAFAD_FAD6_264C_E4B9;
 
@@ -186,6 +190,70 @@ pub fn get_closest_object_of_type(host: HostPtr, pos: [f32; 3], radius: f32, mod
         if handle_valid(h) { return Some(h); }
     }
     None
+}
+
+/// Max entities copied out of one nearby list (the game caps the list at 32).
+pub const NEARBY_MAX: usize = 32;
+
+/// Copies the RAGE 9 managed script array that `GET_PED_NEARBY_PEDS` / `GET_PED_NEARBY_VEHICLES`
+/// wrote into `out_cell`. Layout per VISE `vise-menu` `scan_managed_entity_array` (Kerosene) and
+/// `docs/re-deep/entity-lifecycle-1.0.2.1.md`: 16-byte entity references from `+0x28`; the count is
+/// the u64 at `+0x10` (vise-menu) or the u32 at `+0x08` when `+0x10` holds the element size 0x10
+/// (VISE doc). The array is reclaimed at the next wait, so it is copied here in the same tick.
+/// Every read goes through `ReadProcessMemory` (`object_spawn::safe_read`), so a bad pointer
+/// yields an empty list instead of a fault. Returns the count read and the raw header for logging.
+fn read_nearby_array(out_cell: u64, out: &mut [Entity; NEARBY_MAX]) -> (usize, [u64; 3]) {
+    use crate::object_spawn::safe_read;
+    let arr = out_cell as usize;
+    if arr < 0x10000 || arr % 8 != 0 {
+        return (0, [0; 3]);
+    }
+    let Some(header) = safe_read::<[u64; 3]>(arr + 0x08) else { return (0, [0; 3]) };
+    let raw = header; // +0x08, +0x10, +0x18
+    let count = if header[1] == 0x10 {
+        (header[0] & 0xFFFF_FFFF) as usize
+    } else {
+        header[1] as usize
+    };
+    if count > 64 {
+        return (0, raw);
+    }
+    let mut n = 0usize;
+    for i in 0..count.min(NEARBY_MAX) {
+        let Some(pair) = safe_read::<[u64; 2]>(arr + 0x28 + i * 16) else { break };
+        if handle_valid(pair) {
+            out[n] = pair;
+            n += 1;
+        }
+    }
+    (n, raw)
+}
+
+/// `PED::GET_PED_NEARBY_VEHICLES` (`ped, &out`): vehicles within about 50-66 m of a real player
+/// (none around other peds). Replaces `GET_CLOSEST_VEHICLE`, which faulted at `image+0x4AAD563`
+/// (null read) during beam explosions on 2026-12-20.
+pub fn get_ped_nearby_vehicles(host: HostPtr, ped: Entity, out: &mut [Entity; NEARBY_MAX]) -> (usize, [u64; 3]) {
+    let mut cell = AlignedHandle::default();
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(ped);
+    c.push_u64((&mut cell as *mut AlignedHandle) as usize as u64);
+    if !host.call_native(hash::GET_PED_NEARBY_VEHICLES, &mut c) {
+        return (0, [0; 3]);
+    }
+    read_nearby_array(cell.lo, out)
+}
+
+/// `PED::GET_PED_NEARBY_PEDS` (`ped, &out, -1`): peds within about 50-66 m of a real player.
+pub fn get_ped_nearby_peds(host: HostPtr, ped: Entity, out: &mut [Entity; NEARBY_MAX]) -> (usize, [u64; 3]) {
+    let mut cell = AlignedHandle::default();
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(ped);
+    c.push_u64((&mut cell as *mut AlignedHandle) as usize as u64);
+    c.push_i32(-1);
+    if !host.call_native(hash::GET_PED_NEARBY_PEDS, &mut c) {
+        return (0, [0; 3]);
+    }
+    read_nearby_array(cell.lo, out)
 }
 
 pub fn delete_object(host: HostPtr, e: Entity) {
@@ -425,6 +493,18 @@ pub fn world_to_screen(host: HostPtr, pos: [f32; 3]) -> Option<[f32; 2]> {
         && sy.is_finite()
     {
         return Some([sx, sy]);
+    }
+    None
+}
+
+/// Rotation of the camera actually rendered (scripted/free cams included), rotation order 2, in
+/// **radians** on 1.0.2.1: `[pitch, roll, yaw]`.
+pub fn get_final_rendered_cam_rot(host: HostPtr) -> Option<[f32; 3]> {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_i32(2);
+    if host.call_native(hash::GET_FINAL_RENDERED_CAM_ROT, &mut c) {
+        let v = c.ret_vec3();
+        if v[0].is_finite() && v[1].is_finite() && v[2].is_finite() { return Some(v); }
     }
     None
 }

@@ -109,7 +109,7 @@ impl SpawnerState {
 static STATE: Mutex<Option<SpawnerState>> = Mutex::new(None);
 
 #[inline]
-fn safe_read<T: Copy>(addr: usize) -> Option<T> {
+pub(crate) fn safe_read<T: Copy>(addr: usize) -> Option<T> {
     let sz = size_of::<T>();
     if addr < 0x10000 || addr.checked_add(sz).is_none() {
         return None;

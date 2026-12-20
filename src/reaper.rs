@@ -3,17 +3,22 @@
 //! - Red atmospheric-entry & landing lightning: real 3D storm strikes, blood-red cloud strobes,
 //!   and jagged 3D-projected crimson-white lightning bolts crackling around Sovereign's 320 m hull.
 //! - Foot-anchored 3D 2-bone IK step-turning (ZERO turntable axis spin!).
-//! - Twin underside front-leg projectors (`FrontClav`) strictly locked to a tight `+-10 deg`
-//!   (`+-14 deg` sweep) forward cone, rendering a Destroyer-style blinding white-pink core +
-//!   silky Gaussian crimson aura + LOS-tested occlusion + crackling red plasma tendrils.
+//! - Twin underside front-leg projectors (`FrontClav`) that charge and fire independently while
+//!   Sovereign keeps walking. Each has its own `+-15 deg` cone (centred `~9 deg` towards its own
+//!   side), its own randomised timing, and picks its own target: the player, else the closest
+//!   vehicle, else the closest ped, else open ground. Destroyer-style white-pink core + Gaussian
+//!   crimson aura + LOS-tested occlusion.
 
 use std::sync::{Mutex, OnceLock};
 
 use crate::anim::{self, BIOWARE_BASE_WALK_SPEED_MPS, Pose14};
 use crate::config::{self, Config};
 use crate::log;
-use crate::natives;
+use crate::natives::{self, Entity};
 use crate::rig::SovereignRig;
+
+/// Geometry scale relative to the 320 m build the distances in this file were tuned at.
+const S: f32 = crate::rig::SCALE;
 use crate::vise_abi::{self, HostPtr};
 
 pub const MAX_LIGHTNING_ARCS: usize = 8;
@@ -27,8 +32,6 @@ pub enum Phase {
     OrbitDescend,
     LandedBrace,
     Patrol,
-    BeamCharge,
-    BeamSweep,
 }
 
 impl Phase {
@@ -40,8 +43,6 @@ impl Phase {
             Phase::OrbitDescend => "Orbital Descent",
             Phase::LandedBrace => "Landfall",
             Phase::Patrol => "Colossal Patrol",
-            Phase::BeamCharge => "Charging Twin Beam Projectors",
-            Phase::BeamSweep => "FIRING BEAM SWEEP",
         }
     }
 }
@@ -99,6 +100,32 @@ pub struct BeamStream2D {
     pub end_sx: f32,
     pub end_sy: f32,
     pub avg_dist_m: f32,
+    /// 1 / camera distance at the drawn start and end points. 1/depth is linear along a projected
+    /// line in screen space, so the UI interpolates it to taper the beam with perspective.
+    pub start_inv_d: f32,
+    pub end_inv_d: f32,
+    /// Further visible stretches of the same beam (it can pass behind a leg and come out again).
+    /// The fields above hold the longest stretch.
+    pub extra: [BeamSeg2D; 3],
+    pub extra_count: usize,
+    /// Per-projector state (each projector charges and fires on its own).
+    pub glow: f32,      // 0..1 (charge, fire, afterburn)
+    pub firing: bool,
+    pub prelock: f32,   // 0..1 faint targeting lock during late charge
+    pub hit_visible: bool,
+    pub hit_sx: f32,
+    pub hit_sy: f32,
+    pub hit_dist_m: f32,
+}
+
+/// One visible stretch of a beam on screen: normalized endpoints and 1/distance at each end.
+#[derive(Clone, Copy, Default)]
+pub struct BeamSeg2D {
+    pub a: [f32; 2],
+    pub b: [f32; 2],
+    pub inv_a: f32,
+    pub inv_b: f32,
+    pub avg_dist_m: f32,
 }
 
 impl Default for BeamStream2D {
@@ -114,6 +141,17 @@ impl Default for BeamStream2D {
             end_sx: 0.0,
             end_sy: 0.0,
             avg_dist_m: 150.0,
+            start_inv_d: 0.0,
+            end_inv_d: 0.0,
+            extra: [BeamSeg2D::default(); 3],
+            extra_count: 0,
+            glow: 0.0,
+            firing: false,
+            prelock: 0.0,
+            hit_visible: false,
+            hit_sx: 0.0,
+            hit_sy: 0.0,
+            hit_dist_m: 150.0,
         }
     }
 }
@@ -121,32 +159,23 @@ impl Default for BeamStream2D {
 #[derive(Clone, Copy)]
 pub struct VisualFxData {
     pub clock_t: f32,
-    pub eye_glow: f32,       // 0..1 (charge, fire, afterburn)
-    pub beam_firing: bool,
-    pub beam_prelock: f32,   // 0..1 faint targeting lock during late charge
     pub left: BeamStream2D,
     pub right: BeamStream2D,
-    pub hit_visible: bool,
-    pub hit_sx: f32,
-    pub hit_sy: f32,
-    pub hit_dist_m: f32,
     pub arcs: [LightningArc2D; MAX_LIGHTNING_ARCS],
+    /// The beam is drawn as 3D rods: the overlay draws glow only (no 2D core), or nothing.
+    pub rods_3d: bool,
+    pub glow_2d: bool,
 }
 
 impl Default for VisualFxData {
     fn default() -> Self {
         Self {
             clock_t: 0.0,
-            eye_glow: 0.0,
-            beam_firing: false,
-            beam_prelock: 0.0,
             left: BeamStream2D::default(),
             right: BeamStream2D::default(),
-            hit_visible: false,
-            hit_sx: 0.0,
-            hit_sy: 0.0,
-            hit_dist_m: 150.0,
             arcs: [LightningArc2D::default(); MAX_LIGHTNING_ARCS],
+            rods_3d: false,
+            glow_2d: true,
         }
     }
 }
@@ -158,6 +187,10 @@ pub struct HudSnapshot {
     pub dist_m: f32,
     pub altitude_m: f32,
     pub beam_progress: f32,
+    /// Busiest projector's status for the HUD banner ("" when both are idle).
+    pub beam_label: &'static str,
+    /// What Sovereign is hunting ("" when it is ringing the player with no target).
+    pub hunt_label: &'static str,
     pub fx: VisualFxData,
 }
 
@@ -169,6 +202,8 @@ impl Default for HudSnapshot {
             dist_m: 0.0,
             altitude_m: 0.0,
             beam_progress: 0.0,
+            beam_label: "",
+            hunt_label: "",
             fx: VisualFxData::default(),
         }
     }
@@ -208,15 +243,34 @@ struct Controller {
     entry_bolt_seed: u32,
     touchdown_flash_t: f32,
 
-    beam_cooldown_t: f32,
-    beam_afterburn: f32,
+    /// Counts down to the next horn while hunting.
     horn_cooldown_t: f32,
+    /// `clock_t` of the last horn.
+    last_horn_t: f32,
+    /// The landing horn has sounded for this descent.
+    landing_horn_done: bool,
+    /// Each projector barrel's turn about its pivot, Reaper-local ([L, R]; identity = rest).
+    proj_aim: [[f32; 4]; 2],
     servo_cooldown_t: f32,
-    explosion_tick_t: f32,
-    explosion_seq: u32,
-    sweep_start: [f32; 3],
-    sweep_end: [f32; 3],
-    last_beam_hit: [f32; 3],
+    /// Twin projectors: [0] = left, [1] = right. Each has its own cone, target and timing.
+    guns: [Projector; 2],
+    gun_seed: u32,
+    force_fire: bool,
+    /// Primary target Sovereign walks to engage (player, vehicle or ped) instead of ringing the player.
+    hunt_active: bool,
+    hunt_kind: TargetKind,
+    hunt_target: Entity,
+    hunt_pos: [f32; 3],
+    hunt_t: f32,
+    hunt_commit_s: f32,
+    hunt_retry_t: f32,
+    nearby_logged: bool,
+    /// Sovereign's leg segments in world space this frame, `(a, b, radius_m)`, for beam/leg tests.
+    leg_caps: [([f32; 3], [f32; 3], f32); crate::parts_gen::LEG_CAPSULE_TOTAL],
+    legs_valid: bool,
+    /// Shots refused or cut short because a leg was in the way (logged every 10th).
+    leg_blocks: u32,
+    leg_skip_logged: bool,
 
     weather_overridden: bool,
     blip: i32,
@@ -257,15 +311,26 @@ pub fn init(host: HostPtr) {
         entry_lightning_cd: 0.0,
         entry_bolt_seed: 1,
         touchdown_flash_t: 0.0,
-        beam_cooldown_t: 18.0,
-        beam_afterburn: 0.0,
         horn_cooldown_t: 18.0,
+        last_horn_t: -100.0,
+        landing_horn_done: false,
+        proj_aim: [[0.0, 0.0, 0.0, 1.0]; 2],
         servo_cooldown_t: 2.0,
-        explosion_tick_t: 0.0,
-        explosion_seq: 0,
-        sweep_start: [0.0; 3],
-        sweep_end: [0.0; 3],
-        last_beam_hit: [0.0; 3],
+        guns: [Projector::new(1.0), Projector::new(-1.0)],
+        gun_seed: 0x5EED_1234,
+        force_fire: false,
+        hunt_active: false,
+        hunt_kind: TargetKind::Ground,
+        hunt_target: [0, 0],
+        hunt_pos: [0.0; 3],
+        hunt_t: 0.0,
+        hunt_commit_s: 25.0,
+        hunt_retry_t: 0.0,
+        nearby_logged: false,
+        leg_caps: [([0.0; 3], [0.0; 3], 0.0); crate::parts_gen::LEG_CAPSULE_TOTAL],
+        legs_valid: false,
+        leg_blocks: 0,
+        leg_skip_logged: false,
         weather_overridden: false,
         blip: 0,
         snapshot: HudSnapshot::default(),
@@ -306,6 +371,16 @@ fn emit_audio(host: HostPtr, clip: &str, pos: [f32; 3], near: f32, far: f32, vol
     host.emit_event("reaper_vi:audio", &payload);
 }
 
+/// The horn is heard at full volume within `HORN_NEAR_M` and fades out by `HORN_FAR_M`; both
+/// scale with the Reaper, so the 640 m one is heard across the map. `HORN_GAIN` multiplies the
+/// ini's `audio_volume` (the audio script caps the result at 4). The horn clips peak at 0 dBFS,
+/// so no boost.
+const HORN_NEAR_M: f32 = 450.0 * S;
+const HORN_FAR_M: f32 = 4000.0 * S;
+const HORN_GAIN: f32 = 1.0;
+/// Seconds after a horn before a hunt may sound another (the clip is 8.7 s).
+const HORN_MIN_GAP_S: f32 = 12.0;
+
 fn stop_all_audio(host: HostPtr) {
     host.emit_event("reaper_vi:audio", r#"{"cmd":"stop_all"}"#);
 }
@@ -319,6 +394,7 @@ fn wrap_angle(mut a: f32) -> f32 {
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t.clamp(0.0, 1.0)
 }
+
 
 fn smoothstep(t: f32) -> f32 {
     let x = t.clamp(0.0, 1.0);
@@ -341,6 +417,103 @@ fn hash_unit(x: u32) -> f32 {
     (hash_signed(x) + 1.0) * 0.5
 }
 
+// --- Independent twin projectors -------------------------------------------------------------
+const CHARGE_S: f32 = 2.8;
+const FIRE_S: f32 = 4.8;
+/// Each projector's cone is centred this far off Sovereign's forward axis, towards its own side.
+const CONE_BIAS_RAD: f32 = 0.34; // ~19.5 deg outward: clears the front-centre leg (was 0.16)
+/// Half-width of each projector's cone. The cones no longer meet in front of the hull: the front-centre leg is there.
+const CONE_HALF_RAD: f32 = 0.24; // +-14 deg -> each cone spans ~6..33 deg off the heading
+const RANGE_MIN_M: f32 = 130.0 * S;
+const RANGE_MAX_M: f32 = 380.0 * S;
+/// Lateral distance the beam sweeps across its target (each side of it).
+const SWEEP_HALF_M: f32 = 22.0 * S;
+/// Seconds between one projector's impact explosions.
+const EXPLOSION_STEP_S: f32 = 0.11;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum GunState {
+    Ready,
+    Charging,
+    Firing,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TargetKind {
+    Ground,
+    Player,
+    Vehicle,
+    Ped,
+}
+
+#[derive(Clone, Copy)]
+struct Projector {
+    /// +1 = left projector (cone turned to +yaw), -1 = right.
+    side: f32,
+    state: GunState,
+    t: f32,
+    cooldown_t: f32,
+    kind: TargetKind,
+    target: Entity,
+    /// Last known target position (or fixed ground point).
+    aim_center: [f32; 3],
+    /// Horizontal unit vector across the line of fire; the beam sweeps along it through the target.
+    sweep_axis: [f32; 2],
+    /// Half-length of this shot's sweep (m). Shortened when a full sweep would cross a leg.
+    sweep_half: f32,
+    /// Seconds the line of fire has been blocked by a leg during this burst.
+    blocked_t: f32,
+    /// Last hit point with a clear line from the projector; the beam holds here while blocked.
+    last_clear_hit: [f32; 3],
+    hit: [f32; 3],
+    afterburn: f32,
+    explosion_tick_t: f32,
+    explosion_seq: u32,
+}
+
+impl Projector {
+    const fn new(side: f32) -> Self {
+        Self {
+            side,
+            state: GunState::Ready,
+            t: 0.0,
+            cooldown_t: 16.0,
+            kind: TargetKind::Ground,
+            target: [0, 0],
+            aim_center: [0.0; 3],
+            sweep_axis: [1.0, 0.0],
+            sweep_half: SWEEP_HALF_M,
+            blocked_t: 0.0,
+            last_clear_hit: [0.0; 3],
+            hit: [0.0; 3],
+            afterburn: 0.0,
+            explosion_tick_t: 0.0,
+            explosion_seq: 0,
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        if self.side > 0.0 { "L" } else { "R" }
+    }
+
+    /// 0..1 glow of this projector's orb.
+    fn glow(&self) -> f32 {
+        match self.state {
+            GunState::Ready => self.afterburn,
+            GunState::Charging => (0.25 + 0.75 * smoothstep(self.t / CHARGE_S)).clamp(0.0, 1.0),
+            GunState::Firing => 1.0,
+        }
+    }
+
+    fn prelock(&self) -> f32 {
+        if self.state == GunState::Charging {
+            ((self.t / CHARGE_S - 0.62) / 0.38).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+}
+
 impl Controller {
     fn despawn_now(&mut self) {
         self.rig.despawn(self.host);
@@ -354,7 +527,10 @@ impl Controller {
         }
         stop_all_audio(self.host);
         self.phase = Phase::Inactive;
-        self.beam_afterburn = 0.0;
+        self.guns = [Projector::new(1.0), Projector::new(-1.0)];
+        self.force_fire = false;
+        self.hunt_active = false;
+        self.hunt_target = [0, 0];
         self.touchdown_flash_t = 0.0;
         self.foot_pin_active = [false; 5];
         self.foot_pin_weight = [0.0; 5];
@@ -366,8 +542,8 @@ impl Controller {
         self.despawn_now();
         let fx = -ped_hdg.sin();
         let fy = ped_hdg.cos();
-        let gx = ped_pos[0] + fx * 300.0;
-        let gy = ped_pos[1] + fy * 300.0;
+        let gx = ped_pos[0] + fx * 300.0 * S;
+        let gy = ped_pos[1] + fy * 300.0 * S;
         natives::request_collision_at_coord(self.host, [gx, gy, ped_pos[2]]);
         let gz = natives::get_ground_z(self.host, gx, gy, ped_pos[2]);
 
@@ -379,7 +555,7 @@ impl Controller {
         let start_z = if static_mode {
             gz + cfg.hover_clearance_m
         } else {
-            gz + 520.0
+            gz + 520.0 * S
         };
         self.world_pos = [gx, gy, start_z];
         // Face directly toward player's avenue so twin projectors point forward at the city
@@ -396,11 +572,18 @@ impl Controller {
         self.entry_lightning_cd = 0.2;
         self.entry_bolt_seed = 1;
         self.touchdown_flash_t = 0.0;
-        self.beam_afterburn = 0.0;
         self.phase = Phase::Spawning;
         self.phase_t = 0.0;
-        self.beam_cooldown_t = 16.0;
+        // Staggered first shots; afterwards each projector keeps its own randomised interval
+        self.guns = [Projector::new(1.0), Projector::new(-1.0)];
+        self.guns[0].cooldown_t = 14.0;
+        self.guns[1].cooldown_t = 21.0;
+        self.force_fire = false;
+        self.hunt_active = false;
+        self.hunt_target = [0, 0];
+        self.hunt_retry_t = 0.0;
         self.horn_cooldown_t = 16.0;
+        self.landing_horn_done = false;
         self.servo_cooldown_t = 2.0;
 
         if cfg.storm_weather && !static_mode {
@@ -421,56 +604,579 @@ impl Controller {
         ));
     }
 
-    fn begin_beam_charge(&mut self, ped_pos: [f32; 3], pose: &Pose14, cfg: &Config) {
-        self.phase = Phase::BeamCharge;
-        self.phase_t = 0.0;
-        self.explosion_tick_t = 0.0;
+    fn next_rand(&mut self) -> f32 {
+        self.gun_seed = self.gun_seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        hash_unit(self.gun_seed)
+    }
 
-        // STRICT forward cone directly in front of the twin underside projectors:
-        //   center aim within +-8 deg (+-0.14 rad), sweep endpoints strictly inside +-14 deg (+-0.24 rad),
-        //   target distance 155..350 m straight ahead. NEVER shoots sideways across the legs!
-        let (pl, pr) = SovereignRig::projector_world_positions(self.world_pos, self.world_yaw, self.world_pitch_roll, pose);
-        let mid = [(pl[0] + pr[0]) * 0.5, (pl[1] + pr[1]) * 0.5, (pl[2] + pr[2]) * 0.5];
+    /// World yaw of projector `side`'s cone centre.
+    fn cone_yaw(&self, side: f32) -> f32 {
+        wrap_angle(self.world_yaw + side * CONE_BIAS_RAD)
+    }
 
-        let to_px = ped_pos[0] - mid[0];
-        let to_py = ped_pos[1] - mid[1];
-        let p_dist = (to_px * to_px + to_py * to_py).sqrt().max(1.0);
-        let p_yaw = (-to_px).atan2(to_py);
-        let rel_yaw = wrap_angle(p_yaw - self.world_yaw);
+    /// Returns `(rel_yaw, horizontal_dist)` if `p` lies inside projector `side`'s cone and range.
+    fn in_cone(&self, origin: [f32; 3], side: f32, p: [f32; 3]) -> Option<(f32, f32)> {
+        let dx = p[0] - origin[0];
+        let dy = p[1] - origin[1];
+        let dist = (dx * dx + dy * dy).sqrt();
+        if !(RANGE_MIN_M..=RANGE_MAX_M).contains(&dist) {
+            return None;
+        }
+        let rel = wrap_angle((-dx).atan2(dy) - self.cone_yaw(side));
+        if rel.abs() <= CONE_HALF_RAD { Some((rel, dist)) } else { None }
+    }
 
-        const MAX_AIM_RAD: f32 = 0.14;   // +-8 deg center aim
-        const MAX_SWEEP_RAD: f32 = 0.24; // +-13.8 deg absolute outer sweep limit
-        let (aim_rel, aim_dist) = if cfg.target_player && rel_yaw.abs() <= MAX_SWEEP_RAD && p_dist >= 130.0 && p_dist <= 380.0 {
-            (rel_yaw.clamp(-MAX_AIM_RAD, MAX_AIM_RAD), p_dist.clamp(155.0, 350.0))
-        } else {
-            // Sweep straight ahead down Sovereign's forward corridor
-            (rel_yaw.clamp(-0.07, 0.07), 225.0)
+    /// Updates the world-space leg capsules from this frame's final (post-IK) pose. The capsules
+    /// are fitted to the leg meshes by the asset builder (`parts_gen::LEG_CAPSULES`, 4 per leg
+    /// part following its arch), in each part's bone frame.
+    fn update_leg_caps(&mut self, pose: &Pose14) {
+        for (k, c) in crate::parts_gen::LEG_CAPSULES.iter().enumerate() {
+            let bone = pose[c.pose_idx];
+            let to_local = |p: [f32; 3]| {
+                let r = anim::quat_rot(bone.quat, p);
+                [bone.pos[0] + r[0], bone.pos[1] + r[1], bone.pos[2] + r[2]]
+            };
+            self.leg_caps[k] = (
+                SovereignRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, to_local(c.a)),
+                SovereignRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, to_local(c.b)),
+                c.r,
+            );
+        }
+        self.legs_valid = true;
+    }
+
+    /// True if a beam from `origin` to `target` would pass through one of Sovereign's legs.
+    /// A leg whose capsule already contains the projector is skipped (logged once), so a wrong
+    /// radius can't stop the projectors from ever firing.
+    fn beam_blocked(&mut self, origin: [f32; 3], target: [f32; 3]) -> bool {
+        if !self.legs_valid {
+            return false;
+        }
+        let d = dist3(origin, target).max(1.0);
+        let start = [
+            origin[0] + (target[0] - origin[0]) * 4.0 * S / d,
+            origin[1] + (target[1] - origin[1]) * 4.0 * S / d,
+            origin[2] + (target[2] - origin[2]) * 4.0 * S / d,
+        ];
+        for k in 0..crate::parts_gen::LEG_CAPSULE_TOTAL {
+            // The fitted capsules wrap the whole leg (92nd-percentile radius, armour included), which
+            // is right for hiding the beam on screen. For "would the shot pass through the leg" use
+            // the leg's core (70% radius, no margin): grazing the armour envelope isn't a hit, and the
+            // full radius blocked up to 29/42 sample directions mid-stride (offline check).
+            let (a, b, r_full) = self.leg_caps[k];
+            let r = r_full * 0.7;
+            if seg_seg_dist(origin, origin, a, b) < r + 0.5 {
+                if !self.leg_skip_logged {
+                    self.leg_skip_logged = true;
+                    log::info(&format!("reaper: projector sits inside leg capsule {k} (r={r:.1}m); that leg is skipped in beam tests"));
+                }
+                continue;
+            }
+            if seg_seg_dist(start, target, a, b) < r {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// True if a leg hides `pt` from the camera at `cam`. The sight line stops up to 5 m × S short of
+    /// `pt` so points on or beside a leg (the projectors) aren't hidden by that same leg.
+    fn sight_blocked_by_legs(&self, cam: [f32; 3], pt: [f32; 3]) -> bool {
+        if !self.legs_valid {
+            return false;
+        }
+        let d = dist3(cam, pt);
+        if d < 12.0 * S {
+            return false;
+        }
+        let back = (5.0 * S).min(d * 0.5) / d;
+        let end = [lerp(pt[0], cam[0], back), lerp(pt[1], cam[1], back), lerp(pt[2], cam[2], back)];
+        self.leg_caps.iter().any(|&(a, b, r)| {
+            seg_seg_dist(cam, cam, a, b) > r && seg_seg_dist(cam, end, a, b) < r
+        })
+    }
+
+    /// Sweep half-length that keeps a shot at `pos` clear of the legs: the full sweep, a short one,
+    /// none, or `None` if even the centre line is blocked.
+    fn sweep_clearance(&mut self, origin: [f32; 3], pos: [f32; 3]) -> Option<f32> {
+        if self.beam_blocked(origin, pos) {
+            return None;
+        }
+        let dx = pos[0] - origin[0];
+        let dy = pos[1] - origin[1];
+        let dl = (dx * dx + dy * dy).sqrt().max(1.0);
+        let axis = [-dy / dl, dx / dl];
+        for half in [SWEEP_HALF_M, SWEEP_HALF_M * 0.35] {
+            let a = [pos[0] + axis[0] * half, pos[1] + axis[1] * half, pos[2]];
+            let b = [pos[0] - axis[0] * half, pos[1] - axis[1] * half, pos[2]];
+            if !self.beam_blocked(origin, a) && !self.beam_blocked(origin, b) {
+                return Some(half);
+            }
+        }
+        Some(0.0)
+    }
+
+    /// Picks projector `idx`'s target: player in its cone, else closest vehicle, else closest ped,
+    /// else a random ground point in its cone. Never the entity the other projector is already on,
+    /// and never one Sovereign would have to fire through its own legs to hit. `None` if every
+    /// choice is blocked by a leg. Returns the target and its clear sweep half-length.
+    fn pick_target(&mut self, idx: usize, origin: [f32; 3], ped: Entity, ped_pos: [f32; 3], cfg: &Config) -> Option<(TargetKind, Entity, [f32; 3], f32)> {
+        let side = self.guns[idx].side;
+        let other = self.guns[1 - idx];
+        let other_target = if other.state != GunState::Ready { other.target } else { [0, 0] };
+
+        // Sovereign's current hunt target comes first, then the player
+        if self.hunt_active && self.hunt_target != other_target && self.in_cone(origin, side, self.hunt_pos).is_some() {
+            if let Some(half) = self.sweep_clearance(origin, self.hunt_pos) {
+                return Some((self.hunt_kind, self.hunt_target, self.hunt_pos, half));
+            }
+        }
+        if cfg.target_player && other_target != ped && self.in_cone(origin, side, ped_pos).is_some() {
+            if let Some(half) = self.sweep_clearance(origin, ped_pos) {
+                return Some((TargetKind::Player, ped, ped_pos, half));
+            }
+        }
+
+        // Vehicles, then peds, from the game's lists around the player; the one nearest the cone centre
+        let cands = self.scan_candidates(ped, ped_pos);
+        for want in [TargetKind::Vehicle, TargetKind::Ped] {
+            let mut best: Option<(f32, Entity, [f32; 3], f32)> = None;
+            for &(kind, e, pos) in &cands {
+                if kind != want || e == other_target {
+                    continue;
+                }
+                if let Some((rel, _)) = self.in_cone(origin, side, pos) {
+                    if best.map_or(true, |b| rel.abs() < b.0) {
+                        if let Some(half) = self.sweep_clearance(origin, pos) {
+                            best = Some((rel.abs(), e, pos, half));
+                        }
+                    }
+                }
+            }
+            if let Some((_, e, pos, half)) = best {
+                return Some((want, e, pos, half));
+            }
+        }
+
+        // A random ground point in the cone; a few tries to find one the legs don't cover
+        let cy = self.cone_yaw(side);
+        for _ in 0..6 {
+            let rel = (self.next_rand() * 2.0 - 1.0) * CONE_HALF_RAD * 0.8;
+            let dist = (170.0 + self.next_rand() * 160.0) * S;
+            let yaw = wrap_angle(cy + rel);
+            let gx = origin[0] - yaw.sin() * dist;
+            let gy = origin[1] + yaw.cos() * dist;
+            let gz = natives::get_ground_z(self.host, gx, gy, self.ground_z);
+            if let Some(half) = self.sweep_clearance(origin, [gx, gy, gz]) {
+                return Some((TargetKind::Ground, [0, 0], [gx, gy, gz], half));
+            }
+        }
+        None
+    }
+
+    /// Turns each projector arm so its barrel points from the muzzle at what its gun is aiming at
+    /// (the charge point, then the moving hit point), up to `PROJ_MAX_AIM_RAD` from rest; back to
+    /// rest when it's idle. Uses last frame's gun state, so the arm trails the beam by a frame.
+    /// The muzzle sits off the pivot, so the turn is refined over 3 passes from the muzzle.
+    fn update_proj_aim(&mut self, dt: f32, pose: &Pose14) {
+        let world_q = anim::quat_from_zxy(self.world_pitch_roll[0], self.world_pitch_roll[1], self.world_yaw);
+        let inv_q = [-world_q[0], -world_q[1], -world_q[2], world_q[3]];
+        for side in 0..2usize {
+            let g = &self.guns[side];
+            let target = match g.state {
+                GunState::Firing => Some(g.hit),
+                GunState::Charging => Some(g.aim_center),
+                _ => None,
+            };
+            let (want, rate) = match target {
+                Some(t) => {
+                    let rel = [t[0] - self.world_pos[0], t[1] - self.world_pos[1], t[2] - self.world_pos[2]];
+                    let loc = anim::quat_rot(inv_q, rel);
+                    let (_, axis) = SovereignRig::barrel_pivot_axis_local(pose, side);
+                    let mut q = self.proj_aim[side];
+                    for _ in 0..3 {
+                        let m = SovereignRig::muzzle_local(pose, q, side);
+                        q = anim::quat_from_two_vecs(axis, [loc[0] - m[0], loc[1] - m[1], loc[2] - m[2]]);
+                    }
+                    let ang = 2.0 * q[3].abs().clamp(0.0, 1.0).acos();
+                    let q = if ang > crate::rig::PROJ_MAX_AIM_RAD {
+                        anim::quat_slerp([0.0, 0.0, 0.0, 1.0], q, crate::rig::PROJ_MAX_AIM_RAD / ang)
+                    } else {
+                        q
+                    };
+                    (q, 0.9) // rad/s while tracking
+                }
+                None => ([0.0, 0.0, 0.0, 1.0], 0.35),
+            };
+            let cur = self.proj_aim[side];
+            let dot = (cur[0] * want[0] + cur[1] * want[1] + cur[2] * want[2] + cur[3] * want[3]).abs().min(1.0);
+            let gap = 2.0 * dot.acos();
+            let step = rate * dt;
+            self.proj_aim[side] = if gap <= step { want } else { anim::quat_slerp(cur, want, step / gap) };
+        }
+    }
+
+    /// Counts a shot refused or cut short by a leg; logs the 1st and every 10th.
+    fn note_leg_block(&mut self, what: &str) {
+        self.leg_blocks += 1;
+        if self.leg_blocks == 1 || self.leg_blocks % 10 == 0 {
+            log::info(&format!("reaper: {what}: a leg is in the line of fire ({} so far)", self.leg_blocks));
+        }
+    }
+
+    fn begin_charge(&mut self, idx: usize, origin: [f32; 3], ped: Entity, ped_pos: [f32; 3], cfg: &Config) {
+        let Some((kind, target, pos, sweep_half)) = self.pick_target(idx, origin, ped, ped_pos, cfg) else {
+            // Every target is behind a leg; look again shortly (Sovereign keeps turning while it hunts)
+            self.guns[idx].cooldown_t = 0.75;
+            let name = self.guns[idx].name();
+            self.note_leg_block(&format!("{name} projector holds fire"));
+            return;
         };
-
-        let sweep_half = 0.12f32; // +-6.9 deg focused forward sweep
-        let yaw_a = wrap_angle(self.world_yaw + (aim_rel - sweep_half).clamp(-MAX_SWEEP_RAD, MAX_SWEEP_RAD));
-        let yaw_b = wrap_angle(self.world_yaw + (aim_rel + sweep_half).clamp(-MAX_SWEEP_RAD, MAX_SWEEP_RAD));
-
-        let x0 = mid[0] + (-yaw_a.sin()) * aim_dist;
-        let y0 = mid[1] + yaw_a.cos() * aim_dist;
-        let x1 = mid[0] + (-yaw_b.sin()) * aim_dist;
-        let y1 = mid[1] + yaw_b.cos() * aim_dist;
-        let z0 = natives::get_ground_z(self.host, x0, y0, self.ground_z);
-        let z1 = natives::get_ground_z(self.host, x1, y1, self.ground_z);
-        self.sweep_start = [x0, y0, z0];
-        self.sweep_end = [x1, y1, z1];
-        self.last_beam_hit = self.sweep_start;
-
-        emit_audio(self.host, "beam_charge", mid, 220.0, 2200.0, cfg.audio_volume);
+        let sweep_sign = if self.next_rand() < 0.5 { 1.0 } else { -1.0 };
+        let g = &mut self.guns[idx];
+        g.state = GunState::Charging;
+        g.t = 0.0;
+        g.kind = kind;
+        g.target = target;
+        g.aim_center = pos;
+        g.sweep_half = sweep_half;
+        let dx = pos[0] - origin[0];
+        let dy = pos[1] - origin[1];
+        let dl = (dx * dx + dy * dy).sqrt().max(1.0);
+        g.sweep_axis = [-dy / dl * sweep_sign, dx / dl * sweep_sign];
+        g.hit = [
+            pos[0] - g.sweep_axis[0] * sweep_half,
+            pos[1] - g.sweep_axis[1] * sweep_half,
+            pos[2],
+        ];
+        let side = g.side;
+        let name = g.name();
+        let (rel, dist) = self.in_cone(origin, side, pos).unwrap_or((0.0, dl));
+        emit_audio(self.host, "beam_charge", origin, 220.0, 2200.0, cfg.audio_volume);
         log::info(&format!(
-            "reaper: charging twin strict-forward lasers (rel={:.1}deg dist={:.0}m) ({:.0},{:.0}) -> ({:.0},{:.0})",
-            aim_rel.to_degrees(), aim_dist,
-            self.sweep_start[0], self.sweep_start[1], self.sweep_end[0], self.sweep_end[1]
+            "reaper: {name} projector charging -> {kind:?} at ({:.0},{:.0}) rel={:.1}deg dist={:.0}m",
+            pos[0], pos[1], rel.to_degrees(), dist
         ));
     }
 
-    /// Returns true if the camera has unobstructed 3D line-of-sight to `world_pt`
-    /// (world buildings, hills, trees, vehicles, AND player ped all block LOS cleanly).
+    /// Updates one projector's tracking point: follows a live target while it stays in the cone.
+    fn track_target(&mut self, idx: usize, origin: [f32; 3]) {
+        let g = self.guns[idx];
+        if g.kind == TargetKind::Ground || !natives::does_entity_exist(self.host, g.target) {
+            return;
+        }
+        if let Some(p) = natives::get_entity_coords(self.host, g.target) {
+            if self.in_cone(origin, g.side, p).is_some() {
+                self.guns[idx].aim_center = p;
+            }
+        }
+    }
+
+    fn horiz_dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+        let dx = b[0] - a[0];
+        let dy = b[1] - a[1];
+        (dx * dx + dy * dy).sqrt()
+    }
+
+    /// Vehicles and peds the game lists around the player (about 50-66 m, up to 32 each), with
+    /// positions. Excludes the player and anything within 6 m of them (their own vehicle).
+    fn scan_candidates(&mut self, ped: Entity, ped_pos: [f32; 3]) -> Vec<(TargetKind, Entity, [f32; 3])> {
+        let mut list = Vec::new();
+        let mut buf = [[0u64; 2]; natives::NEARBY_MAX];
+        let (nv, hv) = natives::get_ped_nearby_vehicles(self.host, ped, &mut buf);
+        for &v in buf.iter().take(nv) {
+            if let Some(p) = natives::get_entity_coords(self.host, v) {
+                if Self::horiz_dist(p, ped_pos) > 6.0 {
+                    list.push((TargetKind::Vehicle, v, p));
+                }
+            }
+        }
+        let (np, hp) = natives::get_ped_nearby_peds(self.host, ped, &mut buf);
+        for &e in buf.iter().take(np) {
+            if e == ped {
+                continue;
+            }
+            if let Some(p) = natives::get_entity_coords(self.host, e) {
+                list.push((TargetKind::Ped, e, p));
+            }
+        }
+        if !self.nearby_logged {
+            self.nearby_logged = true;
+            log::info(&format!(
+                "reaper: nearby lists: {nv} vehicles (hdr {:#x} {:#x} {:#x}), {np} peds (hdr {:#x} {:#x} {:#x})",
+                hv[0], hv[1], hv[2], hp[0], hp[1], hp[2]
+            ));
+        }
+        list
+    }
+
+    /// Chooses a new primary target: the player, the closest vehicle or the closest ped ahead of
+    /// Sovereign, weighted at random so it alternates between them. Commits for 20..35 s.
+    /// Sounds a horn from high on the hull and shakes the camera when the player is near.
+    /// `clip` "horn_land" is the landing horn; "horn" is a random hunting horn (the script picks).
+    fn sound_horn(&mut self, clip: &str, ped_pos: [f32; 3], cfg: &Config, why: &str) {
+        let hull = [self.world_pos[0], self.world_pos[1], self.world_pos[2] + 120.0 * S];
+        emit_audio(self.host, clip, hull, HORN_NEAR_M, HORN_FAR_M, cfg.audio_volume * HORN_GAIN);
+        self.last_horn_t = self.clock_t;
+        let pdist = dist3(hull, ped_pos);
+        if pdist < 650.0 * S {
+            natives::shake_gameplay_cam(self.host, (1.0 - pdist / (650.0 * S)) * 0.55);
+        }
+        log::info(&format!("reaper: horn ({why}), {:.0} m from the player", pdist));
+    }
+
+    fn pick_hunt(&mut self, ped: Entity, ped_pos: [f32; 3], cfg: &Config) {
+        const HUNT_RANGE_M: f32 = 900.0 * S;
+        let prev = self.hunt_target;
+        let mut cands: [(TargetKind, Entity, [f32; 3], f32); 3] = [(TargetKind::Ground, [0, 0], [0.0; 3], 0.0); 3];
+        let mut n = 0usize;
+        if cfg.target_player && Self::horiz_dist(self.world_pos, ped_pos) < HUNT_RANGE_M {
+            cands[n] = (TargetKind::Player, ped, ped_pos, 0.45);
+            n += 1;
+        }
+        // One random vehicle and one random ped from the game's lists around the player
+        let found = self.scan_candidates(ped, ped_pos);
+        for (kind, weight) in [(TargetKind::Vehicle, 0.35f32), (TargetKind::Ped, 0.20f32)] {
+            let of_kind: Vec<&(TargetKind, Entity, [f32; 3])> = found
+                .iter()
+                .filter(|c| c.0 == kind && Self::horiz_dist(self.world_pos, c.2) < HUNT_RANGE_M)
+                .collect();
+            if !of_kind.is_empty() {
+                let i = ((self.next_rand() * of_kind.len() as f32) as usize).min(of_kind.len() - 1);
+                let c = of_kind[i];
+                cands[n] = (kind, c.1, c.2, weight);
+                n += 1;
+            }
+        }
+        if n == 0 {
+            return;
+        }
+        // Prefer something new over the target just dropped
+        let mut total = 0.0;
+        for c in cands.iter_mut().take(n) {
+            if n > 1 && c.1 == prev {
+                c.3 *= 0.25;
+            }
+            total += c.3;
+        }
+        let mut r = self.next_rand() * total;
+        let mut pick = cands[n - 1];
+        for c in cands.iter().take(n) {
+            if r < c.3 {
+                pick = *c;
+                break;
+            }
+            r -= c.3;
+        }
+        self.hunt_active = true;
+        self.hunt_kind = pick.0;
+        self.hunt_target = pick.1;
+        self.hunt_pos = pick.2;
+        self.hunt_t = 0.0;
+        self.hunt_commit_s = 20.0 + 15.0 * self.next_rand();
+        log::info(&format!(
+            "reaper: hunting {:?} at ({:.0},{:.0}) d={:.0}m for {:.0}s",
+            pick.0, pick.2[0], pick.2[1], Self::horiz_dist(self.world_pos, pick.2), self.hunt_commit_s
+        ));
+        // A horn as each hunt begins, unless one sounded moments ago; then every 22-34 s
+        if self.clock_t - self.last_horn_t >= HORN_MIN_GAP_S {
+            self.sound_horn("horn", ped_pos, cfg, "hunt begins");
+            self.horn_cooldown_t = 22.0 + 12.0 * self.next_rand();
+        }
+    }
+
+    /// Keeps the hunt target's position current and drops it when gone, too far or committed long enough.
+    fn update_hunt(&mut self, dt: f32, ped: Entity, ped_pos: [f32; 3], cfg: &Config) {
+        self.hunt_t += dt;
+        if self.hunt_active {
+            let mut ok = true;
+            if self.hunt_kind == TargetKind::Player {
+                self.hunt_target = ped;
+                self.hunt_pos = ped_pos;
+                ok = cfg.target_player;
+            } else if natives::does_entity_exist(self.host, self.hunt_target) {
+                match natives::get_entity_coords(self.host, self.hunt_target) {
+                    Some(p) => self.hunt_pos = p,
+                    None => ok = false,
+                }
+            } else {
+                ok = false;
+            }
+            if Self::horiz_dist(self.world_pos, self.hunt_pos) > 1000.0 * S || self.hunt_t > self.hunt_commit_s {
+                ok = false;
+            }
+            if !ok {
+                self.hunt_active = false;
+                self.hunt_retry_t = 0.0;
+            }
+        }
+        if !self.hunt_active {
+            self.hunt_retry_t -= dt;
+            if self.hunt_retry_t <= 0.0 {
+                self.hunt_retry_t = 3.0;
+                self.pick_hunt(ped, ped_pos, cfg);
+            }
+        }
+    }
+
+    /// Runs both projectors for this frame: auto-trigger, charge, fire, lights and explosions.
+    fn update_guns(&mut self, dt: f32, origins: [[f32; 3]; 2], ped: Entity, ped_pos: [f32; 3], can_fire: bool, cfg: &Config) {
+        let near_player = dist3(self.world_pos, ped_pos) < 700.0 * S;
+        let mut force = std::mem::take(&mut self.force_fire);
+
+        for idx in 0..2usize {
+            let origin = origins[idx];
+            {
+                let g = &mut self.guns[idx];
+                g.t += dt;
+                g.afterburn = (g.afterburn - dt * 0.65).max(0.0);
+            }
+            match self.guns[idx].state {
+                GunState::Ready => {
+                    self.guns[idx].cooldown_t -= dt;
+                    let auto = cfg.beam_enabled
+                        && near_player
+                        && self.phase == Phase::Patrol
+                        && self.guns[idx].cooldown_t <= 0.0;
+                    if can_fire && (auto || force) {
+                        force = false;
+                        self.begin_charge(idx, origin, ped, ped_pos, cfg);
+                    }
+                    let ab = self.guns[idx].afterburn;
+                    if ab > 0.05 {
+                        natives::draw_light(self.host, origin, 255, 32, 42, 180.0, 900.0 * ab);
+                    }
+                }
+                GunState::Charging => {
+                    self.track_target(idx, origin);
+                    let g = self.guns[idx];
+                    let progress = (g.t / CHARGE_S).clamp(0.0, 1.0);
+                    let pulse = 0.85 + 0.15 * (g.t * 24.0).sin();
+                    natives::draw_light(self.host, origin, 255, 28, 36, 220.0, (420.0 + 1850.0 * progress) * pulse);
+                    let pre = g.prelock();
+                    if pre > 0.01 {
+                        natives::draw_light(
+                            self.host,
+                            [g.hit[0], g.hit[1], g.hit[2] + 4.0],
+                            255, 36, 28,
+                            65.0 + 55.0 * pre,
+                            (220.0 + 620.0 * pre) * pulse,
+                        );
+                    }
+                    if dist3(origin, ped_pos) < 520.0 * S && progress > 0.45 {
+                        natives::shake_gameplay_cam(self.host, (progress - 0.45) * 0.35);
+                    }
+                    if g.t >= CHARGE_S && self.beam_blocked(origin, g.aim_center) {
+                        // The target moved behind a leg while charging: stand down instead of firing through it
+                        let name = g.name();
+                        let gm = &mut self.guns[idx];
+                        gm.state = GunState::Ready;
+                        gm.t = 0.0;
+                        gm.afterburn = 0.6;
+                        gm.cooldown_t = 0.75;
+                        gm.target = [0, 0];
+                        self.note_leg_block(&format!("{name} projector stands down"));
+                    } else if g.t >= CHARGE_S {
+                        let gm = &mut self.guns[idx];
+                        gm.state = GunState::Firing;
+                        gm.t = 0.0;
+                        gm.explosion_tick_t = 0.0;
+                        gm.explosion_seq = 0;
+                        gm.blocked_t = 0.0;
+                        gm.last_clear_hit = gm.aim_center;
+                        let first = gm.hit;
+                        emit_audio(self.host, "beam_sweep", origin, 260.0, 2400.0, cfg.audio_volume);
+                        natives::force_lightning_flash(self.host);
+                        natives::add_explosion(self.host, first, 0, 3.6, 1.1);
+                        natives::start_script_fire(self.host, first);
+                    }
+                }
+                GunState::Firing => {
+                    self.track_target(idx, origin);
+                    let g = self.guns[idx];
+                    let progress = (g.t / FIRE_S).clamp(0.0, 1.0);
+                    let off = lerp(-g.sweep_half, g.sweep_half, progress);
+                    let aim = [
+                        g.aim_center[0] + g.sweep_axis[0] * off,
+                        g.aim_center[1] + g.sweep_axis[1] * off,
+                        g.aim_center[2],
+                    ];
+                    let far_pt = [
+                        origin[0] + (aim[0] - origin[0]) * 1.18,
+                        origin[1] + (aim[1] - origin[1]) * 1.18,
+                        origin[2] + (aim[2] - origin[2]) * 1.18,
+                    ];
+                    let hit = natives::probe_los(self.host, origin, far_pt, self.rig.hull_handle()).unwrap_or(aim);
+                    let hit = if self.beam_blocked(origin, hit) {
+                        // The sweep or the target crossed behind a leg: hold the beam at the last clear
+                        // point (the leg's edge) instead of firing through it. Only if the line stays
+                        // blocked for over 1.2 s (target walked behind the leg) does the burst end.
+                        let blocked_t = self.guns[idx].blocked_t + dt;
+                        self.guns[idx].blocked_t = blocked_t;
+                        if blocked_t > 1.2 {
+                            let name = g.name();
+                            let interval = cfg.beam_interval_s.max(4.0);
+                            let gm = &mut self.guns[idx];
+                            gm.state = GunState::Ready;
+                            gm.t = 0.0;
+                            gm.afterburn = 1.0;
+                            gm.cooldown_t = interval * 0.4;
+                            gm.target = [0, 0];
+                            self.note_leg_block(&format!("{name} projector ends its burst (target behind a leg)"));
+                            continue;
+                        }
+                        self.guns[idx].last_clear_hit
+                    } else {
+                        let gm = &mut self.guns[idx];
+                        gm.blocked_t = 0.0;
+                        gm.last_clear_hit = hit;
+                        hit
+                    };
+                    self.guns[idx].hit = hit;
+
+                    let flicker = 0.88 + 0.12 * (self.clock_t * 47.0 + idx as f32 * 1.7).sin();
+                    natives::draw_light(self.host, origin, 255, 34, 48, 250.0, 2300.0 * flicker);
+                    natives::draw_light(self.host, [hit[0], hit[1], hit[2] + 5.0], 255, 70, 28, 195.0, 2600.0 * flicker);
+
+                    let gm = &mut self.guns[idx];
+                    gm.explosion_tick_t -= dt;
+                    if gm.explosion_tick_t <= 0.0 {
+                        gm.explosion_tick_t = EXPLOSION_STEP_S;
+                        gm.explosion_seq = gm.explosion_seq.wrapping_add(1);
+                        let seq = gm.explosion_seq;
+                        let exp_type = match seq % 3 {
+                            0 => 0,
+                            1 => 2,
+                            _ => 3,
+                        };
+                        let scale = if (seq % 3) == 0 { 2.8 } else { 1.9 };
+                        natives::add_explosion(self.host, hit, exp_type, scale, 0.55);
+                        natives::start_script_fire(self.host, hit);
+                        let s1 = if (seq & 1) == 0 { 3.8 } else { -3.8 };
+                        let s2 = if (seq & 2) == 0 { 3.2 } else { -3.2 };
+                        natives::start_script_fire(self.host, [hit[0] + s1, hit[1] + s2, hit[2]]);
+                        natives::start_script_fire(self.host, [hit[0] - s2, hit[1] + s1, hit[2]]);
+                        let d_hit = dist3(hit, ped_pos);
+                        if d_hit < 360.0 {
+                            natives::shake_gameplay_cam(self.host, (1.0 - d_hit / 360.0) * 0.8);
+                        }
+                    }
+
+                    if g.t >= FIRE_S {
+                        let interval = cfg.beam_interval_s.max(4.0);
+                        let jitter = 0.6 + 0.8 * self.next_rand();
+                        let gm = &mut self.guns[idx];
+                        gm.state = GunState::Ready;
+                        gm.t = 0.0;
+                        gm.afterburn = 1.0;
+                        gm.cooldown_t = interval * jitter;
+                        gm.target = [0, 0];
+                    }
+                }
+            }
+        }
+    }
+
     fn has_los(&self, cam: [f32; 3], world_pt: [f32; 3]) -> bool {
         let d = dist3(cam, world_pt);
         if d < 4.0 {
@@ -483,7 +1189,8 @@ impl Controller {
             lerp(cam[1], world_pt[1], frac),
             lerp(cam[2], world_pt[2], frac),
         ];
-        natives::probe_los(self.host, cam, end, [0, 0]).is_none()
+        // Sovereign's props have no collision, so test its legs separately (cheap, and done first)
+        !self.sight_blocked_by_legs(cam, world_pt) && natives::probe_los(self.host, cam, end, [0, 0]).is_none()
     }
 
     /// Projects one jagged 3D lightning bolt from `a` to `b` with lateral 3D displacement `amp_m`
@@ -598,78 +1305,184 @@ impl Controller {
         if !active {
             return s;
         }
-        // Sample 5 points along `proj -> hit` for 3D LOS/ped occlusion and clip to the longest visible continuous span
-        let mut first_t: Option<f32> = None;
-        let mut last_t: Option<f32> = None;
-        for k in 0..5usize {
-            let t = (k as f32) / 4.0;
-            let wp = [lerp(proj[0], hit[0], t), lerp(proj[1], hit[1], t), lerp(proj[2], hit[2], t)];
-            if self.has_los(cam, wp) {
-                if first_t.is_none() { first_t = Some(t); }
-                last_t = Some(t);
+        // The beam is drawn as a 2D line, so it is clipped here twice:
+        //  - to the screen: GET_SCREEN_COORD_FROM_WORLD_COORD fails for off-screen points, so the old
+        //    code drew nothing unless the projector AND the impact were both in view. Now the
+        //    on-screen part is found, and an end that runs off-screen is extended to the screen edge
+        //    along the projected line (a straight line projects to a straight line);
+        //  - by occluders: world, peds, vehicles and Sovereign's own legs (`has_los`).
+        // 17 cheap screen samples; LOS probes only on on-screen samples (every 2nd, odd ones inferred).
+        const N: usize = 17;
+        let step = 1.0 / ((N - 1) as f32);
+        let at = |t: f32| [lerp(proj[0], hit[0], t), lerp(proj[1], hit[1], t), lerp(proj[2], hit[2], t)];
+        let mut scr: [Option<[f32; 2]>; N] = [None; N];
+        for (k, v) in scr.iter_mut().enumerate() {
+            *v = natives::world_to_screen(self.host, at(k as f32 * step));
+        }
+        let mut los = [false; N];
+        for k in (0..N).step_by(2) {
+            if scr[k].is_some() {
+                los[k] = self.has_los(cam, at(k as f32 * step));
             }
         }
-        if let (Some(t0), Some(t1)) = (first_t, last_t) {
-            if (t1 - t0) >= 0.24 {
-                let p0 = [lerp(proj[0], hit[0], t0), lerp(proj[1], hit[1], t0), lerp(proj[2], hit[2], t0)];
-                let p1 = [lerp(proj[0], hit[0], t1), lerp(proj[1], hit[1], t1), lerp(proj[2], hit[2], t1)];
-                if let (Some([sx0, sy0]), Some([sx1, sy1])) = (
-                    natives::world_to_screen(self.host, p0),
-                    natives::world_to_screen(self.host, p1),
-                ) {
-                    s.beam_visible = true;
-                    s.start_sx = sx0;
-                    s.start_sy = sy0;
-                    s.end_sx = sx1;
-                    s.end_sy = sy1;
-                    let mid = [(p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5, (p0[2] + p1[2]) * 0.5];
-                    s.avg_dist_m = dist3(cam, mid).max(8.0);
+        for k in (1..N).step_by(2) {
+            if scr[k].is_some() {
+                los[k] = if scr[k - 1].is_some() && scr[k + 1].is_some() {
+                    los[k - 1] && los[k + 1]
+                } else {
+                    self.has_los(cam, at(k as f32 * step))
+                };
+            }
+        }
+        // Every continuous visible run (on screen and unoccluded), longest first, up to 4: the beam
+        // can leave the projector, pass behind a leg and come out again.
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        let mut k = 0usize;
+        while k < N {
+            if scr[k].is_some() && los[k] {
+                let s0 = k;
+                while k + 1 < N && scr[k + 1].is_some() && los[k + 1] {
+                    k += 1;
                 }
+                runs.push((s0, k));
+            }
+            k += 1;
+        }
+        runs.sort_by(|x, y| (y.1 - y.0).cmp(&(x.1 - x.0)));
+        runs.truncate(4);
+        // (t at the run's end, t of the neighbour outside it, whether that neighbour is off-screen)
+        let mut spans: Vec<((f32, Option<(f32, bool)>), (f32, Option<(f32, bool)>))> = Vec::new();
+        for &(k0, k1) in &runs {
+            let t0 = k0 as f32 * step;
+            let t1 = k1 as f32 * step;
+            let n0 = if k0 > 0 { Some((t0 - step, scr[k0 - 1].is_none())) } else { None };
+            let n1 = if k1 + 1 < N { Some((t1 + step, scr[k1 + 1].is_none())) } else { None };
+            spans.push(((t0, n0), (t1, n1)));
+        }
+        if spans.is_empty() {
+            if let Some(rot) = natives::get_final_rendered_cam_rot(self.host) {
+                // Camera close to the beam, looking across it: no sample landed on screen. Try the beam
+                // point nearest the camera's forward ray.
+                let (pitch, yaw) = (rot[0], rot[2]);
+                let fwd = [-yaw.sin() * pitch.cos(), yaw.cos() * pitch.cos(), pitch.sin()];
+                let far = [cam[0] + fwd[0] * 4000.0, cam[1] + fwd[1] * 4000.0, cam[2] + fwd[2] * 4000.0];
+                let (tc, _, _) = seg_seg_closest(proj, hit, cam, far);
+                if natives::world_to_screen(self.host, at(tc)).is_some() && self.has_los(cam, at(tc)) {
+                    let n0 = if tc > 0.0 { Some(((tc - step).max(0.0), true)) } else { None };
+                    let n1 = if tc < 1.0 { Some(((tc + step).min(1.0), true)) } else { None };
+                    spans.push(((tc, n0), (tc, n1)));
+                }
+            }
+        }
+        // Bisect each open end towards its outside neighbour: off-screen ends by the (cheap)
+        // screen test, occluded ends by 2 LOS probes.
+        let refine = |t_in: f32, n: Option<(f32, bool)>| -> (f32, bool) {
+            let Some((t_out, off)) = n else { return (t_in, false) };
+            let (mut lo, mut hi) = (t_in, t_out);
+            let steps = if off { 5 } else { 2 };
+            for _ in 0..steps {
+                let mid = (lo + hi) * 0.5;
+                let ok = natives::world_to_screen(self.host, at(mid)).is_some()
+                    && (off || self.has_los(cam, at(mid)));
+                if ok { lo = mid; } else { hi = mid; }
+            }
+            (lo, off)
+        };
+        let mut segs: Vec<BeamSeg2D> = Vec::new();
+        for ((t0, n0), (t1, n1)) in spans {
+            let (t0, ext0) = refine(t0, n0);
+            let (t1, ext1) = refine(t1, n1);
+            let p0 = at(t0);
+            let p1 = at(t1);
+            let (Some(a_raw), Some(b_raw)) = (
+                natives::world_to_screen(self.host, p0),
+                natives::world_to_screen(self.host, p1),
+            ) else {
+                continue;
+            };
+            let (mut a, mut b) = (a_raw, b_raw);
+            let span = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+            if span > 0.002 {
+                if ext0 { a = extend_to_screen_edge(b, a); }
+                if ext1 { b = extend_to_screen_edge(a, b); }
+            }
+            // A stub at the projector (the beam vanishing behind a leg right away) is kept short but
+            // visible; anything else under ~0.4% of the screen is dropped.
+            let min_len = if t0 <= 0.0 { 0.0015 } else { 0.004 };
+            if ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt() <= min_len {
+                continue;
+            }
+            // 1/distance at the drawn ends: linear in the screen parameter along the line
+            let inv_a = 1.0 / dist3(cam, p0).max(6.0);
+            let inv_b = 1.0 / dist3(cam, p1).max(6.0);
+            let ab = [b_raw[0] - a_raw[0], b_raw[1] - a_raw[1]];
+            let ab2 = (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-9);
+            let inv_at = |p: [f32; 2]| {
+                let u = ((p[0] - a_raw[0]) * ab[0] + (p[1] - a_raw[1]) * ab[1]) / ab2;
+                lerp_unclamped(inv_a, inv_b, u).clamp(1.0 / 4000.0, 1.0 / 6.0)
+            };
+            segs.push(BeamSeg2D {
+                a,
+                b,
+                inv_a: inv_at(a),
+                inv_b: inv_at(b),
+                avg_dist_m: dist3(cam, at((t0 + t1) * 0.5)).max(8.0),
+            });
+        }
+        if let Some(first) = segs.first() {
+            s.beam_visible = true;
+            s.start_sx = first.a[0];
+            s.start_sy = first.a[1];
+            s.end_sx = first.b[0];
+            s.end_sy = first.b[1];
+            s.start_inv_d = first.inv_a;
+            s.end_inv_d = first.inv_b;
+            s.avg_dist_m = first.avg_dist_m;
+            for (i, seg) in segs.iter().skip(1).take(3).enumerate() {
+                s.extra[i] = *seg;
+                s.extra_count = i + 1;
             }
         }
         s
     }
 
-    fn build_visual_fx(
-        &self,
-        pl: [f32; 3],
-        pr: [f32; 3],
-        hit: [f32; 3],
-        eye_glow: f32,
-        beam_firing: bool,
-        beam_prelock: f32,
-    ) -> VisualFxData {
+    fn build_visual_fx(&self, origins: [[f32; 3]; 2]) -> VisualFxData {
         let mut fx = VisualFxData {
             clock_t: self.clock_t,
-            eye_glow,
-            beam_firing,
-            beam_prelock,
             ..Default::default()
         };
         let cam = natives::get_gameplay_cam_coord(self.host).unwrap_or(self.world_pos);
-        let arc_slot = 0usize;
 
-        // 1. Destroyer-style twin crimson/white-pink beams + projector blooms (LOS-tested!)
-        if eye_glow > 0.01 || beam_firing || beam_prelock > 0.01 {
-            let need_line = beam_firing || beam_prelock > 0.01;
-            fx.left = self.build_stream_2d(cam, pl, hit, need_line);
-            fx.right = self.build_stream_2d(cam, pr, hit, need_line);
-            if beam_firing {
-                fx.hit_dist_m = dist3(cam, hit).max(1.0);
-                if let Some([sx, sy]) = natives::world_to_screen(self.host, hit) {
-                    if self.has_los(cam, hit) {
-                        fx.hit_visible = true;
-                        fx.hit_sx = sx;
-                        fx.hit_sy = sy;
+        // 1. Destroyer-style crimson/white-pink beam + projector bloom per projector (LOS-tested!)
+        for idx in 0..2usize {
+            let g = &self.guns[idx];
+            let glow = g.glow();
+            let firing = g.state == GunState::Firing;
+            let prelock = g.prelock();
+            let mut s = BeamStream2D::default();
+            if glow > 0.01 || firing || prelock > 0.01 {
+                s = self.build_stream_2d(cam, origins[idx], g.hit, firing || prelock > 0.01);
+                if firing {
+                    s.hit_dist_m = dist3(cam, g.hit).max(1.0);
+                    // Test 3 m above the impact: the hit point sits on the surface, so a ray to it grazes
+                    // the ground at low camera angles and hid the impact orb
+                    let hit_up = [g.hit[0], g.hit[1], g.hit[2] + 3.0];
+                    if let Some([sx, sy]) = natives::world_to_screen(self.host, g.hit) {
+                        if self.has_los(cam, hit_up) {
+                            s.hit_visible = true;
+                            s.hit_sx = sx;
+                            s.hit_sy = sy;
+                        }
                     }
                 }
             }
-
-            // Crackling muzzle lightning disabled for now.
-            let _ = arc_slot;
+            s.glow = glow;
+            s.firing = firing;
+            s.prelock = prelock;
+            if idx == 0 { fx.left = s; } else { fx.right = s; }
         }
 
-        // Red atmospheric-entry & landing lightning disabled for now.
+        // Crackling muzzle lightning and red atmospheric-entry & landing lightning disabled for now.
 
         fx
     }
@@ -681,8 +1494,6 @@ impl Controller {
         let Some(ped_pos) = natives::get_entity_coords(self.host, ped) else { return };
         let ped_hdg = natives::get_entity_heading(self.host, ped);
 
-        let current_idle = anim::sample_idle(self.idle_t);
-
         let cmds: Vec<Command> = self.pending_cmds.drain(..).collect();
         for cmd in cmds {
             match cmd {
@@ -691,17 +1502,16 @@ impl Controller {
                 Command::Despawn => self.despawn_now(),
                 Command::PlayHorn => {
                     let pos = if self.phase != Phase::Inactive {
-                        [self.world_pos[0], self.world_pos[1], self.world_pos[2] + 120.0]
+                        [self.world_pos[0], self.world_pos[1], self.world_pos[2] + 120.0 * S]
                     } else {
                         ped_pos
                     };
-                    emit_audio(self.host, "horn", pos, 260.0, 2400.0, cfg.audio_volume);
+                    emit_audio(self.host, "horn", pos, HORN_NEAR_M, HORN_FAR_M, cfg.audio_volume * HORN_GAIN);
                     natives::shake_gameplay_cam(self.host, 0.45);
                 }
                 Command::TriggerBeam => {
-                    if matches!(self.phase, Phase::Patrol | Phase::StaticPreview | Phase::LandedBrace) {
-                        self.begin_beam_charge(ped_pos, &current_idle, &cfg);
-                    }
+                    // Charges the next Ready projector on this frame's update
+                    self.force_fire = true;
                 }
             }
         }
@@ -715,7 +1525,6 @@ impl Controller {
         self.clock_t += dt;
         self.idle_t += dt;
         self.phase_t += dt;
-        self.beam_afterburn = (self.beam_afterburn - dt * 0.65).max(0.0);
         self.touchdown_flash_t = (self.touchdown_flash_t - dt * 0.75).max(0.0);
 
         self.stomp_recoil = lerp(self.stomp_recoil, 0.0, (dt * 2.4).min(1.0));
@@ -723,11 +1532,6 @@ impl Controller {
         self.stomp_audio_cd = (self.stomp_audio_cd - dt).max(0.0);
 
         let target_ground_z = self.ground_z + cfg.hover_clearance_m;
-        let mut eyes_visible = self.beam_afterburn > 0.05;
-        let mut beam_active = false;
-        let mut beam_progress = 0.0f32;
-        let mut eye_glow = self.beam_afterburn;
-        let mut beam_prelock = 0.0f32;
         let mut pose: Pose14;
 
         match self.phase {
@@ -739,14 +1543,6 @@ impl Controller {
                         self.phase = Phase::StaticPreview;
                     } else {
                         self.phase = Phase::OrbitDescend;
-                        emit_audio(
-                            self.host,
-                            "horn",
-                            [self.world_pos[0], self.world_pos[1], self.world_pos[2] + 120.0],
-                            300.0,
-                            2600.0,
-                            cfg.audio_volume,
-                        );
                         natives::force_lightning_flash(self.host);
                     }
                     self.phase_t = 0.0;
@@ -765,14 +1561,19 @@ impl Controller {
             }
             Phase::OrbitDescend => {
                 let remaining = (self.world_pos[2] - target_ground_z).max(0.0);
-                let descent_speed = (remaining * 0.24 + 12.0).clamp(12.0, 44.0);
+                let descent_speed = (remaining * 0.24 + 12.0 * S).clamp(12.0 * S, 44.0 * S);
                 self.world_pos[2] = (self.world_pos[2] - descent_speed * dt).max(target_ground_z);
 
-                let unfold_t = smoothstep(1.0 - (remaining / 145.0).clamp(0.0, 1.0));
+                let unfold_t = smoothstep(1.0 - (remaining / (145.0 * S)).clamp(0.0, 1.0));
                 let landing_pose = anim::sample_landing();
                 let idle_pose = anim::sample_idle(self.idle_t);
                 pose = anim::blend_pose(&landing_pose, &idle_pose, unfold_t);
                 self.world_pitch_roll = [0.0, 0.0];
+                // The landing horn as the legs start to unfold
+                if !self.landing_horn_done && remaining <= 145.0 * S {
+                    self.landing_horn_done = true;
+                    self.sound_horn("horn_land", ped_pos, &cfg, "landing");
+                }
 
                 if remaining <= 0.6 {
                     self.world_pos[2] = target_ground_z;
@@ -797,7 +1598,7 @@ impl Controller {
                 }
             }
             Phase::Patrol => {
-                let speed_scale = (cfg.patrol_speed_mps / BIOWARE_BASE_WALK_SPEED_MPS).clamp(0.5, 4.0);
+                let speed_scale = (cfg.patrol_speed_mps * S / BIOWARE_BASE_WALK_SPEED_MPS).clamp(0.5, 4.0);
                 self.walk_blend = lerp(self.walk_blend, 1.0, (dt * 0.65).min(1.0));
 
                 let prev_walk_t = self.walk_t;
@@ -820,8 +1621,8 @@ impl Controller {
                             self.stomp_audio_cd = 1.5;
                             emit_audio(self.host, "stomp", foot_world, 240.0, 1800.0, cfg.audio_volume * 0.95);
                             let pdist = dist3(foot_world, ped_pos);
-                            if pdist < 520.0 {
-                                natives::shake_gameplay_cam(self.host, (1.0 - pdist / 520.0) * 1.10);
+                            if pdist < 520.0 * S {
+                                natives::shake_gameplay_cam(self.host, (1.0 - pdist / (520.0 * S)) * 1.10);
                             }
                         }
                     }
@@ -831,17 +1632,38 @@ impl Controller {
                 let forward_speed = base_vel_mps * speed_scale * self.walk_blend;
                 let step = forward_speed * dt;
 
-                if cfg.follow_player_district {
+                self.update_hunt(dt, ped, ped_pos, &cfg);
+                if self.hunt_active {
+                    // Engage: close to ~240 m (inside both projector ranges), then hold an arc that keeps
+                    // the target in front; swing aside if it gets under the hull, then come back round.
+                    let tx = self.hunt_pos[0] - self.world_pos[0];
+                    let ty = self.hunt_pos[1] - self.world_pos[1];
+                    let d = (tx * tx + ty * ty).sqrt().max(1.0);
+                    let bearing = (-tx).atan2(ty);
+                    // The projectors' cones sit 6..33 deg either side of the heading (the front-centre
+                    // leg covers straight ahead), so keep the target ~19.5 deg off the bow from 450 m in.
+                    let offset = if d > 450.0 * S {
+                        0.0
+                    } else if d < 170.0 * S {
+                        self.patrol_orbit_sign * 1.25
+                    } else {
+                        self.patrol_orbit_sign * CONE_BIAS_RAD
+                    };
+                    let want_yaw = wrap_angle(bearing + offset);
+                    let dyaw = wrap_angle(want_yaw - self.world_yaw);
+                    let max_turn = (step / (100.0 * S)).min(0.06 * dt);
+                    self.world_yaw = wrap_angle(self.world_yaw + dyaw.clamp(-max_turn, max_turn));
+                } else if cfg.follow_player_district {
                     let to_px = ped_pos[0] - self.world_pos[0];
                     let to_py = ped_pos[1] - self.world_pos[1];
                     let p_dist = (to_px * to_px + to_py * to_py).sqrt().max(1.0);
                     let to_player_yaw = (-to_px).atan2(to_py);
-                    let radius = cfg.patrol_radius_m.max(240.0);
-                    let radial_bias = ((radius - p_dist) / 140.0).clamp(-0.65, 0.75);
+                    let radius = (cfg.patrol_radius_m * S).max(240.0 * S);
+                    let radial_bias = ((radius - p_dist) / (140.0 * S)).clamp(-0.65, 0.75);
                     let tangent_offset = self.patrol_orbit_sign * (0.95 + radial_bias * 0.55);
                     let want_yaw = wrap_angle(to_player_yaw + tangent_offset);
                     let dyaw = wrap_angle(want_yaw - self.world_yaw);
-                    let max_turn = (step / 135.0).min(0.038 * dt);
+                    let max_turn = (step / (135.0 * S)).min(0.038 * dt);
                     self.world_yaw = wrap_angle(self.world_yaw + dyaw.clamp(-max_turn, max_turn));
                 }
 
@@ -856,19 +1678,18 @@ impl Controller {
                 );
                 self.world_pitch_roll = [0.0, self.stomp_roll_kick];
 
-                let spine_hi = SovereignRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, [0.0, -14.0, 210.0]);
-                let spine_lo = SovereignRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, [0.0, -2.0, 128.0]);
-                natives::draw_light(self.host, spine_hi, 75, 115, 255, 130.0, 240.0);
-                natives::draw_light(self.host, spine_lo, 75, 115, 255, 110.0, 180.0);
+                let spine_hi = SovereignRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, [0.0, -14.0 * S, 210.0 * S]);
+                let spine_lo = SovereignRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, [0.0, -2.0 * S, 128.0 * S]);
+                natives::draw_light(self.host, spine_hi, 75, 115, 255, 130.0 * S, 240.0);
+                natives::draw_light(self.host, spine_lo, 75, 115, 255, 110.0 * S, 180.0);
 
-                let hull_world = [self.world_pos[0], self.world_pos[1], self.world_pos[2] + 120.0];
-                self.horn_cooldown_t -= dt;
-                if self.horn_cooldown_t <= 0.0 {
-                    self.horn_cooldown_t = 34.0;
-                    emit_audio(self.host, "horn", hull_world, 280.0, 2600.0, cfg.audio_volume);
-                    let pdist = dist3(hull_world, ped_pos);
-                    if pdist < 650.0 {
-                        natives::shake_gameplay_cam(self.host, (1.0 - pdist / 650.0) * 0.55);
+                let hull_world = [self.world_pos[0], self.world_pos[1], self.world_pos[2] + 120.0 * S];
+                // Periodic horn while hunting (every 22-34 s)
+                if self.hunt_active {
+                    self.horn_cooldown_t -= dt;
+                    if self.horn_cooldown_t <= 0.0 {
+                        self.horn_cooldown_t = 22.0 + 12.0 * self.next_rand();
+                        self.sound_horn("horn", ped_pos, &cfg, "hunting");
                     }
                 }
                 self.servo_cooldown_t -= dt;
@@ -877,128 +1698,6 @@ impl Controller {
                     emit_audio(self.host, "servos", hull_world, 180.0, 1200.0, cfg.audio_volume * 0.55);
                 }
 
-                if cfg.beam_enabled {
-                    self.beam_cooldown_t -= dt;
-                    let to_px = ped_pos[0] - self.world_pos[0];
-                    let to_py = ped_pos[1] - self.world_pos[1];
-                    let p_dist = (to_px * to_px + to_py * to_py).sqrt();
-                    let rel_yaw = wrap_angle((-to_px).atan2(to_py) - self.world_yaw).abs();
-                    if self.beam_cooldown_t <= 0.0 && p_dist < 620.0 && (!cfg.target_player || rel_yaw <= 0.45 || self.beam_cooldown_t <= -10.0) {
-                        self.begin_beam_charge(ped_pos, &pose, &cfg);
-                    }
-                }
-            }
-            Phase::BeamCharge => {
-                const CHARGE_S: f32 = 2.8;
-                eyes_visible = true;
-                beam_progress = (self.phase_t / CHARGE_S).clamp(0.0, 1.0);
-                eye_glow = (0.25 + 0.75 * smoothstep(beam_progress)).clamp(0.0, 1.0);
-                beam_prelock = ((beam_progress - 0.62) / 0.38).clamp(0.0, 1.0);
-
-                self.walk_blend = lerp(self.walk_blend, 0.0, (dt * 1.4).min(1.0));
-                let (walk_pose, _) = anim::sample_walk(self.walk_t);
-                let idle_pose = anim::sample_idle(self.idle_t);
-                pose = anim::blend_pose(&idle_pose, &walk_pose, self.walk_blend);
-
-                self.world_pos[2] = lerp(self.world_pos[2], target_ground_z - 1.4, (dt * 2.0).min(1.0));
-                self.world_pitch_roll = [lerp(self.world_pitch_roll[0], -0.025, dt * 1.5), 0.0];
-
-                let (pl, pr) = SovereignRig::projector_world_positions(self.world_pos, self.world_yaw, self.world_pitch_roll, &pose);
-                let pulse = 0.85 + 0.15 * (self.phase_t * 24.0).sin();
-                let inten = (420.0 + 1850.0 * beam_progress) * pulse;
-                natives::draw_light(self.host, pl, 255, 28, 36, 220.0, inten);
-                natives::draw_light(self.host, pr, 255, 28, 36, 220.0, inten);
-                if beam_prelock > 0.01 {
-                    natives::draw_light(
-                        self.host,
-                        [self.sweep_start[0], self.sweep_start[1], self.sweep_start[2] + 4.0],
-                        255, 36, 28,
-                        65.0 + 55.0 * beam_prelock,
-                        (220.0 + 620.0 * beam_prelock) * pulse,
-                    );
-                }
-                if dist3(self.world_pos, ped_pos) < 520.0 && beam_progress > 0.45 {
-                    natives::shake_gameplay_cam(self.host, (beam_progress - 0.45) * 0.45);
-                }
-
-                if self.phase_t >= CHARGE_S {
-                    self.phase = Phase::BeamSweep;
-                    self.phase_t = 0.0;
-                    self.explosion_tick_t = 0.0;
-                    self.explosion_seq = 0;
-                    let mid = [(pl[0] + pr[0]) * 0.5, (pl[1] + pr[1]) * 0.5, (pl[2] + pr[2]) * 0.5];
-                    emit_audio(self.host, "beam_sweep", mid, 260.0, 2400.0, cfg.audio_volume);
-                    natives::force_lightning_flash(self.host);
-                    natives::add_explosion(self.host, self.sweep_start, 0, 3.6, 1.1);
-                    natives::start_script_fire(self.host, self.sweep_start);
-                }
-            }
-            Phase::BeamSweep => {
-                const SWEEP_S: f32 = 4.8;
-                eyes_visible = true;
-                beam_active = true;
-                eye_glow = 1.0;
-                beam_progress = (self.phase_t / SWEEP_S).clamp(0.0, 1.0);
-                self.walk_blend = lerp(self.walk_blend, 0.0, (dt * 2.5).min(1.0));
-                let (walk_pose, _) = anim::sample_walk(self.walk_t);
-                let idle_pose = anim::sample_idle(self.idle_t);
-                pose = anim::blend_pose(&idle_pose, &walk_pose, self.walk_blend);
-                self.world_pitch_roll = [lerp(self.world_pitch_roll[0], -0.025, dt * 1.5), 0.0];
-
-                let aim = [
-                    lerp(self.sweep_start[0], self.sweep_end[0], beam_progress),
-                    lerp(self.sweep_start[1], self.sweep_end[1], beam_progress),
-                    lerp(self.sweep_start[2], self.sweep_end[2], beam_progress),
-                ];
-                let (pl, pr) = SovereignRig::projector_world_positions(self.world_pos, self.world_yaw, self.world_pitch_roll, &pose);
-                let mid = [(pl[0] + pr[0]) * 0.5, (pl[1] + pr[1]) * 0.5, (pl[2] + pr[2]) * 0.5];
-                let rdx = aim[0] - mid[0];
-                let rdy = aim[1] - mid[1];
-                let rdz = aim[2] - mid[2];
-                let far_pt = [mid[0] + rdx * 1.18, mid[1] + rdy * 1.18, mid[2] + rdz * 1.18];
-                let hit = natives::probe_los(self.host, mid, far_pt, self.rig.hull_handle()).unwrap_or(aim);
-                self.last_beam_hit = hit;
-
-                // Crimson-rose Destroyer world illumination down both beams + fiery crater
-                let flicker = 0.88 + 0.12 * (self.clock_t * 47.0).sin();
-                natives::draw_light(self.host, pl, 255, 34, 48, 250.0, 2300.0 * flicker);
-                natives::draw_light(self.host, pr, 255, 34, 48, 250.0, 2300.0 * flicker);
-                for k in 1..10usize {
-                    let frac = (k as f32) / 10.0;
-                    let src = if (k & 1) == 0 { pl } else { pr };
-                    let lp = [lerp(src[0], hit[0], frac), lerp(src[1], hit[1], frac), lerp(src[2], hit[2], frac)];
-                    natives::draw_light(self.host, lp, 255, 28, 36, 135.0, 960.0 * flicker);
-                }
-                natives::draw_light(self.host, [hit[0], hit[1], hit[2] + 5.0], 255, 70, 28, 195.0, 2600.0 * flicker);
-
-                self.explosion_tick_t -= dt;
-                if self.explosion_tick_t <= 0.0 {
-                    self.explosion_tick_t = 0.085;
-                    self.explosion_seq = self.explosion_seq.wrapping_add(1);
-                    let exp_type = match self.explosion_seq % 3 {
-                        0 => 0,
-                        1 => 2,
-                        _ => 3,
-                    };
-                    let scale = if (self.explosion_seq % 3) == 0 { 2.8 } else { 1.9 };
-                    natives::add_explosion(self.host, hit, exp_type, scale, 0.55);
-                    natives::start_script_fire(self.host, hit);
-                    let s1 = if (self.explosion_seq & 1) == 0 { 3.8 } else { -3.8 };
-                    let s2 = if (self.explosion_seq & 2) == 0 { 3.2 } else { -3.2 };
-                    natives::start_script_fire(self.host, [hit[0] + s1, hit[1] + s2, hit[2]]);
-                    natives::start_script_fire(self.host, [hit[0] - s2, hit[1] + s1, hit[2]]);
-                    let d_hit = dist3(hit, ped_pos);
-                    if d_hit < 360.0 {
-                        natives::shake_gameplay_cam(self.host, (1.0 - d_hit / 360.0) * 1.0);
-                    }
-                }
-
-                if self.phase_t >= SWEEP_S {
-                    self.beam_afterburn = 1.0;
-                    self.phase = if self.want_static { Phase::StaticPreview } else { Phase::Patrol };
-                    self.phase_t = 0.0;
-                    self.beam_cooldown_t = cfg.beam_interval_s;
-                }
             }
         }
 
@@ -1017,7 +1716,7 @@ impl Controller {
                     tips_local[k],
                 );
                 let gz = natives::get_ground_z(self.host, fw[0], fw[1], self.foot_ground_z[k]);
-                if (gz - self.ground_z).abs() < 36.0 {
+                if (gz - self.ground_z).abs() < 36.0 * S {
                     self.foot_ground_z[k] = lerp(self.foot_ground_z[k], gz, 0.55);
                 }
                 sum_gz += self.foot_ground_z[k];
@@ -1030,17 +1729,17 @@ impl Controller {
 
         // 2. Foot-anchored 3D IK
         let ik_strength = match self.phase {
-            Phase::StaticPreview | Phase::LandedBrace | Phase::Patrol | Phase::BeamCharge | Phase::BeamSweep => 1.0,
+            Phase::StaticPreview | Phase::LandedBrace | Phase::Patrol => 1.0,
             Phase::OrbitDescend => {
                 let rem = (self.world_pos[2] - target_ground_z).max(0.0);
-                (1.0 - rem / 30.0).clamp(0.0, 1.0)
+                (1.0 - rem / (30.0 * S)).clamp(0.0, 1.0)
             }
             _ => 0.0,
         };
         if ik_strength > 0.01 {
             let mut foot_dz = [0.0f32; 5];
             let mut foot_pin_dxy = [[0.0f32; 2]; 5];
-            let allow_pin = matches!(self.phase, Phase::Patrol | Phase::BeamCharge | Phase::BeamSweep);
+            let allow_pin = self.phase == Phase::Patrol;
             let cos_y = self.world_yaw.cos();
             let sin_y = self.world_yaw.sin();
 
@@ -1069,10 +1768,10 @@ impl Controller {
                     let wdx = self.foot_pin_xy[k][0] - fw[0];
                     let wdy = self.foot_pin_xy[k][1] - fw[1];
                     let d2 = wdx * wdx + wdy * wdy;
-                    if d2 > 14.0 * 14.0 {
+                    if d2 > (14.0 * S) * (14.0 * S) {
                         let d = d2.sqrt();
-                        self.foot_pin_xy[k][0] = fw[0] + wdx * (14.0 / d);
-                        self.foot_pin_xy[k][1] = fw[1] + wdy * (14.0 / d);
+                        self.foot_pin_xy[k][0] = fw[0] + wdx * (14.0 * S / d);
+                        self.foot_pin_xy[k][1] = fw[1] + wdy * (14.0 * S / d);
                     }
                     let fdx = self.foot_pin_xy[k][0] - fw[0];
                     let fdy = self.foot_pin_xy[k][1] - fw[1];
@@ -1087,7 +1786,9 @@ impl Controller {
             self.foot_pin_weight = [0.0; 5];
         }
 
-        // 3. Apply 16 body parts + twin projectors + sleek white-hot 3D laser cores
+        // 3. Turn the projector barrels, then place the body parts, barrels and projector cores
+        self.update_proj_aim(dt, &pose);
+        let eyes_visible = self.guns.iter().any(|g| g.glow() > 0.05);
         self.rig.apply_anim_pose(
             self.host,
             self.world_pos,
@@ -1096,15 +1797,56 @@ impl Controller {
             &pose,
             self.clock_t,
             eyes_visible,
+            &self.proj_aim,
         );
-        let (pl, pr) = SovereignRig::projector_world_positions(self.world_pos, self.world_yaw, self.world_pitch_roll, &pose);
-        if self.beam_afterburn > 0.05 && !beam_active {
-            natives::draw_light(self.host, pl, 255, 32, 42, 180.0, 900.0 * self.beam_afterburn);
-            natives::draw_light(self.host, pr, 255, 32, 42, 180.0, 900.0 * self.beam_afterburn);
-        }
-        self.rig.apply_dual_beams(self.host, beam_active, pl, pr, self.last_beam_hit, self.clock_t);
+        let (pl, pr) = SovereignRig::projector_world_positions(self.world_pos, self.world_yaw, self.world_pitch_roll, &pose, &self.proj_aim);
+        let can_fire = matches!(self.phase, Phase::Patrol | Phase::StaticPreview | Phase::LandedBrace);
+        self.update_leg_caps(&pose);
+        self.update_guns(dt, [pl, pr], ped, ped_pos, can_fire, &cfg);
+        // Self-lit 3D rods (emissive shader); the 2D overlay adds glow around them
+        self.rig.apply_dual_beams(
+            self.host,
+            [
+                cfg.beam_3d && self.guns[0].state == GunState::Firing,
+                cfg.beam_3d && self.guns[1].state == GunState::Firing,
+            ],
+            pl,
+            pr,
+            self.guns[0].hit,
+            self.guns[1].hit,
+            self.clock_t,
+        );
 
-        let fx = self.build_visual_fx(pl, pr, self.last_beam_hit, eye_glow, beam_active, beam_prelock);
+        let mut fx = self.build_visual_fx([pl, pr]);
+        fx.rods_3d = cfg.beam_3d;
+        fx.glow_2d = cfg.beam_2d_glow;
+
+        // HUD: report the busiest projector
+        let mut beam_label = "";
+        let mut beam_progress = 0.0f32;
+        for g in &self.guns {
+            match g.state {
+                GunState::Firing => {
+                    beam_label = "FIRING BEAM";
+                    beam_progress = beam_progress.max((g.t / FIRE_S).clamp(0.0, 1.0));
+                }
+                GunState::Charging if beam_label.is_empty() => {
+                    beam_label = "Charging Projector";
+                    beam_progress = beam_progress.max((g.t / CHARGE_S).clamp(0.0, 1.0));
+                }
+                _ => {}
+            }
+        }
+        let hunt_label = if !self.hunt_active || self.phase != Phase::Patrol {
+            ""
+        } else {
+            match self.hunt_kind {
+                TargetKind::Player => "Hunting You",
+                TargetKind::Vehicle => "Hunting Vehicle",
+                TargetKind::Ped => "Hunting Pedestrian",
+                TargetKind::Ground => "",
+            }
+        };
 
         if self.blip != 0 {
             natives::move_blip(self.host, self.blip, self.world_pos);
@@ -1116,9 +1858,80 @@ impl Controller {
             dist_m: dist3(self.world_pos, ped_pos),
             altitude_m: (self.world_pos[2] - self.ground_z).max(0.0),
             beam_progress,
+            beam_label,
+            hunt_label,
             fx,
         };
     }
+}
+
+/// Shortest distance between segments `p1-q1` and `p2-q2` (Ericson, Real-Time Collision Detection 5.1.9).
+fn seg_seg_dist(p1: [f32; 3], q1: [f32; 3], p2: [f32; 3], q2: [f32; 3]) -> f32 {
+    seg_seg_closest(p1, q1, p2, q2).2
+}
+
+/// Closest points of segments `p1-q1` and `p2-q2`: `(s, t, distance)` with `s`, `t` in 0..1.
+fn seg_seg_closest(p1: [f32; 3], q1: [f32; 3], p2: [f32; 3], q2: [f32; 3]) -> (f32, f32, f32) {
+    let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let d1 = sub(q1, p1);
+    let d2 = sub(q2, p2);
+    let r = sub(p1, p2);
+    let a = dot(d1, d1);
+    let e = dot(d2, d2);
+    let f = dot(d2, r);
+    const EPS: f32 = 1e-6;
+    let (s, t) = if a <= EPS && e <= EPS {
+        (0.0, 0.0)
+    } else if a <= EPS {
+        (0.0, (f / e).clamp(0.0, 1.0))
+    } else {
+        let c = dot(d1, r);
+        if e <= EPS {
+            ((-c / a).clamp(0.0, 1.0), 0.0)
+        } else {
+            let b = dot(d1, d2);
+            let denom = a * e - b * b;
+            let mut s = if denom > EPS { ((b * f - c * e) / denom).clamp(0.0, 1.0) } else { 0.0 };
+            let mut t = (b * s + f) / e;
+            if t < 0.0 {
+                t = 0.0;
+                s = (-c / a).clamp(0.0, 1.0);
+            } else if t > 1.0 {
+                t = 1.0;
+                s = ((b - c) / a).clamp(0.0, 1.0);
+            }
+            (s, t)
+        }
+    };
+    let c1 = [p1[0] + d1[0] * s, p1[1] + d1[1] * s, p1[2] + d1[2] * s];
+    let c2 = [p2[0] + d2[0] * t, p2[1] + d2[1] * t, p2[2] + d2[2] * t];
+    (s, t, dist3(c1, c2))
+}
+
+/// Extends the screen-space line `from -> to` past `to` until it leaves the screen (normalized
+/// 0..1 coordinates, with a small margin). Used where the beam runs off the edge of the view.
+fn extend_to_screen_edge(from: [f32; 2], to: [f32; 2]) -> [f32; 2] {
+    let d = [to[0] - from[0], to[1] - from[1]];
+    if d[0].abs() < 1e-6 && d[1].abs() < 1e-6 {
+        return to;
+    }
+    let mut s_max = f32::MAX;
+    for ax in 0..2 {
+        if d[ax] > 1e-6 {
+            s_max = s_max.min((1.02 - to[ax]) / d[ax]);
+        } else if d[ax] < -1e-6 {
+            s_max = s_max.min((-0.02 - to[ax]) / d[ax]);
+        }
+    }
+    if !s_max.is_finite() || s_max <= 0.0 {
+        return to;
+    }
+    [to[0] + d[0] * s_max, to[1] + d[1] * s_max]
+}
+
+fn lerp_unclamped(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
 }
 
 fn dist3(a: [f32; 3], b: [f32; 3]) -> f32 {

@@ -16,13 +16,17 @@
 - `G:\Games\GTA VI\vodka-win64\plugins\ReaperVI.asi` (generates `ReaperVI.ini` and `ReaperVI.log` on first run)
 - `G:\Games\GTA VI\vodka-win64\plugins\ReaperVI_assets\reaper_sov_{hull,fc_clav,fc_up,fc_lo,fl_up,fl_lo,fr_up,fr_lo,bl_up,bl_mid,bl_lo,br_up,br_mid,br_lo,eye,beam}.{zdr,ztyp}` (32 standalone add-on files; zero base-game files overridden)
 - `G:\Games\GTA VI\vodka-win64\scripts\reaper_vi_audio.luau`
-- `G:\Games\GTA VI\vodka-win64\scripts\reaper_vi_audio\{horn,stomp,beam_charge,beam_sweep,servos}.wav` (5 files)
+- `G:\Games\GTA VI\vodka-win64\scripts\reaper_vi_audio\{horn_land,horn_hunt_1..7,stomp,beam_charge,beam_sweep,servos}.wav` (12 files; `horn.wav` was removed 2026-12-20)
 
 ## Source Asset Provenance (Local ME3 LE Install Only; Never Committed)
 - Mesh: `BioD_Cat002_080Reapers.pcc` -> `SkeletalMesh3/SovereignA_MDL.psk` (11,261 verts, 21,483 tris, 62 bones, 2000 m raw -> scaled by `0.0008` to 160.0 m; rigid +90 deg Z rotation to RAGE `+Y` forward, `+X` right, `+Z` up).
 - Textures sampled for palette panel shading: `SovereignA_Body_Diff.png`, `SovereignA_Legs_Diff.png` (4096x4096).
 - Audio:
-  - `horn.wav` <- `BioD_Gth002_220ReaperAwakes.pcc` `Wwise_Gth002_Cinedesign` `Play_cinedes_gth002_reaper_reveal_roar` (WEM `1053518555`, 8.66 s)
+  - `horn_land.wav` <- `BioP_Cat002.pcc` bank `Wwise_Cat002_Streaming` `Play_env_cat002_reaper_horn_01` (WEM `164148507`, 4.08 s)
+  - `horn_hunt_1..3.wav` <- `BioP_Kro002.pcc` streams `env_kro002_reaper_horn_01..03_wav` (`wwise_kro002_nonstreaming.afc`, 2.78/4.36/4.86 s)
+  - `horn_hunt_4..5.wav` <- `BioP_Cat002.pcc` `Play_env_cat002_reaper_horn_02/03` (WEM `816936894`/`90867293`, 3.88/4.61 s)
+  - `horn_hunt_6..7.wav` <- `BioP_ProEar.pcc` bank `Wwise_ProEar_NonStreaming` `Play_lvlevnt_proear_reaper_walk_horn` (WEM `204759911`/`611019075`, 3.49/3.84 s)
+  - (Was `horn.wav` <- `Play_cinedes_gth002_reaper_reveal_roar` WEM `1053518555`, 8.66 s: a Rannoch roar, not the horn. Kept at `_me3_reaper_extract\audio\old\horn_gth002_reveal_roar.wav`.)
   - `stomp.wav` <- `Play_cinedes_gth002_reaper_emerge_footstep_02` (WEM `412097578`, 3.73 s)
   - `beam_charge.wav` <- `cinedes_gth002_reaper_eye_on_wav` (`Wwise_Gth002_Cinedesign.afc`, 6.45 s)
   - `beam_sweep.wav` <- `env_cat002_reaper_gunships_wav` (`Wwise_Cat002_Streaming.afc`, 10.09 s)
@@ -76,3 +80,514 @@
 - **Strict Forward Cone (`src/reaper.rs`):** Tightened twin projector center aim to `+-8 deg` (`+-0.14 rad`) and absolute sweep limits to `+-13.8 deg` (`+-0.24 rad`) at `155..350 m` straight ahead so beams never fire sideways across the legs.
 - **Red Atmospheric-Entry & Landing Lightning (`src/natives.rs`, `src/reaper.rs`, `src/ui.rs`):** Added `MISC::_FORCE_LIGHTNING_STRIKE_AT_COORDS` (`0x2E86_A683_986B_CAC8`), blood-red storm cloud illumination lights (`range = 340..480 m`, `intensity = 2600..6000`), crackling 3D-projected jagged crimson-white lightning bolts with forked branches arcing around Sovereign's 320 m hull/pincers and into the ground during `OrbitDescend` + touchdown surge in `LandedBrace`.
 - **Verification:** `cargo build --release --offline` succeeded with 0 warnings (`502,272 B` deployed), 36 crash-free `.zdr`/`.ztyp` + 5 `.dgtex` deployed to `vodka-win64`.
+
+## 2026-12-20 — In-game test of the beam changes (Claude Code)
+- **Deployed:** `target/release/reaper_vi.dll` (built 2026-12-19 23:50, 509,440 B, sha256 `252b3f84…`) -> `vodka-win64\plugins\ReaperVI.asi`. That build had not been deployed: the game still had the 23:32 build (sha256 `850e4698…`). Backup: `ReaperVI\backup\ReaperVI-20261219-2332.asi` (+ previous log `ReaperVI-20261219-2326.log`).
+- **Setup:** VISE 0.9.1, VODKA 0.8.1, launched via `vodka-launcher.exe` (auto-play). Player at (-4918, 2839, 34). `F8` sent with `um win drive`. Observed through the DevBridge (`vise_debug.py screenshot/eval`, port 19660).
+- **Passed:** Spawn 30/30 parts with no crash and no WARN/ERROR. OrbitDescend -> touchdown 14.2 s -> LandedBrace -> SOV_Walk patrol. ME3 textures are good and the storm weather works. Beam cycles every ~37.6 s. Every charge logged `rel=-4.0deg dist=225m` (inside the ±8° cone). Charge glow and projector orbs render on the front claw. Firing state lasts about 4.8 s.
+- **Beam direction verified (no bug):** On the first sweep (target (-4995,2946)->(-5041,2974)), the 2D beam showed as two thin, flat lines running from the projectors to the right edge of the screen. At first this looked wrong, but **`CAMERA::GET_FINAL_RENDERED_CAM_ROT` returns radians** (z=2.066 = 118.4°, facing WSW). Earlier I read it as 2° north. With the right yaw:
+  - Projector midpoint (-5134,2769), worked back from the two targets (both 225 m away, 0.24 rad apart): 225 m ahead and 40 m right of the camera, so x≈0.61 on screen. That matches the orbs drawn on the claw.
+  - Target: 19 m ahead and 130 m right of the camera, close to the player. A beam from about 48 m above the camera, coming toward it and down, keeps a constant screen height, so it projects as a flat line off the right edge. The aim, the LOS probe and the 2D projection are all consistent.
+  - The impact, explosions and fire were off-screen on both observed sweeps. The second sweep's target was behind the camera. Every sweep used the straight-ahead branch (`dist=225m`): the player was outside the ±13.8° cone.
+  - Still to see in game: the impact point itself, with the camera pointed at `sweep_start`.
+- **Lightning off on purpose:** Red entry/landing lightning and the muzzle tendrils are switched off in `build_visual_fx` ("disabled for now"). The user had them disabled because they looked wrong. The 2026-12-19 entry describes them as built, but they're not active.
+- **Gotcha:** GTA VI 1.0.2.1 rotation natives (`GET_FINAL_RENDERED_CAM_ROT`, `SET_ENTITY_ROTATION`) use radians.
+- **Tooling note:** `um win record` failed (`No such filter: 'gfxcapture'`) even after `um win setup` reported the Chocolatey ffmpeg as gfxcapture-ok. It picks up a different ffmpeg on PATH. **Fixed:** the only ffmpeg was Chocolatey 7.1.1 essentials (no gfxcapture), and setup's check false-positives on "Unknown filter 'gfxcapture'". `um win setup --force` installed the SHA-256-checked BtbN build (N-130314, gfxcapture + ddagrab, h264_nvenc) to `%LOCALAPPDATA%\universal-modder\ffmpeg`. A test recording (3 s, h264) worked.
+- **Captures:** `ReaperVI\captures\20261220-*.png/jpg`.
+
+## 2026-12-20 — In-game check of the beam impact, explosions and fire (Claude Code)
+- **Build:** same deployed `ReaperVI.asi` as the entry above (23:50 build, 509,440 B). No code or asset changes.
+- **Setup:** The user launched the game and played (moved the player and camera themselves). Claude only observed. A passive script (`scratchpad/beam/watch.sh`) waited for each `charging twin` log line. Then it called `GET_ENTITY_COORDS` on the player and `GET_FINAL_RENDERED_CAM_ROT` (radians), and logged how far and at what angle the sweep start and end were from the camera. Then it took 10 DevBridge screenshots about 1.6 s apart. No input was sent to the game.
+- **Log:** Rig ready 30/30 at 67.8 s. Touchdown at 81.8 s. Patrol from 84.8 s. Charges at 110.9 / 148.6 / 186.3 / 215.9 / 243.6 s; the interval varies from 27.7 to 37.7 s. Every charge logged `rel=-4.0deg dist=225m` (straight-ahead branch). 0 WARN/ERROR.
+- **Geometry by cycle (bearing relative to camera yaw, + = left; about ±44° fits on screen):**
+  - C1: start 230 m at -47°. Off-screen.
+  - C2: start 194 m at -108°. Off-screen.
+  - C3: start 120 m at -18°, end 138 m at +5°. On screen, but forest blocked the view. Only a distant beam segment is visible.
+  - C4: start 94 m at -30°, end 116 m at -3°. **Seen clearly.**
+- **Passed (C4):**
+  - **Charge:** red charge glow and twin orbs on the front claw (`captures/20261220-c4-charge.png`).
+  - **Beam:** two parallel beams from upper left down to the target area.
+  - **Impact:** a tall grey-white spray column at `sweep_start`, with an orange flash at its base. The ground there is swamp, so explosion type 0 gives a water/debris splash, not a fireball (`20261220-c4-impact-plume.png`).
+  - **Fire:** `START_SCRIPT_FIRE` left two strips of ground fire along the sweep path. They were still burning about 11 s after the charge (`20261220-c4-fire-trail.png`).
+  - **Boss bar:** `SOVEREIGN | FIRING BEAM SWEEP (184 m)`, then `Colossal Patrol`.
+- **Observations, not yet fixed:**
+  - In `20261220-c4-impact-beam-end.png` the 2D beam ends at a parked vehicle by the road, at x≈495/960. The burning hit point is at x≈605 and the spray column at x≈650-850. The 2D stream may stop where the camera-side LOS hits the vehicle, which is correct occlusion. Or the screen end may not follow `hit`. **Cause (from code):** `build_stream_2d` (`src/reaper.rs:588`) samples only 5 points along proj->hit (t = 0, .25, .5, .75, 1). It ends the line at the last point where `has_los(cam, wp)` passes. Here the hit at t=1 failed the camera LOS (vehicle or vegetation in the way), so the line stopped at t=0.75, about 50 m short of the impact, and it jumps in 25% steps. The same gate hides the 2D hit glow (`fx.hit_visible`). The orange flash in the frame is the game's own explosion and fire. Possible fix: bisect between the last visible and the first hidden sample to find the real occlusion edge.
+  - Under storm light the beams read as flat, opaque, salmon-brown bars with little glow. That's a judgement on looks for the user.
+- **Captures:** `ReaperVI\captures\20261220-c4-*.png`, `20261220-c4-impact-sheet.jpg`, `20261220-c3-sheet.jpg`.
+- **Pending:** Decide on the `build_stream_2d` end-point fix (bisect the occlusion edge). Get the user's verdict on the beam's look in storm lighting.
+
+## 2026-12-20 — Helicopter view of the beams; independent projectors, hunting AI, red-lit rods (Claude Code)
+- **Helicopter observation** (user flying; passive watcher, no input). Charges at 453.5 / 491.1 / 528.8 / 566.4 s. Camera at 170 m and 132 m altitude for C1/C2, under the hull for C3/C4.
+  - Captures: `captures/20261220-heli-beam-from-above.png`, `-heli-beam-V-converge.png`, `-under-beam-exit.png`, `-heli-h1..h4-sheet.jpg`.
+- **Cause of the brown beams:** the 12 `reaper_sov_beam` 3D rods (`rig.rs` `apply_single_stream`, 6 × 80 m per projector) use the lit `Prop_Am_Camera_Action_01a.#dr` shader. The emissive donor crashed (2026-12-19). Under grey storm light the `molten_diff.dgtex` rods render tan/brown.
+  - The existing 9 beam lights sat on the beam axis. Light from the axis only grazes the rod surfaces, which run parallel to the beam, so it never lit them.
+  - From above, the 2D glow is too thin to cover the rods (`base_core_px` is clamped to 2.2 px at range).
+- **Cause of the V:** both 2D beams and both rod streams ended on one shared `last_beam_hit`.
+- **User decisions:** light the rods red rather than drop them. Then: each projector has its own cone, aim and timing, picks its own target, and keeps walking while it fires. Targets go player, then vehicles, then peds. Sovereign hunts targets rather than walking a ring.
+- **Change (`src/reaper.rs`):**
+  - `Phase::BeamCharge`/`BeamSweep` removed. The body stays in `Patrol` while the projectors fire.
+  - New `Projector` struct (`guns: [Projector; 2]`, `[0]` = left/`pl`, `[1]` = right/`pr`). Each has its own `GunState` (Ready, Charging 2.8 s, Firing 4.8 s).
+  - Each projector has a randomised cooldown of `beam_interval_s × 0.6..1.4`. First shots at 14 s and 21 s. Each has its own target, `sweep_axis` and `hit`.
+  - **Cones:** centre `world_yaw ± 0.16 rad` (`CONE_BIAS_RAD`, left = +yaw), half-width `0.26 rad` (`CONE_HALF_RAD`), range `130..380 m` horizontal from the projector.
+  - `pick_target`: current hunt target if inside the cone, then the player (`target_player`), then `GET_CLOSEST_VEHICLE`, then `GET_CLOSEST_PED`. Searches are radius 150 m around the cone centre at 255 m. It never takes the other projector's current target. Fallback: a random ground point in the cone, 170..330 m.
+  - `track_target` follows a live target while it stays in the cone. The beam sweeps ±22 m (`SWEEP_HALF_M`) across the target, perpendicular to the line of fire.
+  - Explosions and fires come every 0.11 s per projector at that projector's own LOS `hit`. Logged as `reaper: L|R projector charging -> <Kind> at (x,y) rel=..deg dist=..m`.
+  - `light_beam_rod`: 6 red lights per firing rod (range 26 m, intensity 1400, `255,26,34`), placed 9 m off the beam axis toward the gameplay camera so they light the side of the rod you see. They replace the 9 on-axis lights.
+  - **Hunt AI** (`pick_hunt` / `update_hunt`): picks the player (weight 0.45), the closest vehicle (0.35) or the closest ped (0.20) within 900 m. Vehicles and peds are searched within 350 m of a point 260 m ahead.
+    - A target just dropped gets ×0.25 weight. Commits for 20..35 s.
+    - Drops the target when it's gone, >1000 m away or the commit time is up, then re-picks every 3 s.
+    - Steering: head straight at the target above 300 m, hold a 0.30 rad arc at 170..300 m, swing 1.25 rad aside under 170 m. Turn cap `min(step/100, 0.06·dt)`, up from `min(step/135, 0.038·dt)`.
+    - The old ring around the player (`follow_player_district`) is now only the fallback when there's no target.
+  - Logged as `reaper: hunting <Kind> at (x,y) d=..m for ..s`. Auto-fire only in `Patrol`. "Force Beam Sweep" (`TriggerBeam`) charges the next Ready projector.
+- **`src/natives.rs`:**
+  - `get_closest_vehicle` (`0xC9BAE7E4AD0BA2FC`, `v3,f32,u64 0,i32 71->h`).
+  - `get_closest_ped` (`0x58807E9B3CC54789`, 10 cells with a 16-byte aligned out-handle).
+  - Both call patterns are copied from VISE `compat/vicehook/src/vicehook_dll.cpp`.
+- **`src/rig.rs`:** `apply_dual_beams(active: [bool; 2], proj_l, proj_r, hit_l, hit_r, ..)`.
+- **`src/ui.rs`:**
+  - Per-projector beam, impact orb and projector orb, using the new `BeamStream2D.glow/firing/prelock/hit_*` fields.
+  - Muzzle orb haze is now 3.4× (was 7.2×, radius clamp 320 to 160 px). The anamorphic streak is 8× core (was 18×, max 22% of the width, was 48%) at half the alpha, and only shows while firing.
+  - Projector orb radius when firing is 2.2 (was 3.2).
+  - HUD banner shows `FIRING BEAM` / `Charging Projector` / `Hunting You|Vehicle|Pedestrian`.
+- **Build:** `cargo build --release --offline`, 0 warnings, `target/release/reaper_vi.dll` 518,656 B, sha256 `34dd2ea2a4290ffb…`. **Deployed** 13:22 to `vodka-win64\plugins\ReaperVI.asi` (sha256 `34dd2ea2a4290ffb…` verified) after the user closed the game. Previous log saved as `backup\ReaperVI-20261220-1320.log`. The deployed asi is still the 23:50 build (`252b3f84…`). Backup of that build: `ReaperVI\backup\ReaperVI-20261219-2350.asi` (sha256 `252b3f84…`).
+- **Not verified in game yet.** To check:
+  - the projectors fire independently
+  - `GET_CLOSEST_PED` and `GET_CLOSEST_VEHICLE` return entities (log lines show `Vehicle`/`Ped`)
+  - the rods read red
+  - the hunt steering engages
+  - the light count is OK (up to 2 × 8 lights plus spine lights)
+- **Pending (user request):**
+  - Double Sovereign's size (640 m). The assets already take `setup_reaper.py --height 640`. The Rust side needs one `SCALE` for the hard-coded 320 m constants: projector sockets, `BIOWARE_BASE_WALK_SPEED_MPS`, IK chains and stride clamp, light offsets, spawn drop, cones and standoff. Check GTA VI draw/LOD culling for a 640 m prop.
+  - Later: a Destroyer-class Reaper (smaller, more nimble, dwarfed by Sovereign) sharing that scaled code.
+
+## 2026-12-20 — Crash on second shot: `GET_CLOSEST_VEHICLE` fault; switched to the player's nearby lists (Claude Code)
+- **Symptom:** the user reported a game crash "the 2nd time it tried to fire".
+  - `ReaperVI.log` ends at `[199.451s] L projector charging -> Ground`.
+  - Earlier events were fine: patrol at 179.3 s, `hunting Vehicle ... d=143m`, L→Ground and R→Player charges.
+- **Cause (`vise.log`):** `live native trampoline faulted (handler=0x00007FFE84EE24C0): EXCEPTION_ACCESS_VIOLATION reading 0x8 at larp-image+0x4AAD563`.
+  - The image base was `0x7ffe80460000` (from `maptypes` in `ReaperVI.log`). Handler RVA `0x4A824C0` = `VEHICLE::GET_CLOSEST_VEHICLE`.
+  - The fault is in the callee `0x4AAD3A0` region that the VISE RE docs list as `GET_CLOSEST_VEHICLE`'s worker.
+  - The call was made with model `0` (any), flags 71 and radius 150/350 m. It had worked about 3 times before. Likely cause: walking the vehicle pool over an entry the beam explosions had just wrecked, or model 0 not being safe on this build. `GET_CLOSEST_PED` was never confirmed safe either.
+  - Logs kept: `backup\ReaperVI-20261220-1325-crash.log`, `backup\vise-20261220-1325-crash.log`.
+- **Fix (`src/natives.rs`, `src/object_spawn.rs`, `src/reaper.rs`):**
+  - `get_closest_vehicle` / `get_closest_ped` removed.
+  - New `get_ped_nearby_vehicles` (`0x05DEF27D30079634`, `ped, &out`) and `get_ped_nearby_peds` (`0x8173B594DC070A03`, `ped, &out, -1`). VISE tested both live on 1.0.2.1 (`docs/re-deep/entity-lifecycle-1.0.2.1.md`). They return the game's own lists of up to 32 entities within about 50–66 m of the player.
+  - `read_nearby_array` copies the script array in the same tick. Every read goes through `ReadProcessMemory` (`object_spawn::safe_read`, now `pub(crate)`), so a bad pointer gives an empty list instead of a fault.
+  - Count: the u64 at `+0x10` (vise-menu/Kerosene layout), or the u32 at `+0x08` when `+0x10` is the element size `0x10` (VISE doc layout). Rejected if over 64. Handles start at `+0x28`.
+  - The first scan logs the raw headers (`reaper: nearby lists: N vehicles (hdr ...)`) to confirm which layout this build uses.
+  - `scan_candidates` excludes the player and vehicles within 6 m of them (their own vehicle).
+  - `pick_target` takes the in-cone vehicle nearest the cone centre, then the nearest ped. `pick_hunt` takes one random vehicle and one random ped from the lists.
+  - Limit: entity targets are now only those near the player, not anywhere in the world.
+- **Build:** 0 warnings, 521,216 B, sha256 `fbb6fcc768ad000b…`. Deployed 13:28 (game closed; only `vodka-launcher.exe` was running).
+- **Verified in game by the user** ("I like that a lot more"): the arm turns as one piece.
+
+## 2026-12-20 — In-game check of the nearby-list build; beams kept out of Sovereign's legs; 3D rods off (Claude Code)
+- **Session 15:40 (user played, freecam; log kept as `backup\ReaperVI-20261220-1540.log`):**
+  - No crash and no VISE fault. The game exited normally (no Application error events, no new crash dump).
+  - `reaper: nearby lists: 3 vehicles (hdr 0x2000000003 0x10 0x81), 6 peds (hdr 0x2000000006 0x10 0x81)`. That's the VISE-doc layout: u32 count at `+0x08`, capacity `0x20` in the high half, element size `0x10` at `+0x10`. `read_nearby_array` already handles it.
+  - 14 independent L/R charges over about 150 s with Vehicle, Ped, Player and Ground targets. 8 `hunting` picks across Vehicle and Player.
+  - User feedback (screenshot from freecam above the head):
+    - "it still fires through the leg"
+    - "it still ends up looking brown"
+- **Cause, leg:** Sovereign's props have no collision, so the LOS probes (`probe_los`) neither stop the beam at a leg nor hide the 2D beam behind one.
+  - An offline geometry check (`cargo test`, idle and walk poses) put the front-centre leg (FrontArm01, capsule from (0,40,59) to (0,62,20)) about 14 m from each projector.
+  - That leg covers the inner ~40% of both cones (inner 2 of 7 yaw columns, all ranges). The outer part of each cone is clear.
+- **Cause, brown:** the 12 lit 3D rods. `molten_diff` is already white-pink (255, 120–252, 130–252), but the only donor that loads safely is lit, so storm light darkens it to tan. The red side lights (previous entry) didn't overcome that.
+- **Fix:**
+  - **`src/anim.rs`:** new `leg_capsules_local(pose)` and `LEG_CAPSULE_COUNT = 12`. Each segment runs joint to joint (or to the foot bottom). Radii: upper 7 m, middle 5 m, lower 3.5 m.
+  - **`src/reaper.rs`:**
+    - `update_leg_caps` stores the capsules in world space each frame, after the foot IK.
+    - `seg_seg_dist` (Ericson 5.1.9) and `beam_blocked` test the segment from 4 m out from the projector to the target. Clearance is radius + 1.5 m. A capsule that contains the projector is skipped and logged once, so a wrong radius can't stop all fire.
+    - `sweep_clearance` checks the target and both sweep ends. It returns the full ±22 m sweep, ±7.7 m, 0, or `None` if the centre is blocked.
+    - `pick_target` now returns `Option` and skips blocked hunt, player, vehicle and ped targets. It tries up to 6 random ground points.
+    - If everything is blocked, the projector holds fire and re-checks in 0.75 s.
+    - At the end of the charge, a projector whose target has moved behind a leg stands down.
+    - While firing, the burst ends early (cooldown 0.4 × interval) once the hit point is blocked.
+    - Refusals and cut-short bursts are logged as `reaper: ... a leg is in the line of fire (N so far)` on the 1st and every 10th.
+    - `Projector.sweep_half` holds each shot's sweep length.
+    - 2D overlay: `has_los` also runs `sight_blocked_by_legs`. That tests the camera's line of sight against the leg capsules, stopping up to 10 m short of the point so the projectors aren't hidden by their own leg.
+    - `build_stream_2d` now takes 7 samples and keeps the longest visible run instead of first..last visible. So a leg in front of the beam hides that part, and an occluded middle is no longer drawn. It refines the far end with 2 bisection steps, which also fixes the beam stopping up to one sample short of the impact (first entry of today).
+  - **`src/config.rs`:** new `beam_rods` option, default `false`. The 3D rods (`apply_dual_beams`) and their side lights (`light_beam_rod`) are only used when `beam_rods = true` is added to `ReaperVI.ini`. The beam is now only the 2D overlay (white-pink core, crimson aura) plus the projector, hit lights and fire. The live ini has no `beam_rods` line, so it defaults to off.
+- **Build:** `cargo build --release --offline`, 0 warnings, 531,456 B, sha256 `83a15c2b6d0809ea…`.
+  - Backup of the previous deployed build: `backup\ReaperVI-20261220-1328.asi` (sha256 `fbb6fcc768ad000b…`).
+  - Deployed 15:47 to `G:\Games\GTA VI\vodka-win64\plugins\ReaperVI.asi` (game closed).
+- **Not verified in game yet.** To check:
+  - no beam passes through a leg
+  - the beam reads red/white, not brown
+  - the beam is hidden where a leg crosses in front of it
+  - how often `holds fire` appears
+  - frame time: up to 9 sync LOS probes per firing projector per frame, was 5
+- **Note:** while hunting, the 170–300 m arc offset (0.30 rad) keeps the target out of the blocked inner cone. Straight-ahead targets (when the target is beyond 300 m) sit behind the front-centre leg for both projectors, and the projectors will hold fire.
+- **Pending (unchanged):** double Sovereign to 640 m; then the Destroyer class.
+
+## 2026-12-20 — 2D beam drawn when its ends are off-screen; impact easier to see (Claude Code)
+- **User report:** "It's hard to tell where the beams are hitting now because the laser only shows at certain angles."
+  - Screenshot (freecam, FOV 80): the beam reads red/white now, not brown. It is correctly hidden where it passes behind the front leg.
+- **Cause:** with the 3D rods off, the beam is only the 2D overlay. `build_stream_2d` projected its two clipped ends with `world_to_screen` (`GET_SCREEN_COORD_FROM_WORLD_COORD`), which returns false for off-screen points.
+  - So the beam was drawn only when the projector end and the impact end were both on screen.
+  - Close up, or looking at either end, nothing was drawn.
+  - The impact orb's LOS test aimed at the hit point itself, which sits on the surface. At low camera angles the ray grazed the ground and the orb was hidden.
+- **Fix:**
+  - **`src/reaper.rs` `build_stream_2d`:**
+    - 17 screen samples (cheap), and sync LOS probes only on on-screen samples: every 2nd one, with odd samples inferred from their neighbours.
+    - The longest run that is on screen and visible is kept.
+    - Each open end is bisected towards its outside neighbour: an off-screen end with 5 screen-test steps, an occluded end with 2 LOS steps.
+    - An end that leaves the screen is extended along the projected 2D line to the screen edge (`extend_to_screen_edge`, 0..1 with a 0.02 margin). A straight 3D line projects to a straight 2D line.
+    - If no sample lands on screen (camera close to the beam, looking across it), it tries the beam point nearest the camera's forward ray. It uses the new `natives::get_final_rendered_cam_rot` (`0x7A22D9359FD97A42`, rotation order 2, radians, `[pitch, roll, yaw]`; free and scripted cams included) and `seg_seg_closest`.
+  - **`build_visual_fx`:** the impact LOS test aims 3 m above the hit point.
+  - **`src/ui.rs`:** the impact orb size is now 5.5 m world (8–72 px), was 3.2 m (5–56 px).
+- **Build:** 0 warnings, 534,528 B, sha256 `db2ce78559064892…`.
+  - Backup of the previous build: `backup\ReaperVI-20261220-1547.asi` (sha256 `83a15c2b…`).
+  - Deployed 15:54 (game closed).
+- **Not verified in game yet.** To check:
+  - the beam stays visible with either end off-screen, and close up
+  - the beam's end at the screen edge doesn't jump around
+  - the impact orb is visible from low angles
+  - frame time (up to about 13 sync LOS probes per firing projector per frame in the worst case)
+
+## 2026-12-20 — 2D beam tapers with perspective; narrower glow close to the camera (Claude Code)
+- **User screenshots (freecam, FOV 80):**
+  - The off-screen extension works: the beams now stay drawn when they pass the camera.
+  - A beam passing near the camera came out as a flat, constant-width red slab with square ends. Each beam was drawn at one width, taken from the distance at its middle, with a 9× aura up to 130 px.
+  - In one shot both beams ran almost level across the view. The camera was at about beam height, between Sovereign and its targets, so the beams passed either side of it.
+- **Fix:**
+  - **`src/reaper.rs`:**
+    - `BeamStream2D` gains `start_inv_d` and `end_inv_d`: 1/camera-distance at the drawn ends.
+    - `build_stream_2d` measures them at the two clipped on-screen points. It extrapolates linearly along the screen-space line to the edge-extended ends (1/depth is affine in screen space under perspective). Clamped to 6–4000 m.
+    - New `lerp_unclamped`.
+  - **`src/ui.rs` `draw_destroyer_beam`:**
+    - The beam is drawn in up to 16 pieces of about 60 px, overlapping by 15% so there are no seams. Each piece has its own core width (`1.35 m × inv_d`, 2.2–44 px).
+    - The aura multiplier drops from 9× to about 2.5×, and its alpha by up to 55%, as the core widens from 6 to 36 px.
+    - Prelock is unchanged.
+- **Build:** 0 warnings, 536,064 B, sha256 `f1e34a7d22150df3…`.
+  - Backup of the previous build: `backup\ReaperVI-20261220-1554.asi` (sha256 `db2ce785…`).
+  - Deployed 16:05 (game closed).
+- **Verified in game by the user** ("I like that a lot more"): the arm turns as one piece.
+
+## 2026-12-20 — Fewer interrupted bursts; beam leaves the muzzle face (Claude Code)
+- **Session 16:10** (log kept as `backup\ReaperVI-20261220-1610.log`): the user reported the tapered beam is "definitely better".
+  - 11 charges and 10 leg blocks in about 90 s. The two blocks the log shows (1st and 10th) were the R projector cutting its burst short.
+  - No faults and no ReaperVI perf hitch.
+- **User requests:**
+  - fix the interruptions
+  - can the projectors rotate?
+  - the beam seems to come from inside the projectors, not from the emitter
+- **Barrel geometry** (`SovereignA_MDL.psk`, FrontClav vertices below z -14 m, 320 m scale, PCA):
+  - Per side: 152 vertices, axis `(+-0.066, 0.519, -0.852)` (about 58° below horizontal, forward-down), length about 7.5 m, radius 2.0 m.
+  - Muzzle-face centre `(+-7.47, -3.01, -19.97)`.
+  - The old socket `(+-7.355, -3.100, -17.883)` was the centroid, about 3 m inside the barrel.
+  - Targets sit 7–20° below horizontal, so the beam leaves about 40° off the barrel axis.
+- **Fix:**
+  - **`src/rig.rs` `PROJ_L/R_ON_FCCLAV_M`:** `(+-7.503, -2.750, -20.396)`, 0.5 m past the muzzle face along the axis. The projector orb (`reaper_sov_eye`, r 1.85 m) and the beam now start at the muzzle.
+  - **`src/reaper.rs`:**
+    - `CONE_BIAS_RAD` 0.16 → 0.34 and `CONE_HALF_RAD` 0.26 → 0.24, so each cone spans about 6–33° to its own side. An offline `cargo test` with the leg capsules (temporary, removed) gave:
+      - idle: 0/42 sample directions blocked per side (was 14–18/42 with the old cones)
+      - 12 walk phases: 0–24/42. The front side legs swing through the cones mid-stride.
+    - Firing: a leg-blocked hit point no longer ends the burst. The beam holds at `last_clear_hit` (the leg's edge), and the burst ends only after 1.2 s blocked in a row (`blocked_t`). The log line is now `... ends its burst (target behind a leg)`.
+    - End of charge: the stand-down test uses the aim centre, not the sweep start. Firing seeds `last_clear_hit` with the aim centre.
+    - Hunt steering: from 450 m in (was 300 m), Sovereign holds the target `CONE_BIAS_RAD` (19.5°) off its heading, inside one projector's cone. Under 170 m it still swings 1.25 rad aside.
+- **Build:** 0 warnings, 536,064 B, sha256 `022448988666c016…`.
+  - Backup of the previous build: `backup\ReaperVI-20261220-1605.asi` (sha256 `f1e34a7d…`).
+  - Deployed 16:15 (game closed).
+- **Verified in game by the user** ("I like that a lot more"): the arm turns as one piece.
+- **Proposed, not started: aiming barrels.** Split each barrel's faces (FrontClav, z < -14 m, |x| > 3 m) out of `reaper_sov_fc_clav` into new props `reaper_sov_proj_l/r`, with the pivot at the barrel root `(+-7.11, -6.58, -14.61)`.
+  - Rotate them each frame towards the aim point, clamped and slewed.
+  - The emitter then follows the rotated muzzle.
+  - Needs: an asset rebuild (`setup_reaper.py`), 2 new models in `UNIQUE_MODELS`/`PARTS`, and registration in `maptypes.rs`.
+  - Risk: a gap or overlap at the pivot once the barrel turns 30–40° from rest.
+
+## 2026-12-20 — Sovereign doubled to 640 m (Claude Code)
+- **Request:** double Sovereign's size. It was too small, and a future Destroyer class should be dwarfed by it.
+- **Limit found:** VISE `scripts/stream-prop/drawable_write.py` stores cluster centres on a 1/16 m grid in 12 bits. That allows only ±128 m from a model's origin (`a part of the model is too far from its origin`). Vertex positions themselves are fixed point over the part's bounds, so they have no limit. At 640 m the hull, crest and claws reach past 128 m.
+- **`tools/build_reaper_props.py`:**
+  - `CREST_SPLIT_Z_M` / `CREST_ORIGIN_Z_ON_ROOT` are scaled by `--height / 320`.
+  - New `split_for_clusters`: any part reaching beyond `CLUSTER_SAFE_M = 118 m` from its origin is split, by triangle centroid along its longest axis. Each half's origin is its bounding-box centre, recursively. The first sub-part keeps the original name, the next ones get `_b`, `_c`, ….
+  - Body props are built from the bone-relative triangle records. The per-part `origin_on_bone_m` is written to `reaper_rig_meta.json`.
+  - New `write_parts_gen_rs` writes **`src/parts_gen.rs`** (generated): `HEIGHT_M`, `BODY_PARTS` (name, mm3_64, pose index, origin in the bone frame), and the eye/beam hashes.
+- **Build at 640 m:**
+  - Run: `python tools/build_reaper_props.py --height 640 --out _me3_reaper_extract\rage9_stream_640 --dgtex-out _me3_reaper_extract\dgtex_out_640`, 8.8 s.
+  - Splits: hull → `reaper_sov_hull` + `reaper_sov_hull_b`; crest → `reaper_sov_crest` + `_b`; claws → `reaper_sov_claws` + `_b`. That makes 19 body parts and 21 models.
+  - Largest reach from an origin: 109.9 m (`bl_up`/`br_up`).
+  - Animations re-baked into `src/reaper_anims.bin` (213,396 B, walk 3.39 m/s).
+  - The textures don't depend on height and were not reinstalled (same keys).
+  - Existing model hashes are unchanged; the new ones are `hull_b 0xAA2F84565DC69609`, `crest_b 0x3375535D7E886130`, `claws_b 0x949DC6EF625F0823`.
+- **Rust:**
+  - **`src/rig.rs`:** new `pub const SCALE = parts_gen::HEIGHT_M / 320`. `UNIQUE_MODELS` and `PARTS` are built in const blocks from `BODY_PARTS` plus eye and beam. `IDX_CREST`/`IDX_CLAWS`/`IDX_FC_CLAV` and `CREST_ORIGIN_ON_ROOT_M` removed. `apply_anim_pose` places every body part at `pose[pose_idx].pos + rot(pose[pose_idx].quat, origin)`. Projector sockets, spawn staging height and eye-hide offset are ×`SCALE`.
+  - **`src/anim.rs`:** `BIOWARE_BASE_WALK_SPEED_MPS`, foot-bottom offsets in `LEG_IK_CHAINS`, IK clamps (vertical −11/+15 m, stride 12 m) and leg-capsule radii are ×`S`.
+  - **`src/reaper.rs`:** ×`S` applied to:
+    - targeting: projector ranges (now 260–760 m), sweep (±44 m), ground-target band, hunt range/drop distances, near-player gate, standoff distances (170/450 m), turn-rate divisors
+    - patrol: radius, and speed (`patrol_speed_mps` stays a 320 m-equivalent setting, so the walk cycle runs at the same rate)
+    - landing and spawn: spawn drop height and offset, descent speed, unfold, IK fade
+    - ground following: foot-pin stride, ground-jump filter
+    - camera shake, light and audio: shake radii, spine light positions/ranges, hull audio point
+    - leg tests: leg-sight and beam start offsets
+  - **`src/ui.rs`:** the beam core width and projector orb radius are ×`SCALE`.
+  - **`src/lib.rs`:** `mod parts_gen`.
+- **Build:** 0 warnings, 536,064 B, sha256 `0e442f34fc71c143…`.
+- **Install** (game closed, 16:23):
+  - Backed up the 36 320 m prop files to `backup\320m\ReaperVI_assets\`, the previous asi to `backup\320m\ReaperVI-20261220-1615.asi` (sha256 `02244898…`), and the 320 m `reaper_anims.bin` / `reaper_rig_meta.json` to `backup\320m\`.
+  - Replaced `plugins\ReaperVI_assets\reaper_sov_*.zdr/.ztyp` with the 42 files from `rage9_stream_640\addon` and installed the asi.
+  - **Rollback:** copy `backup\320m\ReaperVI_assets\*` back over (and delete the three `_b` pairs), restore the asi, and rebuild with `--height 320` (or restore the two `backup\320m` files and rebuild the asi) so `parts_gen.rs` matches.
+- **Not verified in game yet.** To check:
+  - all 21 models register and the 31 entities spawn
+  - the split parts line up with no seams
+  - LOD/culling at 640 m (`lodDist` 8000, bounds inflated by 1.65×)
+  - foot IK and ground contact, walk speed vs feet
+  - beam ranges and leg blocking at the new size
+- **Defaults:** `setup_reaper.py --height` and `TARGET_HEIGHT_M` in the builder are now 640.
+
+## 2026-12-20 — 640 m in game; striped beam aura fixed (Claude Code)
+- **Session 16:27** (log `backup\ReaperVI-20261220-1627-640m.log`; user screenshots from freecam and on foot):
+  - 640 m Sovereign spawned: 33 `spawned part` lines (19 body + 2 cores + 12 rods; PART_COUNT is 33, not 31 as written in the previous entry).
+  - Split parts line up with no visible seams. Feet on the ground, walking. Beams fire.
+  - No VISE fault. One perf hitch of 38 ms in ReaperVI, during the spawn.
+  - One `L projector stands down` leg block.
+- **Bug:** the beam aura showed evenly spaced red bars along its length. Cause: `draw_destroyer_beam` overlapped its perspective pieces by 15%, so the translucent aura passes drew twice in each overlap.
+- **Fix (`src/ui.rs`):** pieces now abut exactly (they are collinear, so butt ends leave no seam). Pieces are about 40 px long, up to 24 (was 60 px, up to 16), for smoother width steps.
+- **Build:** 0 warnings, 536,064 B, sha256 `c69535aa27ac1ed3…`.
+  - Backup of the previous build: `backup\ReaperVI-20261220-1623.asi` (sha256 `0e442f34…`).
+  - Deployed 16:28.
+- **Open:** in the on-foot screenshot both beams are drawn over the front-right leg near the projectors. The leg-sight test uses straight joint-to-joint capsules and ignores the last 10 × S m before each point, but the ME3 legs are arched. Better: fit several capsules per leg part from the mesh in the builder and emit them into `parts_gen.rs`.
+
+## 2026-12-20 — Every visible stretch of a beam is drawn, not just the longest (Claude Code)
+- **User report** (second 640 m screenshot): "there are still issues with parts of the beam being missing".
+  - The projector orb is visible and the far stretch to the impact is drawn. The stretch leaving the projector, before the beam passes behind the front-right leg, is missing.
+- **Cause:** `build_stream_2d` kept only the longest continuous visible run of its 17 samples. A beam that leaves the projector, goes behind a leg and comes out again lost its shorter stretch.
+- **Fix:**
+  - **`src/reaper.rs`:**
+    - New `BeamSeg2D` (endpoints, 1/distance at each end, mid distance). `BeamStream2D` gains `extra[3]` and `extra_count`. The existing start/end fields hold the longest stretch.
+    - `build_stream_2d` collects every visible run (longest first, up to 4), then refines and edge-extends each one as before.
+    - A stub starting at the projector is kept down to 0.15% of the screen; other stretches below 0.4% are dropped.
+    - LOS probes: each extra run's open ends cost up to 2 more bisection probes.
+  - **`src/ui.rs`:** draws each extra stretch with the same perspective-tapered beam drawing.
+- **Build:** 0 warnings, 546,304 B, sha256 `e1265f280baae7d3…`. Deployed 16:31.
+  - Backup of the previous build: `backup\ReaperVI-20261220-1628.asi` (sha256 `c69535aa…`).
+  - Deployed (game closed).
+- **Verified in game by the user** ("I like that a lot more"): the arm turns as one piece.
+- **Still approximate:** whether a stretch is hidden depends on the straight leg capsules (see previous entry), so some hidden or shown stretches near arched legs can still be wrong.
+
+## 2026-12-20 — Leg capsules fitted to the meshes (Claude Code)
+- **User report** (freecam, storm): "still some minor issues with the beam". The R beam, starting behind the front-right leg, was drawn over the leg's outer arch for its first few metres, with a hard start.
+- **Cause:** the occlusion capsules were straight joint-to-joint chords (radius 7/5/3.5 m × S). The ME3 upper legs are arched and splayed (`fl_up`/`fr_up` reach 44 m sideways at 640 m), so the chord missed the bulge. The sight test also skipped the last 10 m × S before each point.
+- **Fix:**
+  - **`tools/build_reaper_props.py`:**
+    - New `fit_capsules`, run for the 12 leg parts. PCA axis of the part's vertices, 5 nodes at the vertex centroids of bands along that axis, so the chain follows the arch.
+    - 4 capsules per part. Radius = 92nd percentile of the band's vertex distances to its segment.
+    - Emitted into `src/parts_gen.rs` as `LEG_CAPSULES` (48; `pose_idx`, a, b, r in the bone frame). Radii run from 3.1 m (lower feet) to 20.5 m (back hips).
+    - The prop files are byte-identical to the installed ones (hull `.zdr` sha256 `e8a87991…` both), so only the asi was redeployed.
+  - **`src/reaper.rs`:**
+    - `update_leg_caps` transforms `LEG_CAPSULES` by their pose bone each frame.
+    - `beam_blocked` (firing) uses the leg core: 0.7 × r, no margin. An offline check over idle and 8 walk phases at 640 m: with full radius plus 1.5 m, 5–29/42 sample directions were blocked per cone. With 0.7 × r, 0/42 idle and at most 6/42 mid-stride.
+    - Screen occlusion (`sight_blocked_by_legs`) uses the full radius. Its pull-back from the tested point is cut from 10 to 5 m × S.
+  - **`src/anim.rs`:** `leg_capsules_local` and `LEG_CAPSULE_COUNT` removed.
+- **Build:** 0 warnings, 546,816 B, sha256 `7b7995afa654848a…`.
+  - Backup of the previous build: `backup\ReaperVI-20261220-1631.asi` (sha256 `e1265f28…`).
+  - Deployed 17:14.
+- **Verified in game by the user** ("I like that a lot more"): the arm turns as one piece.
+
+## 2026-12-20 — Self-lit 3D beam rods: emissive donor repaired (Claude Code)
+- **Watching:** DevBridge screenshots (`vise_debug.py screenshot`, one every 4 s for 3 min; no input sent to the game) during the user's play, read alongside `ReaperVI.log`.
+- **User reports (frames f004, f008, f014, f021, f028 of that run):**
+  - The 2D beam drops out where nothing covers it.
+  - It shows as dashes behind trees.
+  - It starts a few pixels clear of a leg.
+  - It is drawn over foliage.
+- **Cause:** the overlay can't depth-test. Its visibility is sampled:
+  - 17 LOS probes along the beam, 2 bisection steps.
+  - Probes hit poles and branches but not leaves.
+  - Round leg capsules don't match the flat blade legs.
+  - VISE 0.9.1 has no depth-tested world line, and GTA VI has no `DRAW_LINE` native.
+  - The user agreed: "If we have to go back to a physical 3d beam that's fine as long as it can maintain its look", and "if we can stop the game's lighting and weather from affecting them".
+- **Root cause of the 2026-12-19 emissive crash (not the archetype):**
+  - `_tools\donor\le_led_diode_02_red.#dr`, and `le_strip_led_diff_01_fresnel.#dr` too, have their graphics section 16 bytes later than the system pointers say.
+  - Read 16 bytes on, the vertex header is the standard layout (part table word 0 `0x4042`, `0x200` at +92, lo at +96, scale at +112). Positions then decode exactly to the LED's box (±0.0098 m).
+  - The lost tail is padding (the lod1 index buffer ends at gfx 4784 of 4800).
+  - The old `_vb_preserve_prefix` hack wrote a header shifted by 16 bytes, so `REQUEST_MODEL` crashed.
+  - The `_wb_safe` hack was right: in a one-geometry model, `ball + 32 == g.desc`.
+- **Fix (`tools/build_reaper_props.py`):**
+  - `load_emissive_donor` detects the shift (word 0 doesn't name offset 128, but the word 16 bytes on does) and repairs it in memory. The file on disk stays as extracted.
+  - The `_vb_preserve_prefix` hack is removed.
+  - New `set_emissive_multiplier`. Shader 0 `0xb755d549` has 71 params. `EmissiveMultiplier` (`0x5EEBED48`) is at number block (`shader+8`) +8 +0x18, value 628; it is left at 628.
+  - `reaper_sov_eye` (r 3.7 m) and `reaper_sov_beam` are now on the emissive shader.
+  - Beam rod: 220 m × r 2.0 m (16 sides, 4 rings).
+  - New texture `beam_red.dgtex` (255, 34, 46), key `0xFFFF9ACAC4B08831`. The existing 5 texture keys are unchanged.
+  - `parts_gen.rs` gains `BEAM_SEG_LEN_M`.
+  - Output checked by re-parsing:
+    - beam: 80 verts, lod0/lod1, decodes to ±2.0 × ±110.0 m
+    - eye: 176 verts, 3 clusters
+    - EmissiveMultiplier 628 in both
+- **Rust:**
+  - `rig.rs` `apply_single_stream`: rods are laid end to end (no scroll), up to 6 × 220 m. The last rod is pulled back to end at the hit.
+  - `config.rs`: `beam_rods` replaced by `beam_3d` (default true) and `beam_2d_glow` (default true). The old key is not read, so the installed ini's state doesn't matter.
+  - `ui.rs`: with `beam_3d`, the overlay draws only the outer 8 of 14 passes, at 0.8 alpha (glow, no 2D white core). `beam_2d_glow = false` drops the 2D beam entirely.
+  - `reaper.rs`: `light_beam_rod` removed (it only existed to stop the lit rods reading brown).
+- **Build:** 0 warnings, 545,792 B, sha256 `ced8d9dff2ffe1b7…`.
+- **Installed** (game closed):
+  - `ReaperVI.asi`
+  - `ReaperVI_assets\reaper_sov_{beam,eye}.{zdr,ztyp}` (beam zdr `c24cfd25…`, eye zdr `5b07fc0d…`)
+  - `mods\textures\reaper_vi\beam_red.dgtex` (`00a4a67e…`)
+  - All 38 other prop files and 5 textures are byte-identical to the installed ones.
+- **Backup:** `backup\pre-emissive-20261220\`. It holds the asi (`7b7995af…`), the four beam/eye files, `ReaperVI.ini` and the watch-session log.
+- **Rollback if `REQUEST_MODEL` crashes:**
+  - Copy the backup's five files back.
+  - Delete `mods\textures\reaper_vi\beam_red.dgtex`.
+- **Not verified in game yet.** Risk: the first load of the repaired emissive donor.
+
+## 2026-12-20 — Emissive crash, second cause: the donor's section split (Claude Code)
+- **18:35:** the game crashed right after `rig: IS_MODEL_VALID=true … starting 33-part 640m … spawn`, before any `spawned part`. Log: `backup\ReaperVI-20261220-1835-emissive-crash.log`, with a perf hitch of 50 ms (ReaperVI) just before.
+  - Rolled back at once from `backup\pre-emissive-20261220\` (asi `7b7995af…`, beam/eye files) and deleted `beam_red.dgtex`.
+- **Real cause:** the previous entry's "16-byte graphics shift" was misread. The donor's section sizes were wrong, not its data.
+  - `EMISSIVE_DR_FLAGS = (0xF3B, 0x12C1)` split the file as 3,888 B system + 4,800 B graphics.
+  - A system pointer leads to `0xF38`, so the system part is really 3,904 B (`0xF40`) and the graphics part 4,784 B. The lod1 index buffer ends exactly at graphics 4,784.
+  - The 2026-12-19 build read 16 bytes of system data as graphics.
+  - My "repair" cut those 16 system bytes (`00000100010002000000010001000200`), leaving pointers at sys `0x820` and `0x830` dangling. Both crashed in `REQUEST_MODEL`.
+- **Fix (`tools/build_reaper_props.py`):**
+  - `EMISSIVE_DR_FLAGS = (0xF4B, 0x12B1)`.
+  - `load_emissive_donor` reads the file as it is and checks its size.
+  - New `check_resource_pointers` runs on the donor and on every exported `.zdr`, body parts included. It fails the build if any pointer lands up to 64 KiB past the end of its part. It flags `0x820`/`0x830` with the old split and passes the new one; all 21 parts pass.
+  - `set_emissive_multiplier` now skips the 16-byte resource header (unused; it multiplier stays at 628).
+- **Output:** beam and eye `.zdr` are version `0x1FB1`, 3,904 B system with the tail intact. They decode to the same shapes as before.
+- **Build:** 0 warnings, 545,792 B, sha256 `84df2ff3b99b6b5f…`.
+- **Installed again** (game closed):
+  - asi
+  - `reaper_sov_beam.{zdr,ztyp}` (zdr `92234b9e…`), `reaper_sov_eye.zdr` (`0555e950…`)
+  - `beam_red.dgtex`
+- **Backup and rollback:** as in the previous entry (`backup\pre-emissive-20261220\`).
+- **Verified in game by the user** ("I like that a lot more"): the arm turns as one piece.
+
+## Pending (user's order, 2026-12-20)
+1. **Verify the self-lit 3D beam in game** (previous entry). Then tune its look: rod radius, `EmissiveMultiplier`, 2D glow strength.
+2. **Aiming projectors.**
+   - Split the barrel faces out of `fc_clav` into `reaper_sov_proj_l/r`, pivoted at the barrel root (320 m figures: root centre (∓7.11, -6.58, -14.61), muzzle (∓7.47, -3.01, -19.97), axis (∓0.066, 0.519, -0.852)).
+   - Slew them towards the aim point, and emit the beam from the rotated muzzle.
+3. **Horn on landing and periodically while hunting.**
+   - The code already sends `reaper_vi:audio` `horn` events: on the `Spawning` → `OrbitDescend` switch, and every 34 s in the phase at `reaper.rs` ~1609.
+   - `scripts\reaper_vi_audio.luau` (2026-12-17) never logs its `"spatial XAudio2 bridge ready"` line in `vise.log`, so it most likely isn't loaded or `vise.audio` isn't there. Find out why.
+   - Then add the horn to the hunt (`hunt_active`) on its own timer.
+
+## 2026-12-20 — Self-lit beam verified in game; thinner and darker (Claude Code)
+- **Verified in game:**
+  - All 33 parts spawned, including the emissive `reaper_sov_eye` ×2 and `reaper_sov_beam` ×12. No crash, no fault. Log: `backup\ReaperVI-20261220-emissive-ok.log`.
+  - DevBridge watch: 50 frames, 3 s apart.
+  - The rods read solid red under storm light (not brown).
+  - A rod is hidden by the front-right leg near the projector and reappears past it (engine depth, no drop-out).
+  - A beam knocked the player down (Player target).
+- **User:** "reduce the diameter of the beam a little and maybe make the colour a bit darker".
+  - Frames f004/f013 also showed the 2D glow ballooning into a wide red cone when the beam passes near the camera.
+- **Changes:**
+  - Rod radius 2.0 → 1.4 m (`0.7 × height/320`).
+  - `beam_red` (255, 34, 46) → (178, 14, 24). Same key `0xFFFF9ACAC4B08831`.
+  - `ui.rs` with `rods_3d`: glow core width 1.35 → 1.0 m × S, aura ×9 → ×6, glow alpha 0.8 → 0.7.
+- **Build:** 0 warnings, 545,792 B.
+- **Installed (game closed):**
+  - asi `e6c95f4265355b30…`
+  - `reaper_sov_beam.zdr` `8b9690ae…` (the `.ztyp` is unchanged)
+  - `beam_red.dgtex` `b5679a7c…`
+- **Backup:** `backup\pre-thin-20261220\`.
+- **Not checked in game yet.**
+
+## 2026-12-20 — Aiming projector barrels (Claude Code)
+- **User:** the beam is fine for now ("They can be improved upon at a later time"). Next: "the projectors being able to aim".
+- **Thin/dark beam check (16:5x session):**
+  - 33/33 parts spawned, no faults. Log: `backup\pre-aim-20261220\ReaperVI-thin-beam-session.log`.
+  - Watch frames: thinner darker rods, clean occlusion. Up close the rod is a solid red tube, not a 2D cone.
+- **Barrel geometry:** measured along the barrel axis from the FrontClav mesh at 320 m (scratchpad `proj\barrel_profile.py`).
+  - For t < 0 the clavicle body has radius 4–8 m.
+  - From t = 0.5 to 7.5 the barrel radius is 1.1–1.75 m (r_max 2.87 at t = 1). The muzzle ring is at t ≈ 7.
+- **Builder (`tools/build_reaper_props.py`):**
+  - Constants `BARREL_ROOT_320` (±7.11, -6.58, -14.61), `BARREL_TOWARD_320` (±7.47, -3.01, -19.97), cut t 0.6, max t 9.0, max r 2.6 (×height/320).
+  - `split_projector_barrels` moves FrontClav triangles lying wholly in a barrel into `reaper_sov_proj_l` / `_r` (256 tris, 385 verts each). Their origin is the pivot on the axis at the cut.
+  - The per-part export is now the nested function `export_body_part`.
+  - The barrels share FrontClav's pose index (1), so the 14-bone anims are unchanged.
+  - `parts_gen.rs` gains `PROJ_PART` [7, 8], `PROJ_PIVOT` (±14.287, -12.496, -30.217), `PROJ_AXIS` (±0.0558, 0.5535, -0.8310) and `PROJ_MUZZLE` (±15.049, -4.942, -41.558). The muzzle is the barrel tip + 0.5 m × S, 12.6 m from the pivot.
+  - Body parts: 19 → 21. Models: 23. Entities: 35.
+- **Rust:**
+  - `rig.rs`:
+    - `PROJ_L/R_ON_FCCLAV_M` replaced by `barrel_pivot_axis_local` and `muzzle_local`.
+    - `projector_world_positions` and `apply_anim_pose` take `aim: &[[f32; 4]; 2]`. Barrel parts are placed with `aim[side] * bone.quat` about their pivot.
+    - `PROJ_MAX_AIM_RAD` = 0.96 (55°).
+  - `reaper.rs`:
+    - New field `proj_aim` and new function `update_proj_aim`, run before the pose is applied.
+    - Target: the hit point while Firing, `aim_center` while Charging, otherwise rest.
+    - Shortest-arc rotation from the rest axis, clamped to 55°. Slews at 0.9 rad/s while tracking and 0.35 rad/s back to rest.
+    - The beam and the projector-core orbs start from the turned muzzle.
+- **Offline check (temporary `cargo test`, removed):**
+  - At idle the barrels rest about 51° down, with the pivot about 100 m up at 640 m.
+  - A ground target 500 m out and 20° outward needs 39.8°/40.2°; after the turn the axis misses by 0.0°.
+- **Build:** 0 warnings, 550,912 B, sha256 `31a488ca4fd3003c…`.
+- **Installed** (game closed): asi, `reaper_sov_fc_clav.zdr` (barrels cut out), and the new `reaper_sov_proj_{l,r}.{zdr,ztyp}`. `ReaperVI_assets` now holds 46 files; uninstall must also remove the 4 new ones.
+- **Backup:** `backup\pre-aim-20261220\` (asi, `fc_clav.zdr`, session log).
+  - Rollback: restore those two files and delete the 4 `proj_*` files.
+- **Not verified in game yet.** Check whether a barrel turned 40–55° clips into the clavicle.
+
+## 2026-12-20 — Projector aiming: move the whole lower arm, not just the barrel (Claude Code)
+- **User report:** "the projector splits in half while aiming". The shared screenshot link served only a 6×5 px image, so the diagnosis was made offline from the mesh.
+- **Cause:** found by renders made with PIL from `SovereignA_MDL.psk` (scratchpad `proj\islands.py`, `seam2.py`).
+  - FrontClav is 3 mesh islands: one 864-tri arm per side and an 84-tri centre piece.
+  - Each arm is jointed: a mount on the body, a hinge disc on the outboard side, then a collar, the lower arm and the barrel.
+  - The first cut moved only the barrel (t ≥ 0.6 along its axis). So the collar and lower arm stayed fixed, and the arm visibly broke where the barrel turned.
+- **Fix (`tools/build_reaper_props.py` `split_projector_barrels`):**
+  - Each moved part is now the whole lower arm: the triangles with FrontClav-local z < `ARM_CUT_Z_320` (-9.3) and either |x| < `ARM_DISC_X_320` (8.3) or z < `ARM_DISC_BOTTOM_Z_320` (-12.5). `ARM_MIN_X_320` (2.0) keeps the centre island out. All values ×height/320.
+  - Of those, only the piece joined to the barrel tip through shared mesh points is kept: 427 of the 430 candidate tris, 3 stray tris left on the mount.
+  - Pivot = centroid of the arm's points within 0.6 m×S of its top (the top of the collar): (±11.487, -8.226, -19.126). The muzzle is 22.9 m from it.
+  - `reaper_sov_proj_l/r`: 427 tris, 660 verts each. `reaper_sov_fc_clav`: 968 tris.
+- **Rust:**
+  - `reaper.rs` `update_proj_aim`: the muzzle sits off the pivot, so the turn is solved from the muzzle in 3 refining passes. Offline check: 0.00° miss for targets at 300–800 m.
+  - `rig.rs`: `muzzle_local` is now public. `PROJ_MAX_AIM_RAD` is 0.79 (45°, was 55°), because the longer arm swings further. Far targets 35° to the side need about 50°, so the arm stops about 5° short there.
+- **Build:** 0 warnings, 553,472 B, sha256 `be1fbe161d01bb52…`.
+- **Installed** (game closed): asi, `reaper_sov_fc_clav.zdr`, `reaper_sov_proj_{l,r}.zdr` (the ztyps are unchanged).
+- **Backup:** `backup\pre-aim-arm-20261220\` holds the barrel-only build (asi, the 3 zdrs) and its session log (no faults).
+- **Verified in game by the user** ("I like that a lot more"): the arm turns as one piece.
+
+## 2026-12-20 — Reaper horn: landing and hunting, scaled range, audio logging (Claude Code)
+- **User:** "the iconic horn sound effect being added when it's landing, and periodically while it's hunting".
+- **Findings:**
+  - `scripts\reaper_vi_audio.luau` loads: `vise.log` line 182 shows "spatial XAudio2 bridge ready". The earlier note that it never loaded was wrong.
+  - A DevBridge eval showed the audio path works:
+    - `vise.audio.play_at("reaper_vi_audio/horn.wav", …)` returned id 56.
+    - `vise.events.emit("reaper_vi:audio", {cmd="play", clip="horn", …})` was delivered to 1 listener.
+    - vise-luau parses the plugin's JSON payload into a table (`plugin.cpp` `Runtime::on_host_event`).
+    - `ViseHostApiV1` field order matches `vise.h`.
+  - `horn.wav` is 16-bit stereo, 48 kHz, 8.66 s.
+  - Likely reason it went unheard: near/far (260/2400 m) were not scaled for the 640 m Reaper, and the horn sounds 240 m up on the hull.
+  - The arrival horn sounds at spawn, about 1,280 m above the ground.
+- **`src/reaper.rs`:**
+  - New `HORN_NEAR_M` = 450×S, `HORN_FAR_M` = 4000×S, `HORN_GAIN` = 1.5, `HORN_MIN_GAP_S` = 12.
+  - New `sound_horn()`: emits the horn at the hull, shakes the camera within 650×S, logs `reaper: horn (<why>), N m from the player`, and sets `last_horn_t`.
+  - The horn sounds at arrival (Spawning → OrbitDescend) and at landing (`landing_horn_done`, once the legs start to unfold, remaining ≤ 145×S).
+  - A hunt's start sounds a horn if 12 s or more have passed since the last one.
+  - While `hunt_active`, the horn repeats every 22–34 s. It no longer repeats every 34 s in all of patrol.
+  - The UI horn button uses the same range and gain.
+- **`scripts/reaper_vi_audio.luau`:** logs each horn (id, distance from the listener, near/far/vol) and up to 20 failed plays to `vise.log`.
+- **Build:** 0 warnings, 554,496 B, sha256 `6120883a1c985a81…`.
+- **Installed** (game closed): asi and script.
+- **Backup:** `backup\pre-audio-log-20261220\` holds the previous script, the arm-aim asi and its session log.
+- The game was closed by the user at 19:27:21, before the script copy at 19:27:31. It was not a crash.
+- **Not verified in game yet.**
+
+## 2026-12-20 — The real ME3 Reaper horn: a landing horn and 7 random hunting horns (Claude Code)
+- **User:** the old clip was "not the correct sound". The reference was a YouTube video titled "Mass Effect 3 - Reaper Horn".
+  - The old `horn.wav` was the Rannoch cinematic roar (`Play_cinedes_gth002_reaper_reveal_roar`).
+  - Root cause: `map_hirc_events` collects every WEM in a bank, because it follows any id, parents included. So the event→WEM pairing behind the old pick was wrong.
+- **Search:**
+  - Name tables of all 3,229 non-LOC ME3 packages (scratchpad `horn\scan_names.py`, results in `hits.txt`).
+  - Horn events found: `Play_env_cat002_reaper_horn_01..03`, `Play_env_kro002_reaper_horn`, `Play_lvlevnt_proear_reaper_walk_horn`, `Play_env_end001_reaper_horn*`, `Play_env_gth002_reaper_horn`, `Play_env_krogar_reaper_horn`, `Play_env_nor_dreams_reaper_horn`, `Play_env_end001_harbinger_horn`.
+  - Horn streams found: `env_kro002_reaper_horn_01..03_wav`, identical to `source_reaper_vox_horn_2/5/4_wav`.
+  - Each event's Bank property is an import (`Wwise_Cat002_Streaming`, `Wwise_ProEar_NonStreaming`). The bank exports are in `BioP_Cat002.pcc` and `BioP_ProEar.pcc`.
+  - A strict walk (event → action target → container children that name the container as parent → sound → DIDX WEM; scratchpad `horn\walk.py`) gives 1 WEM per London event and 2 for the Earth event. Each decoded length equals the event's `DurationSeconds` (4.08/3.88/4.61 s; Earth 3.84 s).
+  - The clips are 36 kHz, peak 0 dBFS, RMS -7.9 to -10.1 dBFS. The old roar was -17 dBFS.
+- **User's choice:** all of them are good. "Horn 1" (`london_horn_01`) plays while landing; the rest play periodically while hunting.
+- **`tools/resolve_me3_audio.py` `REAPER_AUDIO_PACK`:** `horn.wav` replaced by `horn_land.wav` plus `horn_hunt_1..7.wav` (sources listed at the top of this log).
+  - Regenerated from the install: `resolve_me3_audio.py` → `_me3_reaper_extract\audio\final`. The md5s equal the clips the user approved.
+  - The old roar was moved to `audio\old\`.
+  - `setup_reaper.py` now expects 12 wavs.
+- **`scripts/reaper_vi_audio.luau`:** clip `horn_land` plays the landing horn. Clip `horn` picks one of `horn_hunt_1..7` at random, never the same one twice running. Plays of both are logged.
+- **`src/reaper.rs`:**
+  - `sound_horn(clip, …)`.
+  - Landing: `horn_land` once the legs start to unfold (remaining ≤ 145×S). The arrival horn at the Spawning → OrbitDescend switch was removed.
+  - Hunting: `horn` at each hunt's start (if 12 s have passed since the last horn) and every 22–34 s while `hunt_active`. The menu's horn button also plays `horn`.
+  - `HORN_GAIN` 1.5 → 1.0, because the new clips are about 8 dB louder.
+- **Build:** 0 warnings, 554,496 B, sha256 `e701ea0f1dbd6879…`.
+- **Installed** (game closed): asi, script, `horn_land.wav`, `horn_hunt_1..7.wav`. Removed `scripts\reaper_vi_audio\horn.wav`.
+- **Backup:** `backup\pre-horns-20261220\` (asi, script, old `horn.wav`).
+- **Not verified in game yet.**

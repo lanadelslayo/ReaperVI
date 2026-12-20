@@ -1,40 +1,39 @@
 #![allow(dead_code)]
-//! 16-part 320 m BioWare-animated Sovereign-class Reaper rig (14 articulated bones +
-//! split upper dorsal crest & folded claws to stay inside RAGE9's +/-128 m cluster grid)
-//! + TWIN underside front-leg beam projectors (anchored to FrontClav) + 12-segment
-//! dual converging high-speed molten-metal streams + direct async task spawner.
+//! BioWare-animated Sovereign-class Reaper rig: the body parts listed in `parts_gen.rs` (14
+//! articulated bones; parts reaching past VISE's +-128 m cluster grid are split into sub-parts
+//! with their own origins), TWIN underside front-leg beam projectors (anchored to FrontClav),
+//! optional 12-segment 3D beam rods, and a direct async task spawner.
 //!
-//! Geometry hashes and projector sockets match `reaper_rig_meta.json` emitted by
-//! `tools/build_reaper_props.py` (320 m tall, RAGE +X right, +Y forward, +Z up).
+//! Model hashes and part origins come from `parts_gen.rs`, written by `tools/build_reaper_props.py`
+//! (RAGE +X right, +Y forward, +Z up). Hand-tuned geometry constants were tuned at 320 m and are
+//! multiplied by [`SCALE`].
 
 use crate::anim::{self, Pose14};
 use crate::log;
 use crate::natives::{self, Entity, handle_valid};
 use crate::object_spawn::{self, PollResult};
+use crate::parts_gen::{self, BODY_PARTS};
 use crate::vise_abi::HostPtr;
 
+/// Sovereign's size relative to the 320 m build every hand-tuned constant was set at.
+pub const SCALE: f32 = parts_gen::HEIGHT_M / 320.0;
+
 pub const IDX_HULL: usize = 0;
-pub const IDX_CREST: usize = 1;
-pub const IDX_CLAWS: usize = 2;
-pub const IDX_FC_CLAV: usize = 3; // pose[1] (FrontClav)
-// 16 body entities: 0=hull, 1=crest, 2=claws, 3..15=pose[1..13]
-pub const BODY_ENTITY_COUNT: usize = 16;
-pub const IDX_EYE_L: usize = BODY_ENTITY_COUNT;     // 16
-pub const IDX_EYE_R: usize = BODY_ENTITY_COUNT + 1; // 17
-pub const IDX_BEAM_L0: usize = BODY_ENTITY_COUNT + 2; // 18..23 (6 segments left projector)
+pub const BODY_ENTITY_COUNT: usize = parts_gen::BODY_PART_TOTAL;
+pub const IDX_EYE_L: usize = BODY_ENTITY_COUNT;
+pub const IDX_EYE_R: usize = BODY_ENTITY_COUNT + 1;
+pub const IDX_BEAM_L0: usize = BODY_ENTITY_COUNT + 2; // 6 segments left projector
 pub const BEAM_SEGS_PER_PROJ: usize = 6;
-pub const IDX_BEAM_R0: usize = IDX_BEAM_L0 + BEAM_SEGS_PER_PROJ; // 24..29 (6 segments right projector)
+pub const IDX_BEAM_R0: usize = IDX_BEAM_L0 + BEAM_SEGS_PER_PROJ; // 6 segments right projector
 pub const BEAM_SEG_TOTAL: usize = BEAM_SEGS_PER_PROJ * 2; // 12 beam segments
-pub const PART_COUNT: usize = IDX_BEAM_L0 + BEAM_SEG_TOTAL; // 30 spawned entities
-pub const UNIQUE_MODEL_COUNT: usize = 18; // 16 body + eye + beam
+pub const PART_COUNT: usize = IDX_BEAM_L0 + BEAM_SEG_TOTAL;
+pub const UNIQUE_MODEL_COUNT: usize = BODY_ENTITY_COUNT + 2; // body parts + eye + beam
 
-pub const BEAM_SEG_LEN_M: f32 = 80.0;
-pub const CREST_ORIGIN_ON_ROOT_M: [f32; 3] = [0.0, 0.0, 120.0];
+pub const BEAM_SEG_LEN_M: f32 = parts_gen::BEAM_SEG_LEN_M;
 
-/// Exact twin underside front-leg projector sockets in `FrontClav` (`pose[1]`) local space (320 m),
-/// seated cleanly inside the forward faces of the twin lower projector barrels.
-pub const PROJ_L_ON_FCCLAV_M: [f32; 3] = [-7.355, -3.100, -17.883];
-pub const PROJ_R_ON_FCCLAV_M: [f32; 3] = [7.355, -3.100, -17.883];
+/// Most the projector arms turn from rest (radians). The whole lower arm (about 23 m to the
+/// muzzle at 640 m) swings about its collar, so this stays below where it would reach the head.
+pub const PROJ_MAX_AIM_RAD: f32 = 0.79; // 45 deg
 
 #[derive(Clone, Copy)]
 pub struct PartSpec {
@@ -42,64 +41,35 @@ pub struct PartSpec {
     pub model_hash: u64,
 }
 
-/// All 18 unique `.zdr`/`.ztyp` add-on models registered via `maptypes.rs`.
-pub const UNIQUE_MODELS: [PartSpec; UNIQUE_MODEL_COUNT] = [
-    PartSpec { name: "reaper_sov_hull",    model_hash: 0x8634_2861_2D83_A869 },
-    PartSpec { name: "reaper_sov_crest",   model_hash: 0x41CF_AF0B_F32B_C152 },
-    PartSpec { name: "reaper_sov_claws",   model_hash: 0xCEF0_09A4_2169_6EA7 },
-    PartSpec { name: "reaper_sov_fc_clav", model_hash: 0x00BF_76E7_EC4C_E738 },
-    PartSpec { name: "reaper_sov_fc_up",   model_hash: 0x387B_E954_413A_7FAF },
-    PartSpec { name: "reaper_sov_fc_lo",   model_hash: 0xB826_75F2_CC31_5B55 },
-    PartSpec { name: "reaper_sov_fl_up",   model_hash: 0x1490_2106_6A41_BF37 },
-    PartSpec { name: "reaper_sov_fl_lo",   model_hash: 0xC592_DAF7_EDFC_6A95 },
-    PartSpec { name: "reaper_sov_fr_up",   model_hash: 0xE9A8_D10A_0009_BB87 },
-    PartSpec { name: "reaper_sov_fr_lo",   model_hash: 0x4A59_EAC5_6E5D_D69B },
-    PartSpec { name: "reaper_sov_bl_up",   model_hash: 0x83B8_6860_372D_A0A7 },
-    PartSpec { name: "reaper_sov_bl_mid",  model_hash: 0x8422_E099_E41E_2045 },
-    PartSpec { name: "reaper_sov_bl_lo",   model_hash: 0xD367_12B9_C053_8DD2 },
-    PartSpec { name: "reaper_sov_br_up",   model_hash: 0x4D93_7972_2089_D3A3 },
-    PartSpec { name: "reaper_sov_br_mid",  model_hash: 0x7862_B2C1_9DB3_3749 },
-    PartSpec { name: "reaper_sov_br_lo",   model_hash: 0xA6E6_C2EC_A0E1_55A3 },
-    PartSpec { name: "reaper_sov_eye",     model_hash: 0xA341_7AB8_9FD7_38D8 },
-    PartSpec { name: "reaper_sov_beam",    model_hash: 0xBFCA_D593_E5FF_78B1 },
-];
+/// All unique `.zdr`/`.ztyp` add-on models registered via `maptypes.rs`: the body parts, then eye and beam.
+pub const UNIQUE_MODELS: [PartSpec; UNIQUE_MODEL_COUNT] = {
+    let mut out = [PartSpec { name: "", model_hash: 0 }; UNIQUE_MODEL_COUNT];
+    let mut i = 0;
+    while i < BODY_ENTITY_COUNT {
+        out[i] = PartSpec { name: BODY_PARTS[i].name, model_hash: BODY_PARTS[i].model_hash };
+        i += 1;
+    }
+    out[BODY_ENTITY_COUNT] = PartSpec { name: "reaper_sov_eye", model_hash: parts_gen::EYE_MODEL_HASH };
+    out[BODY_ENTITY_COUNT + 1] = PartSpec { name: "reaper_sov_beam", model_hash: parts_gen::BEAM_MODEL_HASH };
+    out
+};
 
-pub const PARTS: [PartSpec; PART_COUNT] = [
-    // 16 body entities
-    UNIQUE_MODELS[0],  // hull
-    UNIQUE_MODELS[1],  // crest
-    UNIQUE_MODELS[2],  // claws
-    UNIQUE_MODELS[3],  // fc_clav
-    UNIQUE_MODELS[4],  // fc_up
-    UNIQUE_MODELS[5],  // fc_lo
-    UNIQUE_MODELS[6],  // fl_up
-    UNIQUE_MODELS[7],  // fl_lo
-    UNIQUE_MODELS[8],  // fr_up
-    UNIQUE_MODELS[9],  // fr_lo
-    UNIQUE_MODELS[10], // bl_up
-    UNIQUE_MODELS[11], // bl_mid
-    UNIQUE_MODELS[12], // bl_lo
-    UNIQUE_MODELS[13], // br_up
-    UNIQUE_MODELS[14], // br_mid
-    UNIQUE_MODELS[15], // br_lo
-    // 2 underside front-leg projector cores (left + right)
-    UNIQUE_MODELS[16], // eye L
-    UNIQUE_MODELS[16], // eye R
-    // 6 left molten-metal beam segments (480 m reach)
-    UNIQUE_MODELS[17],
-    UNIQUE_MODELS[17],
-    UNIQUE_MODELS[17],
-    UNIQUE_MODELS[17],
-    UNIQUE_MODELS[17],
-    UNIQUE_MODELS[17],
-    // 6 right molten-metal beam segments (480 m reach)
-    UNIQUE_MODELS[17],
-    UNIQUE_MODELS[17],
-    UNIQUE_MODELS[17],
-    UNIQUE_MODELS[17],
-    UNIQUE_MODELS[17],
-    UNIQUE_MODELS[17],
-];
+/// Every spawned entity: one per body part, 2 projector cores, 2 × 6 beam rod segments.
+pub const PARTS: [PartSpec; PART_COUNT] = {
+    let mut out = [PartSpec { name: "", model_hash: 0 }; PART_COUNT];
+    let mut i = 0;
+    while i < PART_COUNT {
+        out[i] = if i < BODY_ENTITY_COUNT {
+            UNIQUE_MODELS[i]
+        } else if i < IDX_BEAM_L0 {
+            UNIQUE_MODELS[BODY_ENTITY_COUNT]
+        } else {
+            UNIQUE_MODELS[BODY_ENTITY_COUNT + 1]
+        };
+        i += 1;
+    }
+    out
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SlotState {
@@ -176,7 +146,8 @@ impl SovereignRig {
             self.logged_models_ready = true;
             natives::request_model(host, 0x450F_449E_3D93_F610);
             log::info(&format!(
-                "rig: IS_MODEL_VALID=true for reaper_sov_hull; starting {PART_COUNT}-part 320m BioWare articulated spawn"
+                "rig: IS_MODEL_VALID=true for reaper_sov_hull; starting {PART_COUNT}-part {:.0}m BioWare articulated spawn",
+                parts_gen::HEIGHT_M
             ));
         }
 
@@ -200,7 +171,7 @@ impl SovereignRig {
                     self.slots[i].timer += dt;
                     if natives::has_model_loaded(host, spec.model_hash) || self.slots[i].timer > 1.5 {
                         if !queued_this_tick {
-                            let stage = [anchor[0], anchor[1], anchor[2] + 150.0];
+                            let stage = [anchor[0], anchor[1], anchor[2] + 150.0 * SCALE];
                             if let Some(tid) = object_spawn::submit_create_object(host, spec.model_hash, stage, false) {
                                 self.slots[i].task_idx = Some(tid);
                                 self.slots[i].state = SlotState::SpawnQueued;
@@ -283,16 +254,35 @@ impl SovereignRig {
         world_yaw: f32,
         world_pitch_roll: [f32; 2],
         pose: &Pose14,
+        aim: &[[f32; 4]; 2],
     ) -> ([f32; 3], [f32; 3]) {
         let world_q = anim::quat_from_zxy(world_pitch_roll[0], world_pitch_roll[1], world_yaw);
-        let fc = pose[1]; // FrontClav
-        let make = |off: [f32; 3]| -> [f32; 3] {
-            let r = anim::quat_rot(fc.quat, off);
-            let loc = [fc.pos[0] + r[0], fc.pos[1] + r[1], fc.pos[2] + r[2]];
+        let make = |side: usize| -> [f32; 3] {
+            let loc = Self::muzzle_local(pose, aim[side], side);
             let w = anim::quat_rot(world_q, loc);
             [ground_origin[0] + w[0], ground_origin[1] + w[1], ground_origin[2] + w[2]]
         };
-        (make(PROJ_L_ON_FCCLAV_M), make(PROJ_R_ON_FCCLAV_M))
+        (make(0), make(1))
+    }
+
+    /// A projector arm's pivot and its barrel's rest axis in the Reaper-local frame (`side` 0 = L, 1 = R).
+    pub fn barrel_pivot_axis_local(pose: &Pose14, side: usize) -> ([f32; 3], [f32; 3]) {
+        let fc = pose[BODY_PARTS[parts_gen::PROJ_PART[side]].pose_idx];
+        let p = anim::quat_rot(fc.quat, parts_gen::PROJ_PIVOT[side]);
+        (
+            [fc.pos[0] + p[0], fc.pos[1] + p[1], fc.pos[2] + p[2]],
+            anim::quat_rot(fc.quat, parts_gen::PROJ_AXIS[side]),
+        )
+    }
+
+    /// The muzzle (beam origin) of an arm turned by `aim` about its pivot, Reaper-local.
+    pub fn muzzle_local(pose: &Pose14, aim: [f32; 4], side: usize) -> [f32; 3] {
+        let fc = pose[BODY_PARTS[parts_gen::PROJ_PART[side]].pose_idx];
+        let (pivot, _) = Self::barrel_pivot_axis_local(pose, side);
+        let m = parts_gen::PROJ_MUZZLE[side];
+        let q = parts_gen::PROJ_PIVOT[side];
+        let arm = anim::quat_rot(aim, anim::quat_rot(fc.quat, [m[0] - q[0], m[1] - q[1], m[2] - q[2]]));
+        [pivot[0] + arm[0], pivot[1] + arm[1], pivot[2] + arm[2]]
     }
 
     /// Computes a Reaper-local point (`+X` right, `+Y` fwd, `+Z` up) in world coordinates.
@@ -317,6 +307,7 @@ impl SovereignRig {
         pose: &Pose14,
         clock_t: f32,
         eyes_visible: bool,
+        aim: &[[f32; 4]; 2],
     ) {
         let world_q = anim::quat_from_zxy(world_pitch_roll[0], world_pitch_roll[1], world_yaw);
 
@@ -337,24 +328,23 @@ impl SovereignRig {
             natives::set_entity_rotation_rad(host, h, rot_rad);
         };
 
-        // 0: hull, 1: crest (+120 m along Root +Z), 2: claws (Root origin)
-        let root = pose[0];
-        place(IDX_HULL, root.pos, root.quat);
-        let crest_off = anim::quat_rot(root.quat, CREST_ORIGIN_ON_ROOT_M);
-        place(
-            IDX_CREST,
-            [root.pos[0] + crest_off[0], root.pos[1] + crest_off[1], root.pos[2] + crest_off[2]],
-            root.quat,
-        );
-        place(IDX_CLAWS, root.pos, root.quat);
-
-        // 3..15: FrontClav + 12 articulated leg segments (pose[1..13])
-        for bone_i in 1..anim::BODY_PART_COUNT {
-            place(bone_i + 2, pose[bone_i].pos, pose[bone_i].quat);
+        // Every body part rides one pose bone, its model origin offset in that bone's frame
+        for (i, bp) in BODY_PARTS.iter().enumerate() {
+            let bone = pose[bp.pose_idx];
+            let off = anim::quat_rot(bone.quat, bp.origin);
+            // The barrels turn about their pivot (their origin) by the aim rotation
+            let quat = if i == parts_gen::PROJ_PART[0] {
+                anim::quat_mul(aim[0], bone.quat)
+            } else if i == parts_gen::PROJ_PART[1] {
+                anim::quat_mul(aim[1], bone.quat)
+            } else {
+                bone.quat
+            };
+            place(i, [bone.pos[0] + off[0], bone.pos[1] + off[1], bone.pos[2] + off[2]], quat);
         }
 
         // Twin underside front-leg projector cores (left + right)
-        let (proj_l, proj_r) = Self::projector_world_positions(ground_origin, world_yaw, world_pitch_roll, pose);
+        let (proj_l, proj_r) = Self::projector_world_positions(ground_origin, world_yaw, world_pitch_roll, pose, aim);
         for (slot_i, pos, spin_dir) in [
             (IDX_EYE_L, proj_l, 1.0f32),
             (IDX_EYE_R, proj_r, -1.0f32),
@@ -369,13 +359,13 @@ impl SovereignRig {
                 natives::set_entity_rotation_rad(host, h, [world_pitch_roll[0], clock_t * 6.5 * spin_dir, world_yaw]);
             } else {
                 natives::set_entity_visible(host, h, false);
-                natives::set_entity_coords_no_offset(host, h, [pos[0], pos[1], pos[2] + 30.0]);
+                natives::set_entity_coords_no_offset(host, h, [pos[0], pos[1], pos[2] + 30.0 * SCALE]);
             }
         }
     }
 
-    /// Positions one projector's 6 high-speed streaming molten-metal segments (`80 m` each, 480 m reach)
-    /// scrolling rapidly downward (`220 m/s`) from `from` into `to` for a liquid-metal flow effect.
+    /// Lays one projector's self-lit rods end to end from `from` to `to` (`BEAM_SEG_LEN_M` each,
+    /// up to `BEAM_SEGS_PER_PROJ`); the last rod is pulled back so it ends exactly at `to`.
     fn apply_single_stream(
         &self,
         host: HostPtr,
@@ -407,9 +397,7 @@ impl SovereignRig {
         let pitch = dz.atan2(horiz);
         let yaw = (-dx).atan2(dy);
 
-        // Smooth high-speed axial pulse along the razor-straight emissive laser lance
-        let scroll = (clock_t * 150.0 + phase_seed * 19.0).rem_euclid(BEAM_SEG_LEN_M);
-        let needed = ((dist / BEAM_SEG_LEN_M).ceil() as usize + 1).clamp(1, BEAM_SEGS_PER_PROJ);
+        let needed = ((dist / BEAM_SEG_LEN_M).ceil() as usize).clamp(1, BEAM_SEGS_PER_PROJ);
         let half_len = BEAM_SEG_LEN_M * 0.5;
 
         for k in 0..BEAM_SEGS_PER_PROJ {
@@ -419,12 +407,10 @@ impl SovereignRig {
             }
             let h = self.slots[idx].handle;
             if k < needed {
-                let raw_d = (k as f32) * BEAM_SEG_LEN_M + scroll - half_len;
-                let center_d = if dist <= BEAM_SEG_LEN_M {
-                    dist * 0.5
-                } else {
-                    raw_d.clamp(half_len * 0.94, (dist - half_len * 0.88).max(half_len))
-                };
+                // Rod k covers [k·L, (k+1)·L]; the last is pulled back to end at `to` (an overlap of
+                // two opaque self-lit rods doesn't show). A beam shorter than one rod starts behind
+                // the projector, inside the hull, so its far end still lands on `to`.
+                let center_d = ((k as f32) * BEAM_SEG_LEN_M + half_len).min(dist - half_len);
                 let pos = [
                     from[0] + dir[0] * center_d,
                     from[1] + dir[1] * center_d,
@@ -441,18 +427,19 @@ impl SovereignRig {
         }
     }
 
-    /// Fires TWIN converging high-speed molten-metal streams from both underside front-leg projectors
-    /// (`proj_l` and `proj_r`) directly into `hit`.
+    /// Drives the two underside front-leg projector streams independently: each projector
+    /// (`proj_l`, `proj_r`) fires into its own hit point (`hit_l`, `hit_r`) when its `active` flag is set.
     pub fn apply_dual_beams(
         &self,
         host: HostPtr,
-        active: bool,
+        active: [bool; 2],
         proj_l: [f32; 3],
         proj_r: [f32; 3],
-        hit: [f32; 3],
+        hit_l: [f32; 3],
+        hit_r: [f32; 3],
         clock_t: f32,
     ) {
-        self.apply_single_stream(host, IDX_BEAM_L0, active, proj_l, hit, clock_t, 1.0);
-        self.apply_single_stream(host, IDX_BEAM_R0, active, proj_r, hit, clock_t, -1.0);
+        self.apply_single_stream(host, IDX_BEAM_L0, active[0], proj_l, hit_l, clock_t, 1.0);
+        self.apply_single_stream(host, IDX_BEAM_R0, active[1], proj_r, hit_r, clock_t, -1.0);
     }
 }
