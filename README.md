@@ -13,26 +13,46 @@ A **320 m supertall Sovereign-class Reaper** patrolling hazard for single-player
 ## Requirements
 - Owned PC copy of **GTA VI (`1.0.2.1`)** with **VISE `v0.9.0+`** (`vise-textures.asi` enabled).
 - Owned PC copy of **Mass Effect 3 / Mass Effect Legendary Edition** (this repository ships **code only** — no BioWare or Rockstar game assets are included).
-- For building from source: Rust (`msvc` toolchain), Python 3 + Pillow, `umodel`, `vgmstream-cli`, `openrage`, and a local clone of [VISE](https://github.com/letilav0/VISE).
+- Python 3.10+ (for extraction & asset conversion) and Rust (`msvc` toolchain + Visual Studio C++ Build Tools) to compile `ReaperVI.asi`.
 
-## Building Your Own Assets & Plugin
-1. **Extract Sovereign from your own Mass Effect 3 LE install** using `umodel`:
+## Quick Start (All-in-One Installer)
+Double-click [`setup_reaper.cmd`](setup_reaper.cmd) or run [`setup_reaper.py`](setup_reaper.py) to handle the entire process start-to-finish: downloads open-source tools (VISE scripts, OpenRAGE, UE Viewer/`umodel`, `vgmstream-cli`, Pillow), extracts Sovereign's model, animations, 4K textures, and 5 spatial WAV clips from your local ME3 LE install, extracts the GTA VI prop donor, converts all 36 `.zdr`/`.ztyp` props + 5 `.dgtex` textures + `src/reaper_anims.bin`, compiles `ReaperVI.asi`, installs everything into `vodka-win64`, sets up the `vise-textures.asi` pool junction, and verifies the install:
+
+```powershell
+python setup_reaper.py
+```
+
+Pass paths explicitly if auto-detection doesn't find your installs (or add `--dry-run` to preview first):
+
+```powershell
+python setup_reaper.py `
+  --me3-dir "G:\SteamLibrary\steamapps\common\Mass Effect Legendary Edition\Game\ME3" `
+  --gta6-dir "G:\Games\GTA VI" `
+  --vodka-dir "G:\Games\GTA VI\vodka-win64"
+```
+
+Useful flags: `--uninstall` (cleanly remove all ReaperVI files), `--skip-build` (assets only), `--skip-audio`, `--skip-install`, `--tools-dir`, `--work-dir`, `--force`, `--dry-run`.
+
+## Manual Build Steps
+If you prefer running each tool individually:
+1. **Extract Sovereign from your own Mass Effect 3 LE install** using `umodel_64.exe` (`-game=massl -png -psk BioD_Cat002_080Reapers.pcc`):
    - `SovereignA_MDL.psk`, `BioAnimSetData_0.psa`, and `SovereignA_{Body,Legs}_{Diff,Norm,Spec}.png`.
-2. **Extract the stock GTA VI prop donor** from your own GTA VI install using `openrage`:
+2. **Extract the 5 spatial WAVs** with `python tools/resolve_me3_audio.py --me3-dir <ME3> --vgmstream <vgmstream-cli.exe> --out <dir>`.
+3. **Extract the stock GTA VI prop donor** using `openrage`:
    - `Prop_Am_Camera_Action_01a.#dr` and `am_electronics.#typ`.
-3. **Generate the 36 `.zdr`/`.ztyp` props, 5 `.dgtex` textures, and `src/reaper_anims.bin`**:
+4. **Generate the 36 `.zdr`/`.ztyp` props, 5 `.dgtex` textures, and `src/reaper_anims.bin`**:
    ```powershell
-   python tools/build_reaper_props.py
+   python tools/build_reaper_props.py --vise-dir <VISE> --psk <...> --psa <...> --tex-dir <...> --donor-dr <...> --donor-typ <...> --stock-pool <...>
    ```
-4. **Build `ReaperVI.asi`** (from a Visual Studio x64 Developer Prompt):
+5. **Build `ReaperVI.asi`** (from a Visual Studio x64 Developer Prompt):
    ```powershell
    cargo build --release
    ```
-5. **Install into your VISE runner folder (`vodka-win64`):**
+6. **Install into your VISE runner folder (`vodka-win64`):**
    - Copy `target/release/reaper_vi.dll` to `plugins/ReaperVI.asi`.
    - Copy generated `*.zdr` and `*.ztyp` to `plugins/ReaperVI_assets/`.
    - Copy generated `*.dgtex` to `mods/textures/reaper_vi/`.
-   - Copy `scripts/reaper_vi_audio.luau` to `scripts/` (and place your extracted spatial `.wav` clips in `scripts/reaper_vi_audio/`).
+   - Copy `scripts/reaper_vi_audio.luau` to `scripts/` and the 5 extracted `.wav` clips to `scripts/reaper_vi_audio/`.
 
 ## Controls & Configuration
 - **`F8`** — Spawn / Despawn Sovereign (configurable via `hotkey_vk` in `plugins/ReaperVI.ini`).
