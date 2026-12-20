@@ -767,7 +767,7 @@ def install_to_vodka(
     print(
         f"  Install check: ReaperVI.asi={'OK' if asi_ok else 'MISSING'}, "
         f"props={prop_cnt}/36, textures={tex_cnt}/5, "
-        f"audio_bridge={'OK' if luau_ok else 'MISSING'}, wavs={wav_cnt}/5"
+        f"audio_bridge={'OK' if luau_ok else 'MISSING'}, wavs={wav_cnt}/12"
     )
     for warn in verify_vise_runtime(vodka_dir, gta6_dir):
         print(f"  WARNING: {warn}")
@@ -787,7 +787,7 @@ def main():
     ap.add_argument("--vodka-dir", help="Path to VISE runner folder e.g. vodka-win64 (auto-detected if omitted)")
     ap.add_argument("--tools-dir", default=str(REPO_ROOT / ".tools"), help="Directory where tools are downloaded/cached (default: .tools)")
     ap.add_argument("--work-dir", default=str(REPO_ROOT / ".work"), help="Directory for extracted intermediate assets (default: .work)")
-    ap.add_argument("--height", type=float, default=320.0, help="Target Sovereign height in meters (default: 320.0)")
+    ap.add_argument("--height", type=float, default=640.0, help="Target Sovereign height in meters (default: 640.0)")
     ap.add_argument("--skip-audio", action="store_true", help="Skip extracting the 5 ME3 spatial WAV audio clips")
     ap.add_argument("--skip-build", action="store_true", help="Skip compiling ReaperVI.asi with Cargo")
     ap.add_argument("--skip-install", action="store_true", help="Skip copying built assets/plugin into vodka-win64")

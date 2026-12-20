@@ -180,7 +180,18 @@ def decode_to_wav(wem_bytes: bytes, out_wav: str, vgmstream_exe: str = DEFAULT_V
 
 # Exact 5 ReaperVI spatial WAV clips mapped from ME3 LE packages
 REAPER_AUDIO_PACK = [
-    ("horn.wav",        "BioD_Gth002_220ReaperAwakes.pcc", "event",  "Play_cinedes_gth002_reaper_reveal_roar",     1053518555),
+    # Reaper horns (2026-12-20, chosen by the user): London's first horn for the landing, and seven
+    # takes from Tuchanka, London and the Earth prologue that the audio script picks from at random
+    # while hunting. Event entries name the exact WEM the event's sound plays (traced event ->
+    # action -> sound; the decoded length matches the event's DurationSeconds).
+    ("horn_land.wav",   "BioP_Cat002.pcc", "event",  "Play_env_cat002_reaper_horn_01",       164148507),
+    ("horn_hunt_1.wav", "BioP_Kro002.pcc", "stream", "env_kro002_reaper_horn_01_wav",        None),
+    ("horn_hunt_2.wav", "BioP_Kro002.pcc", "stream", "env_kro002_reaper_horn_02_wav",        None),
+    ("horn_hunt_3.wav", "BioP_Kro002.pcc", "stream", "env_kro002_reaper_horn_03_wav",        None),
+    ("horn_hunt_4.wav", "BioP_Cat002.pcc", "event",  "Play_env_cat002_reaper_horn_02",       816936894),
+    ("horn_hunt_5.wav", "BioP_Cat002.pcc", "event",  "Play_env_cat002_reaper_horn_03",       90867293),
+    ("horn_hunt_6.wav", "BioP_ProEar.pcc", "event",  "Play_lvlevnt_proear_reaper_walk_horn", 204759911),
+    ("horn_hunt_7.wav", "BioP_ProEar.pcc", "event",  "Play_lvlevnt_proear_reaper_walk_horn", 611019075),
     ("stomp.wav",       "BioD_Gth002_220ReaperAwakes.pcc", "event",  "Play_cinedes_gth002_reaper_emerge_footstep_02", 412097578),
     ("beam_charge.wav", "BioD_Gth002_220ReaperAwakes.pcc", "stream", "cinedes_gth002_reaper_eye_on_wav",           None),
     ("beam_sweep.wav",  "BioD_Cat002_080Reapers.pcc",      "stream", "env_cat002_reaper_gunships_wav",             None),
@@ -189,7 +200,7 @@ REAPER_AUDIO_PACK = [
 
 
 def export_reaper_audio_pack(me3_root: str, vgmstream_exe: str, out_final_dir: str) -> dict[str, str]:
-    """Deterministically extract and decode the exact 5 ReaperVI spatial WAV files."""
+    """Deterministically extract and decode the ReaperVI spatial WAV files (REAPER_AUDIO_PACK)."""
     cooked = os.path.join(me3_root, "BioGame", "CookedPCConsole")
     os.makedirs(out_final_dir, exist_ok=True)
 
@@ -229,7 +240,7 @@ def main():
     ap = argparse.ArgumentParser(description="Extract ReaperVI spatial WAV audio from Mass Effect 3 LE")
     ap.add_argument("--me3-dir", default=DEFAULT_ME3_ROOT, help="Path to Mass Effect LE Game/ME3 directory")
     ap.add_argument("--vgmstream", default=DEFAULT_VGMSTREAM, help="Path to vgmstream-cli.exe")
-    ap.add_argument("--out", default=os.path.join(DEFAULT_OUT_DIR, "final"), help="Output directory for the 5 WAV clips")
+    ap.add_argument("--out", default=os.path.join(DEFAULT_OUT_DIR, "final"), help="Output directory for the WAV clips")
     ap.add_argument("--dump-all", action="store_true", help="Dump all matching Reaper events/streams instead of only the 5 pack WAVs")
     args = ap.parse_args()
 

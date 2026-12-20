@@ -135,8 +135,9 @@ unsafe fn draw_gaussian_orb(
     const STEPS: usize = 14;
     for i in 0..STEPS {
         let t = (i as f32) / ((STEPS - 1) as f32); // 0 = widest outer haze, 1 = tightest blinding core
-        let mult = 7.2 * (1.0 - t).powf(1.85) + 0.42;
-        let rad = (core_r_px * mult).clamp(2.0, 320.0);
+        // Outer haze 3.4x (was 7.2x): the wide flat red disc swamped the projectors
+        let mult = 3.4 * (1.0 - t).powf(1.85) + 0.42;
+        let rad = (core_r_px * mult).clamp(2.0, 160.0);
         // Smooth Gaussian color transition: deep crimson -> hot rose-red -> blinding white-pink
         let r = 1.0f32;
         let g = (0.04 + 0.93 * t.powf(2.4)).clamp(0.0, 1.0);
@@ -148,13 +149,14 @@ unsafe fn draw_gaussian_orb(
     // Subtle Mass Effect 3 horizontal cool blue-violet / crimson anamorphic lens flare (matching Destroyer reference!)
     if with_anamorphic {
         if let Some(line) = d.draw_line {
-            let full_w = (core_r_px * 18.0).clamp(60.0, d.viewport_width * 0.48);
+            // Shorter, fainter streak (was 18x core, up to 48% of the screen)
+            let full_w = (core_r_px * 8.0).clamp(30.0, d.viewport_width * 0.22);
             // Soft cool blue-violet outer horizontal streak (iconic ME3 camera lens flare)
             for pass in 0..5usize {
                 let f = (pass as f32) / 4.0;
                 let hw = full_w * (1.0 - 0.55 * f);
                 let th = ((1.0 - 0.72 * f) * core_r_px * 0.75).clamp(1.2, 24.0);
-                let a = (0.045 + 0.055 * f) * inten;
+                let a = (0.022 + 0.028 * f) * inten;
                 unsafe { line(d.ctx, cx - hw, cy, cx + hw, cy, 0.42 + 0.40 * f, 0.36 + 0.34 * f, 0.98, a, th) };
             }
             // Inner rose-white horizontal core glint
@@ -177,6 +179,7 @@ unsafe fn draw_destroyer_beam(
     shimmer: f32,
     prelock: f32,
     firing: bool,
+    rods_3d: bool,
 ) {
     if !s.beam_visible { return; }
     let Some(line) = d.draw_line else { return };
@@ -199,24 +202,55 @@ unsafe fn draw_destroyer_beam(
     }
     if !firing { return; }
 
-    // Perspective-scaled core width based on average distance to camera
-    let base_core_px = ((1.35 / s.avg_dist_m.max(12.0)) * h * 0.95 * shimmer).clamp(2.2, 28.0);
+    // Drawn in pieces so the width follows perspective along the beam: thick where it passes near
+    // the camera, thin far away. 1/distance is interpolated linearly in screen space (exact for
+    // depth under perspective). Falls back to the average distance if the ends weren't filled in.
+    let (inv0, inv1) = if s.start_inv_d > 0.0 && s.end_inv_d > 0.0 {
+        (s.start_inv_d, s.end_inv_d)
+    } else {
+        let v = 1.0 / s.avg_dist_m.max(12.0);
+        (v, v)
+    };
+    let len_px = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt();
+    let pieces = ((len_px / 40.0).ceil() as usize).clamp(1, 24);
 
-    // 14 overlapping continuous passes from wide feathered crimson aura (9.0x) down to blinding white-pink core (0.85x)
+    // 14 overlapping passes from a feathered crimson aura down to a white-pink core. The aura
+    // narrows (relative to the core) as the core widens, so a beam passing the camera stays a
+    // beam instead of a wide red slab.
     const PASSES: usize = 14;
-    for i in 0..PASSES {
-        let t = (i as f32) / ((PASSES - 1) as f32);
-        let width_mult = 9.0 * (1.0 - t).powf(1.95) + 0.85;
-        let px_w = (base_core_px * width_mult).clamp(1.5, 130.0);
-        let r = 1.0f32;
-        let g = (0.04 + 0.94 * t.powf(2.5)).clamp(0.0, 1.0);
-        let b = (0.09 + 0.89 * t.powf(2.3)).clamp(0.0, 1.0);
-        let a = if i == PASSES - 1 {
-            0.96
-        } else {
-            (0.030 + 0.088 * t.powf(1.65)).min(0.45)
-        };
-        unsafe { line(d.ctx, x0, y0, x1, y1, r, g, b, a, px_w) };
+    for p in 0..pieces {
+        let u0 = p as f32 / pieces as f32;
+        let u1 = (p + 1) as f32 / pieces as f32;
+        // Pieces abut exactly: they're collinear, so butt ends leave no seam. (Overlapping them
+        // drew the translucent aura twice there, which showed as red bars along the beam.)
+        let (ua, ub) = (u0, u1);
+        let (ax, ay) = (x0 + (x1 - x0) * ua, y0 + (y1 - y0) * ua);
+        let (bx, by) = (x0 + (x1 - x0) * ub, y0 + (y1 - y0) * ub);
+        let inv = inv0 + (inv1 - inv0) * (u0 + u1) * 0.5;
+        // With the 3D rods (r 0.7 m x S) the glow is sized to the rod and kept tighter
+        let core_m = if rods_3d { 1.0 } else { 1.35 };
+        let core_px = (core_m * crate::rig::SCALE * inv * h * 0.95 * shimmer).clamp(2.2, 44.0);
+        let near = ((core_px - 6.0) / 30.0).clamp(0.0, 1.0);
+        let aura = if rods_3d { 6.0 } else { 9.0 } * (1.0 - 0.72 * near);
+        let aura_alpha = 1.0 - 0.55 * near;
+        // With the 3D rods drawing the core, the overlay keeps only the outer glow: no white core
+        // passes, which would sit on top of foliage the rods are hidden by.
+        let last_pass = if rods_3d { 8 } else { PASSES };
+        let glow_alpha = if rods_3d { 0.7 } else { 1.0 };
+        for i in 0..last_pass {
+            let t = (i as f32) / ((PASSES - 1) as f32);
+            let width_mult = aura * (1.0 - t).powf(1.95) + 0.85;
+            let px_w = (core_px * width_mult).clamp(1.5, 150.0);
+            let r = 1.0f32;
+            let g = (0.04 + 0.94 * t.powf(2.5)).clamp(0.0, 1.0);
+            let b = (0.09 + 0.89 * t.powf(2.3)).clamp(0.0, 1.0);
+            let a = if i == PASSES - 1 {
+                0.96
+            } else {
+                (0.030 + 0.088 * t.powf(1.65)).min(0.45) * aura_alpha * glow_alpha
+            };
+            unsafe { line(d.ctx, ax, ay, bx, by, r, g, b, a, px_w) };
+        }
     }
 }
 
@@ -277,28 +311,36 @@ unsafe fn draw_visual_fx(d: &ViseDrawApiV1, fx: &VisualFxData) {
 
     let shimmer = 1.0 + 0.08 * (fx.clock_t * 41.0).sin() + 0.05 * (fx.clock_t * 79.0).cos();
 
-    // 2. Twin Destroyer-style continuous Gaussian crimson/white-pink laser beams (LOS-tested!)
-    if fx.beam_firing || fx.beam_prelock > 0.01 {
-        unsafe {
-            draw_destroyer_beam(d, &fx.left, w, h, shimmer, fx.beam_prelock, fx.beam_firing);
-            draw_destroyer_beam(d, &fx.right, w, h, shimmer, fx.beam_prelock, fx.beam_firing);
+    // 2. Each projector's Destroyer-style Gaussian crimson/white-pink beam + impact (LOS-tested!)
+    for s in [&fx.left, &fx.right] {
+        if s.firing || s.prelock > 0.01 {
+            if fx.rods_3d && !fx.glow_2d && s.firing { continue; }
+            unsafe { draw_destroyer_beam(d, s, w, h, shimmer, s.prelock, s.firing, fx.rods_3d) };
+            // Further visible stretches of the same beam (e.g. after it passes behind a leg)
+            for seg in s.extra.iter().take(s.extra_count) {
+                let mut part = *s;
+                part.start_sx = seg.a[0];
+                part.start_sy = seg.a[1];
+                part.end_sx = seg.b[0];
+                part.end_sy = seg.b[1];
+                part.start_inv_d = seg.inv_a;
+                part.end_inv_d = seg.inv_b;
+                part.avg_dist_m = seg.avg_dist_m;
+                unsafe { draw_destroyer_beam(d, &part, w, h, shimmer, s.prelock, s.firing, fx.rods_3d) };
+            }
         }
-        if fx.beam_firing && fx.hit_visible && !in_minimap(fx.hit_sx, fx.hit_sy) {
-            let hit_r = ((3.2 / fx.hit_dist_m.max(12.0)) * h * 0.95 * shimmer).clamp(5.0, 56.0);
-            unsafe { draw_gaussian_orb(d, fx.hit_sx * w, fx.hit_sy * h, hit_r, 0.95, false) };
+        if s.firing && s.hit_visible && !in_minimap(s.hit_sx, s.hit_sy) {
+            let hit_r = ((5.5 / s.hit_dist_m.max(12.0)) * h * 0.95 * shimmer).clamp(8.0, 72.0);
+            unsafe { draw_gaussian_orb(d, s.hit_sx * w, s.hit_sy * h, hit_r, 0.95, false) };
         }
     }
 
-    // 3. Twin projector blinding white-pink orbs + iconic ME3 horizontal anamorphic lens flare
-    if fx.eye_glow > 0.01 {
-        for (idx, s) in [&fx.left, &fx.right].iter().enumerate() {
-            if !s.proj_visible || in_minimap(s.proj_sx, s.proj_sy) { continue; }
-            let world_r = if fx.beam_firing { 3.2 } else { 1.2 + 2.2 * fx.eye_glow };
-            let r_px = ((world_r / s.proj_dist_m.max(12.0)) * h * 0.95 * shimmer).clamp(4.0, 52.0);
-            // Draw the wide horizontal anamorphic flare once across the brightest visible projector
-            let draw_flare = idx == 0 || !fx.left.proj_visible;
-            unsafe { draw_gaussian_orb(d, s.proj_sx * w, s.proj_sy * h, r_px, fx.eye_glow, draw_flare) };
-        }
+    // 3. Projector orbs (each with its own glow) + a short ME3 horizontal anamorphic streak
+    for s in [&fx.left, &fx.right] {
+        if s.glow <= 0.01 || !s.proj_visible || in_minimap(s.proj_sx, s.proj_sy) { continue; }
+        let world_r = crate::rig::SCALE * if s.firing { 2.2 } else { 1.0 + 1.6 * s.glow };
+        let r_px = ((world_r / s.proj_dist_m.max(12.0)) * h * 0.95 * shimmer).clamp(3.0, 40.0);
+        unsafe { draw_gaussian_orb(d, s.proj_sx * w, s.proj_sy * h, r_px, s.glow, s.firing) };
     }
 }
 
@@ -315,7 +357,8 @@ pub unsafe extern "C" fn on_hud(_user: *mut c_void, draw: *const ViseDrawApiV1) 
     if !cfg.show_hud { return; }
 
     let w = 380.0f32;
-    let h = if matches!(snap.phase, Phase::BeamCharge | Phase::BeamSweep) { 52.0 } else { 36.0 };
+    let beam_busy = !snap.beam_label.is_empty();
+    let h = if beam_busy { 52.0 } else { 36.0 };
     let x = (d.viewport_width - w) * 0.5;
     let y = 22.0f32;
 
@@ -323,7 +366,7 @@ pub unsafe extern "C" fn on_hud(_user: *mut c_void, draw: *const ViseDrawApiV1) 
         unsafe { rect(d.ctx, x, y, w, h, 0.06, 0.02, 0.02, 0.78, 4.0) };
     }
     if let Some(outline) = d.draw_rect_outline {
-        let (r, g, b) = if matches!(snap.phase, Phase::BeamCharge | Phase::BeamSweep) {
+        let (r, g, b) = if beam_busy {
             (1.0, 0.22, 0.28)
         } else {
             (0.65, 0.14, 0.14)
@@ -331,10 +374,17 @@ pub unsafe extern "C" fn on_hud(_user: *mut c_void, draw: *const ViseDrawApiV1) 
         unsafe { outline(d.ctx, x, y, w, h, r, g, b, 0.9, 4.0, 1.5) };
     }
     if let Some(text) = d.draw_text {
-        let label = format!("SOVEREIGN  |  {}  ({:.0} m)", snap.phase.label(), snap.dist_m);
+        let state = if beam_busy {
+            snap.beam_label
+        } else if !snap.hunt_label.is_empty() {
+            snap.hunt_label
+        } else {
+            snap.phase.label()
+        };
+        let label = format!("SOVEREIGN  |  {}  ({:.0} m)", state, snap.dist_m);
         unsafe { text(d.ctx, x + w * 0.5, y + 9.0, ViseStrView::from_str(&label), 1.0, 0.96, 0.85, 0.85, 1.0, VISE_TEXT_ALIGN_CENTER) };
     }
-    if matches!(snap.phase, Phase::BeamCharge | Phase::BeamSweep) {
+    if beam_busy {
         if let Some(rect) = d.draw_rect {
             let bw = (w - 24.0) * snap.beam_progress.clamp(0.0, 1.0);
             unsafe { rect(d.ctx, x + 12.0, y + 34.0, w - 24.0, 8.0, 0.20, 0.05, 0.06, 0.85, 2.0) };

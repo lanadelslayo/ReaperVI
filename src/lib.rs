@@ -6,6 +6,7 @@ mod log;
 mod maptypes;
 mod natives;
 mod object_spawn;
+mod parts_gen;
 mod reaper;
 mod rig;
 mod ui;

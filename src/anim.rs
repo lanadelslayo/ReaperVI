@@ -7,7 +7,9 @@
 use std::sync::OnceLock;
 
 pub const BODY_PART_COUNT: usize = 14;
-pub const BIOWARE_BASE_WALK_SPEED_MPS: f32 = 1.70; // 320 m Sovereign zero-slip SOV_Walk speed
+/// Geometry scale relative to the 320 m build these constants were tuned at.
+const S: f32 = crate::rig::SCALE;
+pub const BIOWARE_BASE_WALK_SPEED_MPS: f32 = 1.70 * S; // zero-slip SOV_Walk speed (1.70 m/s at 320 m)
 
 static RAW_ANIMS: &[u8] = include_bytes!("reaper_anims.bin");
 
@@ -262,14 +264,14 @@ pub fn quat_from_two_vecs(from: [f32; 3], to: [f32; 3]) -> [f32; 4] {
     quat_norm([cx, cy, cz, 1.0 + dot])
 }
 
-/// Leg chain descriptor for 3D per-foot 2-bone IK (320 m scale from `reaper_rig_meta.json`):
+/// Leg chain descriptor for 3D per-foot 2-bone IK (offsets from `reaper_rig_meta.json` at 320 m, ×`S`):
 /// `(up_part_idx, mid_or_lo_idx, optional_ankle_idx, foot_bottom_local_offset)`.
 const LEG_IK_CHAINS: [(usize, usize, Option<usize>, [f32; 3]); 5] = [
-    (2, 3, None, [0.0, 1.6, -20.71]),       // FC: fc_up -> fc_lo
-    (4, 5, None, [-1.6, -0.4, -21.44]),     // FL: fl_up -> fl_lo
-    (6, 7, None, [1.6, -0.4, -21.44]),      // FR: fr_up -> fr_lo
-    (8, 9, Some(10), [0.0, -1.0, -19.58]),  // BL: bl_up -> bl_mid (+ bl_lo ankle)
-    (11, 12, Some(13), [0.0, -1.0, -19.60]), // BR: br_up -> br_mid (+ br_lo ankle)
+    (2, 3, None, [0.0, 1.6 * S, -20.71 * S]),       // FC: fc_up -> fc_lo
+    (4, 5, None, [-1.6 * S, -0.4 * S, -21.44 * S]), // FL: fl_up -> fl_lo
+    (6, 7, None, [1.6 * S, -0.4 * S, -21.44 * S]),  // FR: fr_up -> fr_lo
+    (8, 9, Some(10), [0.0, -1.0 * S, -19.58 * S]),  // BL: bl_up -> bl_mid (+ bl_lo ankle)
+    (11, 12, Some(13), [0.0, -1.0 * S, -19.60 * S]), // BR: br_up -> br_mid (+ br_lo ankle)
 ];
 
 /// Returns the 5 animated foot-bottom positions in Reaper-local coordinates (`+X` right, `+Y` fwd, `+Z` up).
@@ -316,14 +318,14 @@ pub fn apply_foot_3d_ik(
         // Preserve animated swing lift clearance above local ground, shifted to probed terrain height
         let anim_clearance = f0[2].max(0.0);
         let desired_z = foot_terrain_dz[k] + anim_clearance;
-        let dz = ((desired_z - f0[2]) * s).clamp(-11.0, 15.0);
+        let dz = ((desired_z - f0[2]) * s).clamp(-11.0 * S, 15.0 * S);
 
-        // Clamp horizontal world-pinning offset safely inside anatomical stride reach (320 m scale)
+        // Clamp horizontal world-pinning offset safely inside anatomical stride reach (×`S`)
         let mut dx = foot_pin_dxy[k][0] * s;
         let mut dy = foot_pin_dxy[k][1] * s;
         let hmag = (dx * dx + dy * dy).sqrt();
-        if hmag > 12.0 {
-            let sc = 12.0 / hmag;
+        if hmag > 12.0 * S {
+            let sc = 12.0 * S / hmag;
             dx *= sc;
             dy *= sc;
         }

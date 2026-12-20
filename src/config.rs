@@ -15,6 +15,13 @@ pub struct Config {
     pub show_hud: bool,
     pub audio_volume: f32,
     pub follow_player_district: bool,
+    /// Draw the beam as self-lit 3D rods (emissive shader: no scene lighting or weather, and the
+    /// engine hides them behind legs, buildings and foliage). Ini key `beam_3d`; the older
+    /// `beam_rods` key (lit rods, default off) is no longer read.
+    pub beam_3d: bool,
+    /// With `beam_3d`: also draw the soft 2D crimson glow around the rods. It's an overlay, so
+    /// it can't be hidden by foliage as exactly as the rods are.
+    pub beam_2d_glow: bool,
 }
 
 impl Default for Config {
@@ -32,6 +39,8 @@ impl Default for Config {
             show_hud: true,
             audio_volume: 1.0,
             follow_player_district: true,
+            beam_3d: true,
+            beam_2d_glow: true,
         }
     }
 }
@@ -83,6 +92,8 @@ pub fn load_or_create(dir: &Path) -> Config {
                 "show_hud" => cfg.show_hud = v.eq_ignore_ascii_case("true") || v == "1",
                 "audio_volume" => if let Ok(n) = v.parse::<f32>() { cfg.audio_volume = n.clamp(0.0, 2.5); },
                 "follow_player_district" => cfg.follow_player_district = v.eq_ignore_ascii_case("true") || v == "1",
+                "beam_3d" => cfg.beam_3d = v.eq_ignore_ascii_case("true") || v == "1",
+                "beam_2d_glow" => cfg.beam_2d_glow = v.eq_ignore_ascii_case("true") || v == "1",
                 _ => {}
             }
         }
@@ -114,7 +125,9 @@ storm_weather = {}\n\
 show_blip = {}\n\
 show_hud = {}\n\
 audio_volume = {:.2}\n\
-follow_player_district = {}\n",
+follow_player_district = {}\n\
+beam_3d = {}\n\
+beam_2d_glow = {}\n",
         c.hotkey_vk,
         c.hover_clearance_m,
         c.patrol_radius_m,
@@ -127,6 +140,8 @@ follow_player_district = {}\n",
         c.show_hud,
         c.audio_volume,
         c.follow_player_district,
+        c.beam_3d,
+        c.beam_2d_glow,
     );
     let _ = std::fs::write(path, content);
 }

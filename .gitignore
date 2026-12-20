@@ -29,3 +29,6 @@ __pycache__/
 *.pyc
 .DS_Store
 Thumbs.db
+
+# Local install snapshots (copies of built .asi, props, logs; never commit)
+backup/

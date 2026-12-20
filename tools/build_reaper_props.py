@@ -34,8 +34,13 @@ TEX_DIR = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Cat002_080Reaper
 DONOR_DR = r"G:\Game Modding\_tools\donor\Prop_Am_Camera_Action_01a.#dr"
 DONOR_TYP = r"G:\Game Modding\_tools\donor\am_electronics.#typ"
 EMISSIVE_DONOR_DR = r"G:\Game Modding\_tools\donor\le_led_diode_02_red.#dr"
-EMISSIVE_DR_FLAGS = (0x00000F3B, 0x000012C1)  # 3888 B sys, 4800 B gfx, shader 0xb755d549 (628-nit HDR emissive)
+# 3904 B system + 4784 B graphics. (0xF3B/0x12C1, 3888 + 4800, was wrong: a system pointer leads to
+# 0xF38, and the last index buffer ends at graphics 4784. That split crashed REQUEST_MODEL twice.)
+EMISSIVE_DR_FLAGS = (0x00000F4B, 0x000012B1)  # shader 0xb755d549 (emissive, EmissiveMultiplier 628)
 EMISSIVE_TEX_PARAM = 0x8E0D63EE
+EMISSIVE_MULT_PARAM = 0x5EEBED48  # joaat("EmissiveMultiplier"); the donor's value is 628
+# Self-lit beam: 220 m rods (the drawable writer keeps geometry within +-128 m of the origin)
+BEAM_SEG_LEN_M = 220.0
 STOCK_POOL_1_3 = r"G:\Games\GTA VI\data\ttdb\props\ttdb_props_1_3.ttpf"
 STOCK_POOL_1_3_REL = r"data\ttdb\props\ttdb_props_1_3.ttpf"
 
@@ -94,9 +99,13 @@ TPL_DIFF_2K = 0x2B6AB4FAC09191D1  # BC1_UNORM_SRGB 2048x2048 mips=10 mode=0 (64 
 TPL_DIFF_1K = 0x00484F46C8B0F3E9  # BC1_UNORM_SRGB 1024x1024 mips=9  mode=4 (4 KiB tiles)
 TPL_NORM_1K = 0x000C861D4D339DC5  # BC1_UNORM      1024x1024 mips=9  mode=4 (4 KiB tiles)
 
-TARGET_HEIGHT_M = 320.0
-CREST_SPLIT_Z_M = 65.0          # local Z above Root where upper spire splits to reaper_sov_crest
-CREST_ORIGIN_Z_ON_ROOT = 120.0  # local +Z origin offset of reaper_sov_crest relative to Root
+TARGET_HEIGHT_M = 640.0
+CREST_SPLIT_Z_M = 65.0          # local Z above Root where upper spire splits to reaper_sov_crest (at 320 m; scaled with --height)
+CREST_ORIGIN_Z_ON_ROOT = 120.0  # local +Z origin offset of reaper_sov_crest relative to Root (at 320 m; scaled with --height)
+# VISE drawable_write stores cluster centres on a 1/16 m grid in 12 bits: +-128 m from the model origin.
+# Any part reaching further than this from its origin is split into sub-parts with their own origins.
+CLUSTER_SAFE_M = 118.0
+GEN_RS_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "parts_gen.rs")
 ANIM_BAKE_FPS = 10.0
 CREASE_ANGLE_DEG = 32.0
 
@@ -343,6 +352,17 @@ def generate_molten_metal_png(size: int, out_png: pathlib.Path) -> pathlib.Path:
     return out_png
 
 
+def generate_beam_red_png(size: int, out_png: pathlib.Path) -> pathlib.Path:
+    """Saturated crimson for the self-lit beam rod. Emissive output is this colour times
+    EmissiveMultiplier, so the HDR core tone-maps towards hot pink-white while the bloom
+    around it stays red."""
+    # Darker crimson (was 255, 34, 46: read as a flat bright red in game, 2026-12-20)
+    img = Image.new("RGB", (size, size), (178, 14, 24))
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out_png)
+    return out_png
+
+
 def build_dgtex_suite(out_dgtex_dir: pathlib.Path, work_png_dir: pathlib.Path) -> dict:
     """Encode all 5 custom textures into VISE 0.9.0 DGTX v2 (.dgtex) files for ttdb_props_1_3.ttpf.
     Returns dict mapping logical slot name -> (final_tex_name, key64, name_hash32).
@@ -357,6 +377,7 @@ def build_dgtex_suite(out_dgtex_dir: pathlib.Path, work_png_dir: pathlib.Path) -
     legs_diff_png = prepare_me3_diffuse_png("SovereignA_Legs", 2048, work_png_dir / "reaper_legs_diff.png")
     legs_norm_png = prepare_me3_normal_png("SovereignA_Legs", 1024, work_png_dir / "reaper_legs_norm.png")
     molten_png = generate_molten_metal_png(1024, work_png_dir / "reaper_molten_diff.png")
+    beam_png = generate_beam_red_png(1024, work_png_dir / "reaper_beam_red.png")
 
     specs = [
         ("body_diff",   "reaper_sov_body_diff",   body_diff_png, TPL_DIFF_2K, False),
@@ -364,6 +385,7 @@ def build_dgtex_suite(out_dgtex_dir: pathlib.Path, work_png_dir: pathlib.Path) -
         ("legs_diff",   "reaper_sov_legs_diff",   legs_diff_png, TPL_DIFF_2K, False),
         ("legs_norm",   "reaper_sov_legs_norm",   legs_norm_png, TPL_NORM_1K, True),
         ("molten_diff", "reaper_sov_molten_diff", molten_png,    TPL_DIFF_1K, False),
+        ("beam_red",    "reaper_sov_beam_red",    beam_png,      TPL_DIFF_1K, False),
     ]
 
     result = {}
@@ -579,6 +601,8 @@ def export_mesh_to_rage(mesh_obj, name: str, out_stream_dir: str, donor_dr: byte
         slot_map[0x1E77BF4C] = (norm_tex["key"], norm_tex["name_hash"])  # BumpTex
     zdr_bytes = zdr_slots.patch_slots(zdr_bytes, slot_map)
     zdr_bytes = inflate_all_drawable_bounds(zdr_bytes, sym_extent)
+    _hdr = struct.unpack_from("<4I", zdr_bytes, 0)
+    check_resource_pointers(zdr_bytes[16:], _hdr[2], _hdr[3], name)
 
     typ_sys = map_types.make(donor_typ, DEFAULT_MODEL, name)
     typ_sys = patch_archetype_bounds(typ_sys, name, sym_extent, lod_dist=lod_dist, hd_dist=4500.0)
@@ -624,22 +648,63 @@ def make_projector_core_mesh(radius: float = 3.6):
     return m
 
 
+def check_resource_pointers(data: bytes, sys_flags: int, gfx_flags: int, label: str):
+    """Every system pointer must land inside the system part and every graphics pointer inside the
+    graphics part; a wrong section split leaves one dangling, and the game crashes loading it."""
+    sys_size = sys_flags & rsc8.SYSTEM_SIZE_MASK
+    gfx_size = len(data) - sys_size
+    for o in range(0, sys_size - 7, 8):
+        p = struct.unpack_from("<Q", data, o)[0]
+        # Only values just past a part's end: other words in that range are data (floats, hashes)
+        if sys_size <= p - 0x50000000 < sys_size + 0x10000:
+            raise SystemExit(f"{label}: system pointer at {o:#x} leads past the system part ({p - 0x50000000:#x} >= {sys_size:#x})")
+        if gfx_size <= p - 0x60000000 < gfx_size + 0x10000:
+            raise SystemExit(f"{label}: graphics pointer at {o:#x} leads past the graphics part")
+
+
+def load_emissive_donor(path: str) -> bytes:
+    """Reads le_led_diode_02_red.#dr (3904 B system + 4784 B graphics; see EMISSIVE_DR_FLAGS)."""
+    raw = open(path, "rb").read()
+    if len(raw) != (EMISSIVE_DR_FLAGS[0] & rsc8.SYSTEM_SIZE_MASK) + (EMISSIVE_DR_FLAGS[1] & rsc8.GRAPHICS_SIZE_MASK):
+        raise SystemExit(f"{path}: {len(raw)} bytes, not the expected system + graphics size")
+    check_resource_pointers(raw, EMISSIVE_DR_FLAGS[0], EMISSIVE_DR_FLAGS[1], "emissive donor")
+    return raw
+
+
+def set_emissive_multiplier(zdr_bytes: bytes, sys_flags: int, value: float) -> bytes:
+    """Sets shader 0's EmissiveMultiplier (number block at shader+8, values after an 8-byte head)
+    in a finished .zdr (16-byte resource header, then system and graphics parts)."""
+    head = zdr_bytes[:16]
+    sys_size = struct.unpack_from("<I", head, 8)[0] & rsc8.SYSTEM_SIZE_MASK
+    r = vzdr.Resource(zdr_bytes[16:], sys_size)
+    d = vzdr.Drawable(r)
+    sh = r.sp(r.sp(d.group + 16))
+    info, block = r.sp(sh + 32), r.sp(sh + 8)
+    for p in range(r.sys[info + 4]):
+        name, desc = struct.unpack_from("<II", r.sys, info + 8 + p * 8)
+        if name == EMISSIVE_MULT_PARAM and desc & 3 == 3:
+            at = block + 8 + ((desc >> 8) & 0x3FFF)
+            old = struct.unpack_from("<f", r.sys, at)[0]
+            struct.pack_into("<f", r.sys, at, value)
+            print(f"  EmissiveMultiplier {old:g} -> {value:g}")
+            return head + bytes(r.sys) + bytes(r.gfx)
+    raise SystemExit("EmissiveMultiplier not found in the emissive donor's shader 0")
+
+
 def export_emissive_mesh_to_rage(mesh_obj, name: str, out_stream_dir: str,
                                  emissive_donor_dr: bytes, donor_typ: bytes,
-                                 emissive_tex: dict, lod_dist: float = 8000.0):
-    """Export a truly self-lit HDR emissive RAGE9 prop using le_led_diode_02_red.#dr
-    (shader 0xb755d549, 628-nit HDR bloom in both daylight and storm night!).
-    Preserves the emissive donor's 16-byte VB header prefix (bytes 0..15) while updating
-    vertex stream offsets at bytes 16..92.
-    """
+                                 emissive_tex: dict, lod_dist: float = 8000.0,
+                                 emissive_mult: float | None = None):
+    """Export a self-lit prop on le_led_diode_02_red.#dr's emissive shader 0xb755d549: scene
+    lighting and weather don't darken it, and its HDR output blooms. `emissive_donor_dr` must
+    come from load_emissive_donor()."""
     lo, hi = mesh_obj.bounds()
     max_ext = max(max(abs(lo[k]), abs(hi[k])) for k in range(3))
     print(f"  [{name:18s}] (EMISSIVE) verts={len(mesh_obj.pos):5d} tris={len(mesh_obj.tris):5d} lo={[round(x,1) for x in lo]} hi={[round(x,1) for x in hi]} max={max_ext:.1f}m")
     assert max_ext < 126.0, f"{name} exceeds RAGE9 128m cluster cell limit ({max_ext:.1f}m)!"
 
-    # Save each LOD VB's 16-byte emissive prefix before transplant, AND prevent single-geometry
-    # models from overwriting g.desc (RAGE9 omits per-geometry AABBs when len(geometries) == 1!).
-    orig_vb = drawable_write.vertex_buffer
+    # A one-geometry model has no per-geometry box after its model box: the geometry's
+    # description follows right away (checked: ball + 32 == g.desc), so don't write one there.
     orig_wb = drawable_write.write_box
     r_chk = vzdr.Resource(emissive_donor_dr, EMISSIVE_DR_FLAGS[0] & rsc8.SYSTEM_SIZE_MASK)
     dr_chk = vzdr.Drawable(r_chk)
@@ -649,19 +714,12 @@ def export_emissive_mesh_to_rage(mesh_obj, name: str, out_stream_dir: str,
         for m in lod if len(m.geometries) == 1
     }
 
-    def _vb_preserve_prefix(old_vb, slots, mesh, colours):
-        prefix = bytes(old_vb[:16])
-        clean_vb = bytes(16) + bytes(old_vb[16:])
-        out_bytes, offsets, vwords = orig_vb(clean_vb, slots, mesh, colours)
-        return prefix + out_bytes[16:], offsets, vwords
-
     def _wb_safe(sys_, at, b_lo, b_hi):
         if (at - 32) in single_geom_balls:
             return  # do NOT overwrite g.desc immediately following single-geometry model AABB!
         orig_wb(sys_, at, b_lo, b_hi)
 
     sym_extent = max(110.0, max_ext * 1.65)
-    drawable_write.vertex_buffer = _vb_preserve_prefix
     drawable_write.write_box = _wb_safe
     try:
         zdr_bytes = drawable_write.transplant(
@@ -669,14 +727,19 @@ def export_emissive_mesh_to_rage(mesh_obj, name: str, out_stream_dir: str,
             [[(0, mesh_obj)]], 0, [2400.0, 4200.0, 6200.0, 9998.0],
         )
     finally:
-        drawable_write.vertex_buffer = orig_vb
         drawable_write.write_box = orig_wb
     # Point BOTH DiffuseTex and EmissiveTex at our molten-tinted crimson laser texture!
     zdr_bytes = zdr_slots.patch_slots(zdr_bytes, {
         drawable_write.DIFFUSE_TEX: (emissive_tex["key"], emissive_tex["name_hash"]),
         EMISSIVE_TEX_PARAM:         (emissive_tex["key"], emissive_tex["name_hash"]),
     })
+    if emissive_mult is not None:
+        zdr_bytes = set_emissive_multiplier(zdr_bytes, EMISSIVE_DR_FLAGS[0], emissive_mult)
+    hdr = struct.unpack_from("<4I", zdr_bytes, 0)
+    check_resource_pointers(zdr_bytes[16:], hdr[2], hdr[3], name)
     zdr_bytes = inflate_all_drawable_bounds(zdr_bytes, sym_extent)
+    _hdr = struct.unpack_from("<4I", zdr_bytes, 0)
+    check_resource_pointers(zdr_bytes[16:], _hdr[2], _hdr[3], name)
 
     typ_sys = map_types.make(donor_typ, DEFAULT_MODEL, name)
     typ_sys = patch_archetype_bounds(typ_sys, name, sym_extent, lod_dist=lod_dist, hd_dist=4500.0)
@@ -704,13 +767,12 @@ def make_molten_beam_mesh(length: float = 80.0, radius: float = 1.05):
     """
     half = length * 0.5
     m = vmesh.Mesh()
-    rings = 8
+    rings = 4
     segs = 16
     for ri in range(rings + 1):
         t = ri / rings
         y = -half + t * length
-        # Subtle high-energy pulse taper along the straight laser shaft (stays razor-straight!)
-        r = radius * (1.0 + 0.04 * math.sin(math.tau * t * 2.0))
+        r = radius
         for s in range(segs):
             a = math.tau * s / segs
             nx, nz = math.cos(a), math.sin(a)
@@ -854,6 +916,144 @@ def bake_bioware_animations(bones, rwp, rwr, bone_idx, scale: float, height_m: f
     return wp_idle0, wr_idle0, ref_x_cm, avg_vel
 
 
+# Projector barrels on FrontClav (FrontClav-local RAGE metres at 320 m; scaled with --height).
+# Measured from the mesh (2026-12-20): behind t = 0 along the axis the clavicle body is 4-8 m in
+# radius; from t ~ 0.5 the barrel runs ~7 m at r 1.1-1.75 m to its muzzle ring. Faces wholly in
+# the barrel become their own aimable parts, pivoted on the axis at the cut.
+BARREL_ROOT_320 = (7.11, -6.58, -14.61)     # x is mirrored per side (L = -x)
+BARREL_TOWARD_320 = (7.47, -3.01, -19.97)   # a point further along the axis
+BARREL_CUT_T_320 = 0.6
+BARREL_MAX_T_320 = 9.0
+BARREL_MAX_R_320 = 2.6
+# Each side's FrontClav island is a jointed arm: a mount on the body, a hinge disc on its outboard
+# side, then a collar, lower arm and the barrel. The aimable part is everything from the collar
+# down (rendered and checked 2026-12-20): FrontClav-local z below ARM_CUT_Z, and either inboard of
+# ARM_DISC_X (|x|) or below the disc (z below ARM_DISC_BOTTOM_Z). Only the piece joined to the
+# barrel tip is kept. Values at 320 m.
+ARM_CUT_Z_320 = -9.3
+ARM_DISC_X_320 = 8.3
+ARM_DISC_BOTTOM_Z_320 = -12.5
+ARM_MIN_X_320 = 2.0   # keeps the centre island out
+
+LEG_PARTS = {
+    "reaper_sov_fc_up", "reaper_sov_fc_lo", "reaper_sov_fl_up", "reaper_sov_fl_lo",
+    "reaper_sov_fr_up", "reaper_sov_fr_lo", "reaper_sov_bl_up", "reaper_sov_bl_mid",
+    "reaper_sov_bl_lo", "reaper_sov_br_up", "reaper_sov_br_mid", "reaper_sov_br_lo",
+}
+CAPSULES_PER_LEG_PART = 4
+CAPSULE_RADIUS_PCT = 0.92
+
+
+def fit_capsules(verts, k: int = CAPSULES_PER_LEG_PART, pct: float = CAPSULE_RADIUS_PCT):
+    """Fits a chain of `k` capsules to a (curved) leg mesh: nodes follow the centroid of the
+    vertices in bands along the principal axis, so arched legs are traced instead of being cut
+    across by one straight joint-to-joint capsule. Radius = `pct` quantile of the band's vertex
+    distances to its segment. Returns [(a, b, r)] in the part's model frame."""
+    n = len(verts)
+    c = [sum(v[i] for v in verts) / n for i in range(3)]
+    cov = [[sum((v[i] - c[i]) * (v[j] - c[j]) for v in verts) / n for j in range(3)] for i in range(3)]
+    ax = [0.3, 0.4, 1.0]
+    for _ in range(64):
+        w = [sum(cov[i][j] * ax[j] for j in range(3)) for i in range(3)]
+        l = math.sqrt(sum(x * x for x in w)) or 1.0
+        ax = [x / l for x in w]
+    proj = [sum((v[i] - c[i]) * ax[i] for i in range(3)) for v in verts]
+    lo, hi = min(proj), max(proj)
+    band = (hi - lo) / k
+
+    def centroid_near(t, half):
+        sel = [v for v, q in zip(verts, proj) if abs(q - t) <= half]
+        if not sel:
+            return [c[i] + ax[i] * t for i in range(3)]
+        return [sum(v[i] for v in sel) / len(sel) for i in range(3)]
+
+    nodes = [centroid_near(lo + band * i, band * 0.5) for i in range(k + 1)]
+
+    def dist_to_seg(p, a, b):
+        ab = [b[i] - a[i] for i in range(3)]
+        ap = [p[i] - a[i] for i in range(3)]
+        d2 = sum(x * x for x in ab) or 1e-9
+        t = max(0.0, min(1.0, sum(ap[i] * ab[i] for i in range(3)) / d2))
+        return math.sqrt(sum((p[i] - (a[i] + ab[i] * t)) ** 2 for i in range(3)))
+
+    caps = []
+    for i in range(k):
+        e0, e1 = lo + band * i, lo + band * (i + 1)
+        sel = [v for v, q in zip(verts, proj) if e0 - 1e-6 <= q <= e1 + 1e-6]
+        ds = sorted(dist_to_seg(v, nodes[i], nodes[i + 1]) for v in sel) or [1.0]
+        r = ds[min(len(ds) - 1, int(len(ds) * pct))]
+        caps.append((nodes[i], nodes[i + 1], max(r, 0.5)))
+    return caps
+
+
+def write_parts_gen_rs(path: str, height_m: float, parts: list, eye_hash: int, beam_hash: int, capsules: list,
+                       projectors: dict):
+    """Writes src/parts_gen.rs: the body parts this build produced, in spawn order, for the Rust rig."""
+    lines = [
+        f"//! Generated by `tools/build_reaper_props.py --height {height_m:g}`. Do not edit by hand:",
+        "//! rebuild the assets instead. Body parts in spawn order, each driven by one pose bone",
+        "//! (`pose_idx`, 0 = Root) with its model origin at `origin` in that bone's frame (RAGE m).",
+        "",
+        "#[derive(Clone, Copy)]",
+        "pub struct BodyPart {",
+        "    pub name: &'static str,",
+        "    pub model_hash: u64,",
+        "    pub pose_idx: usize,",
+        "    pub origin: [f32; 3],",
+        "}",
+        "",
+        f"/// Sovereign's height the assets were built at (m). Rust geometry constants were tuned at 320 m.",
+        f"pub const HEIGHT_M: f32 = {height_m:.1f};",
+        f"pub const BODY_PART_TOTAL: usize = {len(parts)};",
+        f"pub const EYE_MODEL_HASH: u64 = 0x{eye_hash:016X};",
+        f"pub const BEAM_MODEL_HASH: u64 = 0x{beam_hash:016X};",
+        "/// Length of one self-lit beam rod (`reaper_sov_beam`), metres.",
+        f"pub const BEAM_SEG_LEN_M: f32 = {BEAM_SEG_LEN_M:.1f};",
+        "",
+        "pub const BODY_PARTS: [BodyPart; BODY_PART_TOTAL] = [",
+    ]
+    for name, h, pidx, o in parts:
+        lines.append(
+            f'    BodyPart {{ name: "{name}", model_hash: 0x{h:016X}, pose_idx: {pidx}, '
+            f"origin: [{o[0]:.3f}, {o[1]:.3f}, {o[2]:.3f}] }},"
+        )
+    lines.append("];")
+    lines += [
+        "",
+        "/// The two aimable projector barrels: index into BODY_PARTS, and in FrontClav's bone frame the",
+        "/// pivot (the part's origin), the barrel's rest axis (unit) and the muzzle (beam origin). [L, R].",
+        f"pub const PROJ_PART: [usize; 2] = [{projectors['L']['index']}, {projectors['R']['index']}];",
+        "pub const PROJ_PIVOT: [[f32; 3]; 2] = [" + ", ".join(
+            "[" + ", ".join(f"{c:.3f}" for c in projectors[s]["pivot"]) + "]" for s in "LR") + "];",
+        "pub const PROJ_AXIS: [[f32; 3]; 2] = [" + ", ".join(
+            "[" + ", ".join(f"{c:.4f}" for c in projectors[s]["axis"]) + "]" for s in "LR") + "];",
+        "pub const PROJ_MUZZLE: [[f32; 3]; 2] = [" + ", ".join(
+            "[" + ", ".join(f"{c:.3f}" for c in projectors[s]["muzzle"]) + "]" for s in "LR") + "];",
+        "",
+        "/// A capsule `(a, b, radius)` fitted to a leg part's mesh, in the frame of pose bone `pose_idx`",
+        "/// (same frame as the part's vertices). Used for beam/leg occlusion and firing tests.",
+        "#[derive(Clone, Copy)]",
+        "pub struct LegCapsule {",
+        "    pub pose_idx: usize,",
+        "    pub a: [f32; 3],",
+        "    pub b: [f32; 3],",
+        "    pub r: f32,",
+        "}",
+        "",
+        f"pub const LEG_CAPSULE_TOTAL: usize = {len(capsules)};",
+        "pub const LEG_CAPSULES: [LegCapsule; LEG_CAPSULE_TOTAL] = [",
+    ]
+    for pidx, a, b, r in capsules:
+        lines.append(
+            f"    LegCapsule {{ pose_idx: {pidx}, a: [{a[0]:.2f}, {a[1]:.2f}, {a[2]:.2f}], "
+            f"b: [{b[0]:.2f}, {b[1]:.2f}, {b[2]:.2f}], r: {r:.2f} }},"
+        )
+    lines.append("];")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    print(f"Wrote Rust part table -> {path} ({len(parts)} body parts, {len(capsules)} leg capsules)")
+
+
 def main():
     global PSK_PATH, PSA_PATH, TEX_DIR, DONOR_DR, DONOR_TYP, STOCK_POOL_1_3
 
@@ -926,9 +1126,12 @@ def main():
             hull_static_pts[pidx] = (rwp[root_bi][0] + v_in_rroot[0], rwp[root_bi][1] + v_in_rroot[1], rwp[root_bi][2] + v_in_rroot[2])
 
     # Partition faces into 16 rigid body parts (splitting hull > CREST_SPLIT_Z_M into reaper_sov_crest!)
+    hscale = args.height / 320.0
+    crest_split_z_m = CREST_SPLIT_Z_M * hscale
+    crest_origin_z = CREST_ORIGIN_Z_ON_ROOT * hscale
     all_body_names = [
         ("reaper_sov_hull",    "Root",       (0.0, 0.0, 0.0),                     "body"),
-        ("reaper_sov_crest",   "Root",       (0.0, 0.0, CREST_ORIGIN_Z_ON_ROOT),  "body"),
+        ("reaper_sov_crest",   "Root",       (0.0, 0.0, crest_origin_z),          "body"),
         ("reaper_sov_claws",   "Root",       (0.0, 0.0, 0.0),                     "legs"),
         ("reaper_sov_fc_clav", "FrontClav",  (0.0, 0.0, 0.0),                     "body"),
         ("reaper_sov_fc_up",   "FrontArm01", (0.0, 0.0, 0.0),                     "legs"),
@@ -956,7 +1159,7 @@ def main():
         if part == "reaper_sov_hull":
             # Split upper dorsal spire into reaper_sov_crest so both hull & crest stay < 80 m max_ext!
             avg_z_m = ((hull_static_pts[p0][2] + hull_static_pts[p1][2] + hull_static_pts[p2][2]) / 3.0 - root_z_cm) * scale
-            if avg_z_m > CREST_SPLIT_Z_M:
+            if avg_z_m > crest_split_z_m:
                 part = "reaper_sov_crest"
             elif mat == 1:
                 # Any residual Legs-material face on hip/clav socket goes with claws (also Root-driven)
@@ -970,39 +1173,188 @@ def main():
         "height_m": args.height,
         "scale": scale,
         "base_walk_vel_mps": round(avg_walk_vel, 3),
-        "crest_origin_on_root_m": [0.0, 0.0, CREST_ORIGIN_Z_ON_ROOT],
+        "crest_origin_on_root_m": [0.0, 0.0, crest_origin_z],
         "dgtex": {k: {"name": v["name"], "key": f"0x{v['key']:016X}", "size": v["size"], "format": v["format"]} for k, v in dgtex_map.items()},
         "parts": {},
     }
 
-    print("\nBuilding 18 ME3-textured non-culling 320 m RAGE9 props (.zdr/.ztyp):")
+    print(f"\nBuilding ME3-textured non-culling {args.height:.0f} m RAGE9 body props (.zdr/.ztyp):")
+    # Body parts in spawn order for src/parts_gen.rs: (name, mm3_64, pose index, origin on the bone (RAGE))
+    gen_parts = []
+    gen_capsules = []
+    gen_projectors = {}
+    pose_of_part = {}
+    next_pose = 1
+    for part_name, drive_bone, _, _ in all_body_names:
+        if drive_bone == "Root":
+            pose_of_part[part_name] = 0
+        else:
+            pose_of_part[part_name] = next_pose
+            next_pose += 1
+    # The aimable barrels ride FrontClav's pose bone (no pose index of their own)
+    pose_of_part["reaper_sov_proj_l"] = pose_of_part["reaper_sov_fc_clav"]
+    pose_of_part["reaper_sov_proj_r"] = pose_of_part["reaper_sov_fc_clav"]
+
+    def split_for_clusters(tris_rec, origin, depth=0):
+        """Splits a part whose vertices reach beyond CLUSTER_SAFE_M from `origin` along its longest
+        axis (by triangle centroid), giving each half its own origin at its bounding-box centre."""
+        pts_ = [v[0] for t in tris_rec for v in t]
+        lo = [min(q[k] for q in pts_) for k in range(3)]
+        hi = [max(q[k] for q in pts_) for k in range(3)]
+        reach = max(max(abs(lo[k] - origin[k]), abs(hi[k] - origin[k])) for k in range(3))
+        if reach <= CLUSTER_SAFE_M or depth >= 3 or len(tris_rec) < 2:
+            return [(tris_rec, origin)]
+        ax = max(range(3), key=lambda k: hi[k] - lo[k])
+        mid = (lo[ax] + hi[ax]) * 0.5
+        halves = [[], []]
+        for t in tris_rec:
+            c = (t[0][0][ax] + t[1][0][ax] + t[2][0][ax]) / 3.0
+            halves[0 if c < mid else 1].append(t)
+        out = []
+        for h in halves:
+            if not h:
+                continue
+            hp = [v[0] for t in h for v in t]
+            centre = tuple(round((min(q[k] for q in hp) + max(q[k] for q in hp)) * 0.5, 3) for k in range(3))
+            out.extend(split_for_clusters(h, centre, depth + 1))
+        return out
+
+    def split_projector_barrels(tris_rec, hscale, out):
+        """Moves each projector arm (collar, lower arm and barrel; see ARM_*) out of FrontClav into
+        its own part, reaper_sov_proj_l / _r, with origin = pivot at the top of the collar. Fills
+        `out` with each side's pivot, the barrel's unit axis and the muzzle (barrel tip + 0.5 m x
+        scale) in the bone frame."""
+        keep = []
+        barrels = {"L": [], "R": []}
+        geo = {}
+        for side, sg in (("L", -1.0), ("R", 1.0)):
+            root = (sg * BARREL_ROOT_320[0] * hscale, BARREL_ROOT_320[1] * hscale, BARREL_ROOT_320[2] * hscale)
+            tow = (sg * BARREL_TOWARD_320[0] * hscale, BARREL_TOWARD_320[1] * hscale, BARREL_TOWARD_320[2] * hscale)
+            ax = [tow[k] - root[k] for k in range(3)]
+            l = math.sqrt(sum(x * x for x in ax))
+            geo[side] = (root, [x / l for x in ax])
+
+        def in_barrel(p, side):
+            root, ax = geo[side]
+            d = [p[k] - root[k] for k in range(3)]
+            t = sum(d[k] * ax[k] for k in range(3))
+            r = math.sqrt(max(0.0, sum(x * x for x in d) - t * t))
+            return (BARREL_CUT_T_320 * hscale <= t <= BARREL_MAX_T_320 * hscale
+                    and r <= BARREL_MAX_R_320 * hscale), t
+
+        def in_arm(p, side):
+            x = p[0] if side == "R" else -p[0]
+            return (x > ARM_MIN_X_320 * hscale and p[2] < ARM_CUT_Z_320 * hscale
+                    and (x < ARM_DISC_X_320 * hscale or p[2] < ARM_DISC_BOTTOM_Z_320 * hscale))
+
+        cand = {"L": [], "R": []}
+        for i, rec in enumerate(tris_rec):
+            for side in "LR":
+                if all(in_arm(v[0], side) for v in rec):
+                    cand[side].append(i)
+                    break
+        taken = set()
+        for side in "LR":
+            # keep only the piece joined (through shared mesh points) to the barrel tip
+            par = {}
+
+            def find(x):
+                while par.setdefault(x, x) != x:
+                    par[x] = par[par[x]]
+                    x = par[x]
+                return x
+
+            for i in cand[side]:
+                ks = [v[2][0] for v in tris_rec[i]]
+                for k in ks[1:]:
+                    par[find(k)] = find(ks[0])
+            tip = min(cand[side], key=lambda i: min(v[0][2] for v in tris_rec[i]))
+            comp = find(tris_rec[tip][0][2][0])
+            for i in cand[side]:
+                if find(tris_rec[i][0][2][0]) == comp:
+                    barrels[side].append(tris_rec[i])
+                    taken.add(i)
+        keep = [rec for i, rec in enumerate(tris_rec) if i not in taken]
+        result = [("reaper_sov_fc_clav", keep, (0.0, 0.0, 0.0))]
+        for side in "LR":
+            root, ax = geo[side]
+            tmax = max(in_barrel(v[0], side)[1] for rec in barrels[side] for v in rec if in_barrel(v[0], side)[0])
+            # pivot: centre of the collar's top (the arm's points within 0.6 m x scale of its top)
+            arm_pts = [v[0] for rec in barrels[side] for v in rec]
+            ztop = max(p[2] for p in arm_pts)
+            top = [p for p in arm_pts if p[2] > ztop - 0.6 * hscale]
+            pivot = tuple(round(sum(p[k] for p in top) / len(top), 3) for k in range(3))
+            muzzle = [root[k] + ax[k] * (tmax + 0.5 * hscale) for k in range(3)]
+            name = f"reaper_sov_proj_{side.lower()}"
+            out[side] = {"pivot": list(pivot), "axis": ax, "muzzle": muzzle, "index": None}
+            gen_projectors_index_of[name] = side
+            reach = math.sqrt(sum((muzzle[k] - pivot[k]) ** 2 for k in range(3)))
+            print(f"  [{name}] {len(barrels[side])} tris from fc_clav, pivot {[round(c, 2) for c in pivot]}, muzzle {reach:.1f} m from pivot")
+            result.append((name, barrels[side], pivot))
+        return result
+
+    gen_projectors_index_of = {}
+
+    def export_body_part(part_name, drive_bone, tris_rec, part_origin, tex_group):
+        """Exports one rigid body part (split for the cluster limit if needed) and records it
+        for parts_gen.rs; leg parts also get their fitted capsules."""
+        subs = split_for_clusters(tris_rec, tuple(part_origin))
+        if len(subs) > 1:
+            print(f"  [{part_name}] reaches past {CLUSTER_SAFE_M:.0f} m from its origin: split into {len(subs)} sub-parts")
+        for si, (sub_tris, origin) in enumerate(subs):
+            sub_name = part_name if si == 0 else f"{part_name}_{chr(ord('b') + si - 1)}"
+            vmap = {}
+            local_verts, local_uvs, local_tris = [], [], []
+            for rec in sub_tris:
+                tri = []
+                for vr, uv, key in rec:
+                    if key not in vmap:
+                        vmap[key] = len(local_verts)
+                        local_verts.append((vr[0] - origin[0], vr[1] - origin[1], vr[2] - origin[2]))
+                        local_uvs.append(uv)
+                    tri.append(vmap[key])
+                local_tris.append(tuple(tri))
+
+            mesh_obj = build_textured_warship_mesh(local_verts, local_uvs, local_tris)
+            diff_tex = dgtex_map["body_diff"] if tex_group == "body" else dgtex_map["legs_diff"]
+            norm_tex = dgtex_map["body_norm"] if tex_group == "body" else dgtex_map["legs_norm"]
+            info = export_mesh_to_rage(mesh_obj, sub_name, args.out, donor_dr, donor_typ, diff_tex=diff_tex, norm_tex=norm_tex)
+            info["drive_bone"] = drive_bone
+            info["tex_group"] = tex_group
+            info["origin_on_bone_m"] = [round(c, 3) for c in origin]
+            meta["parts"][sub_name] = info
+            gen_parts.append((sub_name, mm3_64(sub_name), pose_of_part[part_name], origin))
+            if part_name in gen_projectors_index_of:
+                gen_projectors[gen_projectors_index_of[part_name]]["index"] = len(gen_parts) - 1
+            if part_name in LEG_PARTS and len(subs) == 1:
+                for a, b, r in fit_capsules(local_verts):
+                    # back into the bone frame (the part's origin offset is zero for unsplit legs)
+                    a = [a[k] + origin[k] for k in range(3)]
+                    b = [b[k] + origin[k] for k in range(3)]
+                    gen_capsules.append((pose_of_part[part_name], a, b, r))
+
+
+
     for part_name, drive_bone, origin_off_rage, tex_group in all_body_names:
         orig_cm = rwp[bone_idx[drive_bone]]
         src_pts = hull_static_pts if drive_bone == "Root" else pts
-        vmap = {}
-        local_verts, local_uvs, local_tris = [], [], []
+        # Triangles with bone-relative RAGE positions (before any origin offset)
+        tris_rec = []
         for w0, w1, w2, mat in part_faces[part_name]:
-            tri = []
-            for wi in (w0, w1, w2):
+            rec = []
+            for wi in (w0, w2, w1):  # RAGE winding
                 pidx, u, v, _ = wedges[wi]
-                key = (pidx, round(u, 4), round(v, 4))
-                if key not in vmap:
-                    vmap[key] = len(local_verts)
-                    p = src_pts[pidx]
-                    d_ue3 = ((p[0] - orig_cm[0]) * scale, (p[1] - orig_cm[1]) * scale, (p[2] - orig_cm[2]) * scale)
-                    vr = ue3_to_rage_vec(d_ue3)
-                    local_verts.append((vr[0] - origin_off_rage[0], vr[1] - origin_off_rage[1], vr[2] - origin_off_rage[2]))
-                    local_uvs.append((u, v))
-                tri.append(vmap[key])
-            local_tris.append((tri[0], tri[2], tri[1]))
+                p = src_pts[pidx]
+                d_ue3 = ((p[0] - orig_cm[0]) * scale, (p[1] - orig_cm[1]) * scale, (p[2] - orig_cm[2]) * scale)
+                rec.append((ue3_to_rage_vec(d_ue3), (u, v), (pidx, round(u, 4), round(v, 4))))
+            tris_rec.append(rec)
 
-        mesh_obj = build_textured_warship_mesh(local_verts, local_uvs, local_tris)
-        diff_tex = dgtex_map["body_diff"] if tex_group == "body" else dgtex_map["legs_diff"]
-        norm_tex = dgtex_map["body_norm"] if tex_group == "body" else dgtex_map["legs_norm"]
-        info = export_mesh_to_rage(mesh_obj, part_name, args.out, donor_dr, donor_typ, diff_tex=diff_tex, norm_tex=norm_tex)
-        info["drive_bone"] = drive_bone
-        info["tex_group"] = tex_group
-        meta["parts"][part_name] = info
+        export_list = [(part_name, tris_rec, tuple(origin_off_rage))]
+        if part_name == "reaper_sov_fc_clav":
+            export_list = split_projector_barrels(tris_rec, hscale, gen_projectors)
+
+        for part_name, tris_rec, part_origin in export_list:
+            export_body_part(part_name, drive_bone, tris_rec, part_origin, tex_group)
 
     # Twin molten-metal projector cores seated inside the TWO underside front-leg projectors on FrontClav!
     fc_cm = rwp[bone_idx["FrontClav"]]
@@ -1025,22 +1377,26 @@ def main():
     meta["projectors_local_on_fc_clav_m"] = {"left": proj_l, "right": proj_r}
     print(f"\nTwin FrontClav underside projectors (FrontClav-local): L={proj_l}, R={proj_r} (fc_origin={[round(x,2) for x in fc_o_rage]})")
 
+    # Projector glow and beam rods are self-lit (emissive shader): no scene lighting or weather
+    emissive_dr = load_emissive_donor(EMISSIVE_DONOR_DR)
     eye_mesh = make_projector_core_mesh(radius=1.85 * (args.height / 320.0))
-    meta["parts"]["reaper_sov_eye"] = export_mesh_to_rage(
-        eye_mesh, "reaper_sov_eye", args.out, donor_dr, donor_typ,
-        diff_tex=dgtex_map["molten_diff"], norm_tex=None,
+    meta["parts"]["reaper_sov_eye"] = export_emissive_mesh_to_rage(
+        eye_mesh, "reaper_sov_eye", args.out, emissive_dr, donor_typ,
+        emissive_tex=dgtex_map["molten_diff"],
     )
 
-    beam_mesh = make_molten_beam_mesh(length=80.0, radius=0.45 * (args.height / 320.0))
-    meta["parts"]["reaper_sov_beam"] = export_mesh_to_rage(
-        beam_mesh, "reaper_sov_beam", args.out, donor_dr, donor_typ,
-        diff_tex=dgtex_map["molten_diff"], norm_tex=None,
+    beam_mesh = make_molten_beam_mesh(length=BEAM_SEG_LEN_M, radius=0.7 * (args.height / 320.0))
+    meta["parts"]["reaper_sov_beam"] = export_emissive_mesh_to_rage(
+        beam_mesh, "reaper_sov_beam", args.out, emissive_dr, donor_typ,
+        emissive_tex=dgtex_map["beam_red"],
     )
-    meta["beam_segment_length_m"] = 80.0
+    meta["beam_segment_length_m"] = BEAM_SEG_LEN_M
 
     os.makedirs(os.path.dirname(args.meta), exist_ok=True)
     with open(args.meta, "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
+    write_parts_gen_rs(GEN_RS_PATH, args.height, gen_parts, mm3_64("reaper_sov_eye"), mm3_64("reaper_sov_beam"), gen_capsules,
+                       gen_projectors)
     print(f"\nWrote rig metadata -> {args.meta}")
 
 
