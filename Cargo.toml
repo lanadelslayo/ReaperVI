@@ -1,6 +1,6 @@
 [package]
 name = "reaper_vi"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Mass Effect 3 Sovereign-class Reaper patrolling hazard for GTA VI (VISE)"
 license = "MIT"
