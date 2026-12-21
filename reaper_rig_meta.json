@@ -43,6 +43,12 @@
       "key": "0xFFFF9ACAC4B08831",
       "size": "1024x1024",
       "format": "BC1_UNORM_SRGB"
+    },
+    "har_eye": {
+      "name": "reaper_har_eye_amber_2719",
+      "key": "0xFFFAC27C22681BCD",
+      "size": "1024x1024",
+      "format": "BC1_UNORM_SRGB"
     }
   },
   "parts": {

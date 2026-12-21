@@ -29,6 +29,7 @@ from PIL import Image, ImageEnhance
 
 DEFAULT_VISE_DIR = r"G:\Game Modding\_tools\VISE"
 PSK_PATH = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Cat002_080Reapers\SkeletalMesh3\SovereignA_MDL.psk"
+HARBINGER_PSK_PATH = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_End001_900Facility\SkeletalMesh3\HarbingerA_MDL.psk"
 PSA_PATH = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Cat002_080Reapers\AnimSet\BioAnimSetData_0.psa"
 TEX_DIR = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Cat002_080Reapers\Texture2D"
 DONOR_DR = r"G:\Game Modding\_tools\donor\Prop_Am_Camera_Action_01a.#dr"
@@ -105,7 +106,25 @@ CREST_ORIGIN_Z_ON_ROOT = 120.0  # local +Z origin offset of reaper_sov_crest rel
 # VISE drawable_write stores cluster centres on a 1/16 m grid in 12 bits: +-128 m from the model origin.
 # Any part reaching further than this from its origin is split into sub-parts with their own origins.
 CLUSTER_SAFE_M = 118.0
-GEN_RS_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "parts_gen.rs")
+_SRC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+
+# Per-class build settings. Part names below are Sovereign's; other classes swap in their prefix.
+CLASS_PROFILES = {
+    "sovereign": {"prefix": "reaper_sov", "height": TARGET_HEIGHT_M, "gen_rs": "parts_gen.rs", "meta": "reaper_rig_meta.json"},
+    "harbinger": {"prefix": "reaper_har", "height": 960.0, "gen_rs": "parts_har.rs", "meta": "reaper_har_meta.json"},
+}
+
+# Harbinger's beam muzzles and eyes in its raw mesh space (UE3 cm), from where BioWare placed the
+# emitters on it in BioD_End001_900Facility.pcc (Emitter_HarbingerBeam{Left,Middle,Right} and six
+# Reaper_eye_Harbringer): actor-relative world positions, which land 1-5 m off the front plate.
+# Hand-placed pairs differ by a few metres side to side; averaged here. (x, |y|, z).
+HARBINGER_BEAMS_CM = {"side": (21726.0, 2616.0, 40240.0), "middle": (21805.0, 0.0, 41730.0)}
+HARBINGER_EYES_CM = [  # (position, BioWare's DrawScale)
+    ((22273.0, 1321.0, 49083.0), 0.9),
+    ((21402.0, 3833.0, 45871.0), 0.8),
+    ((22120.0, 2355.0, 44706.0), 1.0),
+]
+HARBINGER_EYE_RADIUS_320 = 1.0   # x DrawScale; BioWare's glow sprite is 1500 cm across
 ANIM_BAKE_FPS = 10.0
 CREASE_ANGLE_DEG = 32.0
 
@@ -352,6 +371,15 @@ def generate_molten_metal_png(size: int, out_png: pathlib.Path) -> pathlib.Path:
     return out_png
 
 
+def generate_harbinger_eye_png(size: int, out_png: pathlib.Path) -> pathlib.Path:
+    """Hot peach-white for Harbinger's self-lit eyes: in ME3 the amber glow (8, 3, 1) burns out to
+    near white at the centre. The overlay adds the amber halo."""
+    img = Image.new("RGB", (size, size), (255, 214, 160))
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out_png)
+    return out_png
+
+
 def generate_beam_red_png(size: int, out_png: pathlib.Path) -> pathlib.Path:
     """Saturated crimson for the self-lit beam rod. Emissive output is this colour times
     EmissiveMultiplier, so the HDR core tone-maps towards hot pink-white while the bloom
@@ -364,7 +392,7 @@ def generate_beam_red_png(size: int, out_png: pathlib.Path) -> pathlib.Path:
 
 
 def build_dgtex_suite(out_dgtex_dir: pathlib.Path, work_png_dir: pathlib.Path) -> dict:
-    """Encode all 5 custom textures into VISE 0.9.0 DGTX v2 (.dgtex) files for ttdb_props_1_3.ttpf.
+    """Encode the 7 custom textures into VISE 0.9.0 DGTX v2 (.dgtex) files for ttdb_props_1_3.ttpf.
     Returns dict mapping logical slot name -> (final_tex_name, key64, name_hash32).
     """
     pool = ttpf.read_pool_directory(pathlib.Path(STOCK_POOL_1_3))
@@ -379,6 +407,8 @@ def build_dgtex_suite(out_dgtex_dir: pathlib.Path, work_png_dir: pathlib.Path) -
     molten_png = generate_molten_metal_png(1024, work_png_dir / "reaper_molten_diff.png")
     beam_png = generate_beam_red_png(1024, work_png_dir / "reaper_beam_red.png")
 
+    har_eye_png = generate_harbinger_eye_png(1024, work_png_dir / "reaper_har_eye.png")
+
     specs = [
         ("body_diff",   "reaper_sov_body_diff",   body_diff_png, TPL_DIFF_2K, False),
         ("body_norm",   "reaper_sov_body_norm",   body_norm_png, TPL_NORM_1K, True),
@@ -386,6 +416,7 @@ def build_dgtex_suite(out_dgtex_dir: pathlib.Path, work_png_dir: pathlib.Path) -
         ("legs_norm",   "reaper_sov_legs_norm",   legs_norm_png, TPL_NORM_1K, True),
         ("molten_diff", "reaper_sov_molten_diff", molten_png,    TPL_DIFF_1K, False),
         ("beam_red",    "reaper_sov_beam_red",    beam_png,      TPL_DIFF_1K, False),
+        ("har_eye",     "reaper_har_eye_amber",   har_eye_png,   TPL_DIFF_1K, False),
     ]
 
     result = {}
@@ -623,8 +654,10 @@ def export_mesh_to_rage(mesh_obj, name: str, out_stream_dir: str, donor_dr: byte
     }
 
 
-def make_projector_core_mesh(radius: float = 3.6):
-    """Blazing molten-metal projector aperture seated in each underside FrontClav cannon."""
+def make_projector_core_mesh(radius: float = 3.6, outward: bool = False):
+    """Blazing molten-metal projector aperture seated in each underside FrontClav cannon.
+    Without `outward` the faces point inwards, so the game culls the near side and only the overlay's
+    orb is seen. Sovereign keeps that (its look is approved); Harbinger's glows need `outward`."""
     m = vmesh.Mesh()
     rings, segs = 10, 16
     for r in range(rings + 1):
@@ -645,6 +678,20 @@ def make_projector_core_mesh(radius: float = 3.6):
                 m.tris.append((a, b, c))
             if r < rings - 1:
                 m.tris.append((a, c, d))
+    if outward:
+        m.tris = [(a, c, b) for a, b, c in m.tris]
+    return m
+
+
+def make_harbinger_eyes_mesh(eyes):
+    """Harbinger's six eyes as one self-lit mesh: a ball per `(centre, radius)`."""
+    m = vmesh.Mesh()
+    for (cx, cy, cz), radius in eyes:
+        ball = make_projector_core_mesh(radius=radius, outward=True)
+        base = len(m.pos)
+        for p, n, uv in zip(ball.pos, ball.nrm, ball.uv):
+            m.vert((cx + p[0], cy + p[1], cz + p[2]), n, uv)
+        m.tris.extend((a + base, b + base, c + base) for a, b, c in ball.tris)
     return m
 
 
@@ -986,81 +1033,75 @@ def fit_capsules(verts, k: int = CAPSULES_PER_LEG_PART, pct: float = CAPSULE_RAD
     return caps
 
 
-def write_parts_gen_rs(path: str, height_m: float, parts: list, eye_hash: int, beam_hash: int, capsules: list,
-                       projectors: dict):
-    """Writes src/parts_gen.rs: the body parts this build produced, in spawn order, for the Rust rig."""
+def write_parts_gen_rs(path: str, cls: str, height_m: float, parts: list, core: tuple, beam: tuple, capsules: list,
+                       guns: list, eyes: list):
+    """Writes src/parts_gen.rs (Sovereign) or src/parts_har.rs (Harbinger): the parts this build
+    produced, in spawn order, its guns and its leg capsules, for the Rust rig (types: src/model.rs)."""
+    def vec(v, d):
+        return "[" + ", ".join(f"{c:.{d}f}" for c in v) + "]"
+
     lines = [
-        f"//! Generated by `tools/build_reaper_props.py --height {height_m:g}`. Do not edit by hand:",
+        f"//! Generated by `tools/build_reaper_props.py --class {cls} --height {height_m:g}`. Do not edit by hand:",
         "//! rebuild the assets instead. Body parts in spawn order, each driven by one pose bone",
         "//! (`pose_idx`, 0 = Root) with its model origin at `origin` in that bone's frame (RAGE m).",
         "",
-        "#[derive(Clone, Copy)]",
-        "pub struct BodyPart {",
-        "    pub name: &'static str,",
-        "    pub model_hash: u64,",
-        "    pub pose_idx: usize,",
-        "    pub origin: [f32; 3],",
-        "}",
+        "use crate::model::{BodyPart, GunMount, LegCapsule, ReaperModel};",
         "",
-        f"/// Sovereign's height the assets were built at (m). Rust geometry constants were tuned at 320 m.",
-        f"pub const HEIGHT_M: f32 = {height_m:.1f};",
-        f"pub const BODY_PART_TOTAL: usize = {len(parts)};",
-        f"pub const EYE_MODEL_HASH: u64 = 0x{eye_hash:016X};",
-        f"pub const BEAM_MODEL_HASH: u64 = 0x{beam_hash:016X};",
-        "/// Length of one self-lit beam rod (`reaper_sov_beam`), metres.",
-        f"pub const BEAM_SEG_LEN_M: f32 = {BEAM_SEG_LEN_M:.1f};",
+        "pub static MODEL: ReaperModel = ReaperModel {",
+        f"    height_m: {height_m:.1f},",
+        f'    core_name: "{core[0]}",',
+        f"    core_hash: 0x{core[1]:016X},",
+        f'    beam_name: "{beam[0]}",',
+        f"    beam_hash: 0x{beam[1]:016X},",
+        f"    beam_seg_len_m: {BEAM_SEG_LEN_M:.1f},",
+        "    body_parts: &BODY_PARTS,",
+        "    guns: &GUNS,",
+        "    leg_capsules: &LEG_CAPSULES,",
+        "    eyes: &EYES,",
+        "};",
         "",
-        "pub const BODY_PARTS: [BodyPart; BODY_PART_TOTAL] = [",
+        f"static BODY_PARTS: [BodyPart; {len(parts)}] = [",
     ]
     for name, h, pidx, o in parts:
-        lines.append(
-            f'    BodyPart {{ name: "{name}", model_hash: 0x{h:016X}, pose_idx: {pidx}, '
-            f"origin: [{o[0]:.3f}, {o[1]:.3f}, {o[2]:.3f}] }},"
-        )
-    lines.append("];")
+        lines.append(f'    BodyPart {{ name: "{name}", model_hash: 0x{h:016X}, pose_idx: {pidx}, origin: {vec(o, 3)} }},')
     lines += [
+        "];",
         "",
-        "/// The two aimable projector barrels: index into BODY_PARTS, and in FrontClav's bone frame the",
-        "/// pivot (the part's origin), the barrel's rest axis (unit) and the muzzle (beam origin). [L, R].",
-        f"pub const PROJ_PART: [usize; 2] = [{projectors['L']['index']}, {projectors['R']['index']}];",
-        "pub const PROJ_PIVOT: [[f32; 3]; 2] = [" + ", ".join(
-            "[" + ", ".join(f"{c:.3f}" for c in projectors[s]["pivot"]) + "]" for s in "LR") + "];",
-        "pub const PROJ_AXIS: [[f32; 3]; 2] = [" + ", ".join(
-            "[" + ", ".join(f"{c:.4f}" for c in projectors[s]["axis"]) + "]" for s in "LR") + "];",
-        "pub const PROJ_MUZZLE: [[f32; 3]; 2] = [" + ", ".join(
-            "[" + ", ".join(f"{c:.3f}" for c in projectors[s]["muzzle"]) + "]" for s in "LR") + "];",
+        "/// `part` is the aimable arm's index in BODY_PARTS (None: a fixed muzzle). Pivot, rest axis (unit)",
+        "/// and muzzle (beam origin) are in the frame of pose bone `pose_idx`.",
+        f"static GUNS: [GunMount; {len(guns)}] = [",
+    ]
+    for g in guns:
+        part = "None" if g["index"] is None else f"Some({g['index']})"
+        lines.append(f"    GunMount {{ part: {part}, pose_idx: {g['pose_idx']}, pivot: {vec(g['pivot'], 3)}, "
+                     f"axis: {vec(g['axis'], 4)}, muzzle: {vec(g['muzzle'], 3)} }},")
+    lines += [
+        "];",
         "",
-        "/// A capsule `(a, b, radius)` fitted to a leg part's mesh, in the frame of pose bone `pose_idx`",
-        "/// (same frame as the part's vertices). Used for beam/leg occlusion and firing tests.",
-        "#[derive(Clone, Copy)]",
-        "pub struct LegCapsule {",
-        "    pub pose_idx: usize,",
-        "    pub a: [f32; 3],",
-        "    pub b: [f32; 3],",
-        "    pub r: f32,",
-        "}",
-        "",
-        f"pub const LEG_CAPSULE_TOTAL: usize = {len(capsules)};",
-        "pub const LEG_CAPSULES: [LegCapsule; LEG_CAPSULE_TOTAL] = [",
+        "/// Capsules fitted to the leg meshes, in the frame of pose bone `pose_idx`.",
+        f"static LEG_CAPSULES: [LegCapsule; {len(capsules)}] = [",
     ]
     for pidx, a, b, r in capsules:
-        lines.append(
-            f"    LegCapsule {{ pose_idx: {pidx}, a: [{a[0]:.2f}, {a[1]:.2f}, {a[2]:.2f}], "
-            f"b: [{b[0]:.2f}, {b[1]:.2f}, {b[2]:.2f}], r: {r:.2f} }},"
-        )
-    lines.append("];")
+        lines.append(f"    LegCapsule {{ pose_idx: {pidx}, a: {vec(a, 2)}, b: {vec(b, 2)}, r: {r:.2f} }},")
+    lines += [
+        "];",
+        "",
+        "/// Always-lit eyes (Root frame, m), for the overlay's lens streaks. The glowing balls are a body part.",
+        f"static EYES: [[f32; 3]; {len(eyes)}] = [{', '.join(vec(e, 3) for e in eyes)}];",
+    ]
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
-    print(f"Wrote Rust part table -> {path} ({len(parts)} body parts, {len(capsules)} leg capsules)")
+    print(f"Wrote Rust part table -> {path} ({len(parts)} body parts, {len(guns)} guns, {len(capsules)} leg capsules)")
 
 
 def main():
     global PSK_PATH, PSA_PATH, TEX_DIR, DONOR_DR, DONOR_TYP, STOCK_POOL_1_3, EMISSIVE_DONOR_DR
 
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    ap = argparse.ArgumentParser(description="Build the Sovereign-class Reaper's RAGE9 props, .dgtex textures, animations and src/parts_gen.rs")
+    ap = argparse.ArgumentParser(description="Build one Reaper class's RAGE9 props, the .dgtex textures, and its Rust part table (Sovereign also writes the shared animations)")
+    ap.add_argument("--class", dest="cls", choices=sorted(CLASS_PROFILES), default="sovereign")
     ap.add_argument("--vise-dir", default=DEFAULT_VISE_DIR, help="Path to local VISE repo clone")
-    ap.add_argument("--psk", default=PSK_PATH, help="Path to extracted SovereignA_MDL.psk")
+    ap.add_argument("--psk", default=None, help="Path to extracted SovereignA_MDL.psk or HarbingerA_MDL.psk")
     ap.add_argument("--psa", default=PSA_PATH, help="Path to extracted BioAnimSetData_0.psa")
     ap.add_argument("--tex-dir", default=TEX_DIR, help="Directory with extracted SovereignA_*_{Diff,Norm,Spec}.png")
     ap.add_argument("--donor-dr", default=DONOR_DR, help="Path to extracted Prop_Am_Camera_Action_01a.#dr")
@@ -1068,14 +1109,18 @@ def main():
     ap.add_argument("--emissive-donor", default=EMISSIVE_DONOR_DR,
                     help="Path to extracted le_led_diode_02_red.#dr (self-lit shader for the beams and projector cores)")
     ap.add_argument("--stock-pool", default=STOCK_POOL_1_3, help="Path to GTA VI data/ttdb/props/ttdb_props_1_3.ttpf")
-    ap.add_argument("--height", type=float, default=TARGET_HEIGHT_M)
+    ap.add_argument("--height", type=float, default=None, help="Height in metres (default: Sovereign 640, Harbinger 960)")
     ap.add_argument("--out", default=r"G:\Game Modding\_me3_reaper_extract\rage9_stream")
     ap.add_argument("--dgtex-out", default=r"G:\Game Modding\_me3_reaper_extract\dgtex_out")
-    ap.add_argument("--meta", default=os.path.join(repo_root, "reaper_rig_meta.json"))
+    ap.add_argument("--meta", default=None)
     ap.add_argument("--anims", default=os.path.join(repo_root, "src", "reaper_anims.bin"))
     args = ap.parse_args()
 
-    PSK_PATH = args.psk
+    profile = CLASS_PROFILES[args.cls]
+    harbinger = args.cls == "harbinger"
+    args.height = args.height or profile["height"]
+    args.meta = args.meta or os.path.join(repo_root, profile["meta"])
+    PSK_PATH = args.psk or (HARBINGER_PSK_PATH if harbinger else PSK_PATH)
     PSA_PATH = args.psa
     TEX_DIR = args.tex_dir
     DONOR_DR = args.donor_dr
@@ -1091,7 +1136,7 @@ def main():
     z_min = min(p[2] for p in pts)
     z_max = max(p[2] for p in pts)
     scale = args.height / (z_max - z_min)
-    print(f"Raw Sovereign Z=[{z_min:.1f}, {z_max:.1f}] -> scale={scale:.6f} -> {args.height:.1f} m tall")
+    print(f"Raw {args.cls} Z=[{z_min:.1f}, {z_max:.1f}] -> scale={scale:.6f} -> {args.height:.1f} m tall")
 
     # 1. Build genuine ME3 + molten-metal .dgtex textures first so we get their hashed keys/nameHashes
     dgtex_map = build_dgtex_suite(
@@ -1099,8 +1144,17 @@ def main():
         pathlib.Path(args.dgtex_out) / "_png_work",
     )
 
-    # 2. Bake BioWare animations at target height
-    idle0_wp, idle0_wr, _, avg_walk_vel = bake_bioware_animations(bones, rwp, rwr, bone_idx, scale, args.height, args.anims)
+    # 2. Bake BioWare animations at target height. Harbinger's skeleton is Sovereign's without the
+    # front leg (same bone names and rest pose), so the plugin plays Sovereign's bake scaled up.
+    if harbinger:
+        psa_data, ko, bn_cnt, abone_map, seqs = parse_psa(PSA_PATH)
+        idle0_wp, idle0_wr = eval_psa_fk(psa_data, ko, bn_cnt, abone_map, bones, seqs["SOV_Idle"]["first"])
+        avg_walk_vel = 0.0
+    else:
+        idle0_wp, idle0_wr, _, avg_walk_vel = bake_bioware_animations(bones, rwp, rwr, bone_idx, scale, args.height, args.anims)
+
+    def out_name(name: str) -> str:
+        return name.replace("reaper_sov", profile["prefix"], 1)
 
     # 3. Assign every bone to a rigid articulated part; fold static upper claws into SOV_Idle frame 0
     bone_to_part = {}
@@ -1150,6 +1204,8 @@ def main():
         ("reaper_sov_br_mid",  "RightLeg02", (0.0, 0.0, 0.0),                     "legs"),
         ("reaper_sov_br_lo",   "RightLeg03", (0.0, 0.0, 0.0),                     "legs"),
     ]
+    all_pose_names = [(name, bone) for name, bone, _, _ in all_body_names]  # pose indices: every class shares them
+    all_body_names = [b for b in all_body_names if b[1] in bone_idx]
     part_faces = {name: [] for name, _, _, _ in all_body_names}
     root_z_cm = rwp[root_bi][2]
     for w0, w1, w2, mat in faces:
@@ -1188,7 +1244,7 @@ def main():
     gen_projectors = {}
     pose_of_part = {}
     next_pose = 1
-    for part_name, drive_bone, _, _ in all_body_names:
+    for part_name, drive_bone in all_pose_names:
         if drive_bone == "Root":
             pose_of_part[part_name] = 0
         else:
@@ -1305,7 +1361,7 @@ def main():
         if len(subs) > 1:
             print(f"  [{part_name}] reaches past {CLUSTER_SAFE_M:.0f} m from its origin: split into {len(subs)} sub-parts")
         for si, (sub_tris, origin) in enumerate(subs):
-            sub_name = part_name if si == 0 else f"{part_name}_{chr(ord('b') + si - 1)}"
+            sub_name = out_name(part_name if si == 0 else f"{part_name}_{chr(ord('b') + si - 1)}")
             vmap = {}
             local_verts, local_uvs, local_tris = [], [], []
             for rec in sub_tris:
@@ -1329,6 +1385,10 @@ def main():
             gen_parts.append((sub_name, mm3_64(sub_name), pose_of_part[part_name], origin))
             if part_name in gen_projectors_index_of:
                 gen_projectors[gen_projectors_index_of[part_name]]["index"] = len(gen_parts) - 1
+            if part_name in LEG_PARTS and len(subs) > 1 and si == 0:
+                # Split leg: fit the capsules to the whole part, in the bone frame
+                whole = list({key: vr for rec in tris_rec for vr, _, key in rec}.values())
+                gen_capsules.extend((pose_of_part[part_name], a, b, r) for a, b, r in fit_capsules(whole))
             if part_name in LEG_PARTS and len(subs) == 1:
                 for a, b, r in fit_capsules(local_verts):
                     # back into the bone frame (the part's origin offset is zero for unsplit legs)
@@ -1359,38 +1419,68 @@ def main():
         for part_name, tris_rec, part_origin in export_list:
             export_body_part(part_name, drive_bone, tris_rec, part_origin, tex_group)
 
-    # Twin molten-metal projector cores seated inside the TWO underside front-leg projectors on FrontClav!
-    fc_cm = rwp[bone_idx["FrontClav"]]
-    fc_o_rage = ue3_to_rage_vec((fc_cm[0] * scale, fc_cm[1] * scale, fc_cm[2] * scale))
-    # Exact centers of the two lower symmetrical FrontClav projector barrels directly underside FrontArm01:
-    # rest pose: (±7.38, 26.87, 51.14) at 320 m -> FrontClav-local: (±7.38, -4.23, -18.37)
-    fc_bi = bone_idx["FrontClav"]
-    fc_l_pts, fc_r_pts = [], []
-    for pidx, (_, bi) in best_w.items():
-        if bi != fc_bi:
-            continue
-        vr = ue3_to_rage_vec(((pts[pidx][0] - fc_cm[0]) * scale, (pts[pidx][1] - fc_cm[1]) * scale, (pts[pidx][2] - fc_cm[2]) * scale))
-        if vr[2] < -14.0 * (args.height / 320.0):
-            if vr[0] < -3.0 * (args.height / 320.0):
-                fc_l_pts.append(vr)
-            elif vr[0] > 3.0 * (args.height / 320.0):
-                fc_r_pts.append(vr)
-    proj_l = [round(sum(p[k] for p in fc_l_pts) / len(fc_l_pts), 3) for k in range(3)]
-    proj_r = [round(sum(p[k] for p in fc_r_pts) / len(fc_r_pts), 3) for k in range(3)]
-    meta["projectors_local_on_fc_clav_m"] = {"left": proj_l, "right": proj_r}
-    print(f"\nTwin FrontClav underside projectors (FrontClav-local): L={proj_l}, R={proj_r} (fc_origin={[round(x,2) for x in fc_o_rage]})")
+    if not harbinger:
+        # Twin molten-metal projector cores seated inside the TWO underside front-leg projectors on FrontClav!
+        fc_cm = rwp[bone_idx["FrontClav"]]
+        fc_o_rage = ue3_to_rage_vec((fc_cm[0] * scale, fc_cm[1] * scale, fc_cm[2] * scale))
+        # Exact centers of the two lower symmetrical FrontClav projector barrels directly underside FrontArm01:
+        # rest pose: (±7.38, 26.87, 51.14) at 320 m -> FrontClav-local: (±7.38, -4.23, -18.37)
+        fc_bi = bone_idx["FrontClav"]
+        fc_l_pts, fc_r_pts = [], []
+        for pidx, (_, bi) in best_w.items():
+            if bi != fc_bi:
+                continue
+            vr = ue3_to_rage_vec(((pts[pidx][0] - fc_cm[0]) * scale, (pts[pidx][1] - fc_cm[1]) * scale, (pts[pidx][2] - fc_cm[2]) * scale))
+            if vr[2] < -14.0 * (args.height / 320.0):
+                if vr[0] < -3.0 * (args.height / 320.0):
+                    fc_l_pts.append(vr)
+                elif vr[0] > 3.0 * (args.height / 320.0):
+                    fc_r_pts.append(vr)
+        proj_l = [round(sum(p[k] for p in fc_l_pts) / len(fc_l_pts), 3) for k in range(3)]
+        proj_r = [round(sum(p[k] for p in fc_r_pts) / len(fc_r_pts), 3) for k in range(3)]
+        meta["projectors_local_on_fc_clav_m"] = {"left": proj_l, "right": proj_r}
+        print(f"\nTwin FrontClav underside projectors (FrontClav-local): L={proj_l}, R={proj_r} (fc_origin={[round(x,2) for x in fc_o_rage]})")
+
+    if harbinger:
+        # Three fixed muzzles on the front plate, riding Root: [left, middle, right]
+        def on_root(cm):
+            return ue3_to_rage_vec(tuple((cm[k] - rwp[root_bi][k]) * scale for k in range(3)))
+
+        sx, sy, sz = HARBINGER_BEAMS_CM["side"]
+        for key, cm in (("L", (sx, sy, sz)), ("M", HARBINGER_BEAMS_CM["middle"]), ("R", (sx, -sy, sz))):
+            m = on_root(cm)
+            gen_projectors[key] = {"pivot": m, "axis": (0.0, 1.0, 0.0), "muzzle": m, "index": None}
+        eyes = [((x, sg * y, z), sc) for (x, y, z), sc in HARBINGER_EYES_CM for sg in (1.0, -1.0)]
+        at = [(on_root(cm), HARBINGER_EYE_RADIUS_320 * hscale * sc) for cm, sc in eyes]
+        centre = tuple(round(sum(p[k] for p, _ in at) / len(at), 3) for k in range(3))
+        eye_points = [p for p, _ in at]
+        harbinger_eyes = ([(tuple(p[k] - centre[k] for k in range(3)), r) for p, r in at], centre)
+        meta["guns_on_root_m"] = {k: [round(c, 3) for c in g["muzzle"]] for k, g in gen_projectors.items()}
+        print(f"\nHarbinger's guns (Root-local): {meta['guns_on_root_m']}")
 
     # Projector glow and beam rods are self-lit (emissive shader): no scene lighting or weather
     emissive_dr = load_emissive_donor(EMISSIVE_DONOR_DR)
-    eye_mesh = make_projector_core_mesh(radius=1.85 * (args.height / 320.0))
-    meta["parts"]["reaper_sov_eye"] = export_emissive_mesh_to_rage(
-        eye_mesh, "reaper_sov_eye", args.out, emissive_dr, donor_typ,
+    eye_mesh = make_projector_core_mesh(radius=1.85 * (args.height / 320.0), outward=harbinger)
+    if harbinger:
+        # Always lit, so they're an ordinary body part on Root
+        eyes_name = "reaper_har_eyes"
+        meta["parts"][eyes_name] = export_emissive_mesh_to_rage(
+            make_harbinger_eyes_mesh(harbinger_eyes[0]), eyes_name, args.out, emissive_dr, donor_typ,
+            emissive_tex=dgtex_map["har_eye"],
+        )
+        gen_parts.append((eyes_name, mm3_64(eyes_name), 0, harbinger_eyes[1]))
+
+    core_name, beam_name = out_name("reaper_sov_eye"), out_name("reaper_sov_beam")
+    if harbinger:
+        core_name = "reaper_har_core"  # "eye" would read as its eyes
+    meta["parts"][core_name] = export_emissive_mesh_to_rage(
+        eye_mesh, core_name, args.out, emissive_dr, donor_typ,
         emissive_tex=dgtex_map["molten_diff"],
     )
 
     beam_mesh = make_molten_beam_mesh(length=BEAM_SEG_LEN_M, radius=0.7 * (args.height / 320.0))
-    meta["parts"]["reaper_sov_beam"] = export_emissive_mesh_to_rage(
-        beam_mesh, "reaper_sov_beam", args.out, emissive_dr, donor_typ,
+    meta["parts"][beam_name] = export_emissive_mesh_to_rage(
+        beam_mesh, beam_name, args.out, emissive_dr, donor_typ,
         emissive_tex=dgtex_map["beam_red"],
     )
     meta["beam_segment_length_m"] = BEAM_SEG_LEN_M
@@ -1398,8 +1488,11 @@ def main():
     os.makedirs(os.path.dirname(args.meta), exist_ok=True)
     with open(args.meta, "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
-    write_parts_gen_rs(GEN_RS_PATH, args.height, gen_parts, mm3_64("reaper_sov_eye"), mm3_64("reaper_sov_beam"), gen_capsules,
-                       gen_projectors)
+    fc_pose = pose_of_part["reaper_sov_fc_clav"]
+    guns = [dict(g, pose_idx=0 if harbinger else fc_pose) for g in (gen_projectors[k] for k in ("LMR" if harbinger else "LR"))]
+    write_parts_gen_rs(os.path.join(_SRC_DIR, profile["gen_rs"]), args.cls, args.height, gen_parts,
+                       (core_name, mm3_64(core_name)), (beam_name, mm3_64(beam_name)), gen_capsules, guns,
+                       eye_points if harbinger else [])
     print(f"\nWrote rig metadata -> {args.meta}")
 
 

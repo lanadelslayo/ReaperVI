@@ -7,9 +7,13 @@
 use std::sync::OnceLock;
 
 pub const BODY_PART_COUNT: usize = 14;
-/// Geometry scale relative to the 320 m build these constants were tuned at.
-const S: f32 = crate::rig::SCALE;
-pub const BIOWARE_BASE_WALK_SPEED_MPS: f32 = 1.70 * S; // zero-slip SOV_Walk speed (1.70 m/s at 320 m)
+/// Geometry scale (relative to 320 m) the animations were baked at: Sovereign's. The samplers
+/// take the Reaper's own scale `s`; Harbinger plays the same animations enlarged.
+fn bank_scale() -> f32 {
+    crate::parts_gen::MODEL.height_m / 320.0
+}
+/// Zero-slip SOV_Walk speed at 320 m.
+pub const BIOWARE_BASE_WALK_SPEED_320: f32 = 1.70;
 
 static RAW_ANIMS: &[u8] = include_bytes!("reaper_anims.bin");
 
@@ -24,7 +28,7 @@ pub type Pose14 = [PartTransform; BODY_PART_COUNT];
 #[derive(Clone, Copy)]
 pub struct StompEvent {
     pub time_s: f32,
-    pub _part_idx: u32,
+    pub part_idx: u32,
     pub foot_local: [f32; 3],
 }
 
@@ -88,7 +92,7 @@ fn bank() -> &'static AnimBank {
             let time_s = read_f32(b, &mut o);
             let part_idx = read_u32(b, &mut o);
             let foot_local = [read_f32(b, &mut o), read_f32(b, &mut o), read_f32(b, &mut o)];
-            stomps.push(StompEvent { time_s, _part_idx: part_idx, foot_local });
+            stomps.push(StompEvent { time_s, part_idx, foot_local });
         }
         AnimBank { fps, landing, idle, walk_vel, walk, stomps }
     })
@@ -204,11 +208,20 @@ pub fn blend_pose(a: &Pose14, b: &Pose14, t: f32) -> Pose14 {
     out
 }
 
-pub fn sample_landing() -> Pose14 {
-    bank().landing
+/// Enlarges a baked pose to scale `s`.
+fn rescaled(mut pose: Pose14, s: f32) -> Pose14 {
+    let k = s / bank_scale();
+    for p in &mut pose {
+        p.pos = [p.pos[0] * k, p.pos[1] * k, p.pos[2] * k];
+    }
+    pose
 }
 
-pub fn sample_idle(time_s: f32) -> Pose14 {
+pub fn sample_landing(s: f32) -> Pose14 {
+    rescaled(bank().landing, s)
+}
+
+pub fn sample_idle(time_s: f32, s: f32) -> Pose14 {
     let b = bank();
     let n = b.idle.len();
     let dur = (n as f32) / b.fps;
@@ -216,7 +229,7 @@ pub fn sample_idle(time_s: f32) -> Pose14 {
     let i0 = (t.floor() as usize) % n;
     let i1 = (i0 + 1) % n;
     let frac = t - t.floor();
-    blend_pose(&b.idle[i0], &b.idle[i1], frac)
+    rescaled(blend_pose(&b.idle[i0], &b.idle[i1], frac), s)
 }
 
 #[allow(dead_code)]
@@ -226,7 +239,7 @@ pub fn walk_duration_s() -> f32 {
 }
 
 /// Samples BioWare's `SOV_Walk` at `time_s`, returning `(pose, zero_slip_forward_vel_mps)`.
-pub fn sample_walk(time_s: f32) -> (Pose14, f32) {
+pub fn sample_walk(time_s: f32, s: f32) -> (Pose14, f32) {
     let b = bank();
     let n = b.walk.len();
     let dur = (n as f32) / b.fps;
@@ -235,7 +248,7 @@ pub fn sample_walk(time_s: f32) -> (Pose14, f32) {
     let i1 = (i0 + 1) % n;
     let frac = t - t.floor();
     let vel = b.walk_vel[i0] + (b.walk_vel[i1] - b.walk_vel[i0]) * frac;
-    (blend_pose(&b.walk[i0], &b.walk[i1], frac), vel)
+    (rescaled(blend_pose(&b.walk[i0], &b.walk[i1], frac), s), vel * s / bank_scale())
 }
 
 /// Minimal-arc unit quaternion rotating vector `from` onto vector `to`.
@@ -264,22 +277,22 @@ pub fn quat_from_two_vecs(from: [f32; 3], to: [f32; 3]) -> [f32; 4] {
     quat_norm([cx, cy, cz, 1.0 + dot])
 }
 
-/// Leg chain descriptor for 3D per-foot 2-bone IK (offsets from `reaper_rig_meta.json` at 320 m, ×`S`):
+/// Leg chain descriptor for 3D per-foot 2-bone IK (offsets at 320 m):
 /// `(up_part_idx, mid_or_lo_idx, optional_ankle_idx, foot_bottom_local_offset)`.
 const LEG_IK_CHAINS: [(usize, usize, Option<usize>, [f32; 3]); 5] = [
-    (2, 3, None, [0.0, 1.6 * S, -20.71 * S]),       // FC: fc_up -> fc_lo
-    (4, 5, None, [-1.6 * S, -0.4 * S, -21.44 * S]), // FL: fl_up -> fl_lo
-    (6, 7, None, [1.6 * S, -0.4 * S, -21.44 * S]),  // FR: fr_up -> fr_lo
-    (8, 9, Some(10), [0.0, -1.0 * S, -19.58 * S]),  // BL: bl_up -> bl_mid (+ bl_lo ankle)
-    (11, 12, Some(13), [0.0, -1.0 * S, -19.60 * S]), // BR: br_up -> br_mid (+ br_lo ankle)
+    (2, 3, None, [0.0, 1.6, -20.71]),       // FC: fc_up -> fc_lo
+    (4, 5, None, [-1.6, -0.4, -21.44]), // FL: fl_up -> fl_lo
+    (6, 7, None, [1.6, -0.4, -21.44]),  // FR: fr_up -> fr_lo
+    (8, 9, Some(10), [0.0, -1.0, -19.58]),  // BL: bl_up -> bl_mid (+ bl_lo ankle)
+    (11, 12, Some(13), [0.0, -1.0, -19.60]), // BR: br_up -> br_mid (+ br_lo ankle)
 ];
 
-/// Returns the 5 animated foot-bottom positions in Reaper-local coordinates (`+X` right, `+Y` fwd, `+Z` up).
-pub fn foot_tips_local(pose: &Pose14) -> [[f32; 3]; 5] {
+/// Returns the 5 animated foot-bottom positions (a class without a leg ignores that entry) in Reaper-local coordinates (`+X` right, `+Y` fwd, `+Z` up).
+pub fn foot_tips_local(pose: &Pose14, s: f32) -> [[f32; 3]; 5] {
     let mut out = [[0.0f32; 3]; 5];
     for (k, &(_, lo_i, ank_opt, tip_off)) in LEG_IK_CHAINS.iter().enumerate() {
         let foot_i = ank_opt.unwrap_or(lo_i);
-        let r = quat_rot(pose[foot_i].quat, tip_off);
+        let r = quat_rot(pose[foot_i].quat, [tip_off[0] * s, tip_off[1] * s, tip_off[2] * s]);
         out[k] = [
             pose[foot_i].pos[0] + r[0],
             pose[foot_i].pos[1] + r[1],
@@ -289,7 +302,7 @@ pub fn foot_tips_local(pose: &Pose14) -> [[f32; 3]; 5] {
     out
 }
 
-/// Applies exact 3D 2-bone Law-of-Cosines IK to all 5 articulated legs:
+/// Applies exact 3D 2-bone Law-of-Cosines IK to the articulated legs listed in `legs`:
 ///   - Vertical (`foot_terrain_dz[k]`): conforms every foot bottom to hills, slopes, and road crowns
 ///     without clipping underground or hovering.
 ///   - Horizontal (`foot_pin_dxy[k]`): pins planted feet to their exact world touchdown spot during
@@ -299,12 +312,16 @@ pub fn apply_foot_3d_ik(
     foot_terrain_dz: [f32; 5],
     foot_pin_dxy: [[f32; 2]; 5],
     strength: f32,
+    scale: f32,
+    legs: &[usize],
 ) {
     let s = strength.clamp(0.0, 1.0);
     if s <= 0.01 {
         return;
     }
-    for (k, &(up_i, lo_i, ank_opt, tip_off)) in LEG_IK_CHAINS.iter().enumerate() {
+    for &k in legs {
+        let (up_i, lo_i, ank_opt, tip_off) = LEG_IK_CHAINS[k];
+        let tip_off = [tip_off[0] * scale, tip_off[1] * scale, tip_off[2] * scale];
         let h = pose[up_i].pos;
         let k0 = pose[lo_i].pos;
         let foot_i = ank_opt.unwrap_or(lo_i);
@@ -318,14 +335,14 @@ pub fn apply_foot_3d_ik(
         // Preserve animated swing lift clearance above local ground, shifted to probed terrain height
         let anim_clearance = f0[2].max(0.0);
         let desired_z = foot_terrain_dz[k] + anim_clearance;
-        let dz = ((desired_z - f0[2]) * s).clamp(-11.0 * S, 15.0 * S);
+        let dz = ((desired_z - f0[2]) * s).clamp(-11.0 * scale, 15.0 * scale);
 
-        // Clamp horizontal world-pinning offset safely inside anatomical stride reach (×`S`)
+        // Clamp horizontal world-pinning offset safely inside anatomical stride reach (× `scale`)
         let mut dx = foot_pin_dxy[k][0] * s;
         let mut dy = foot_pin_dxy[k][1] * s;
         let hmag = (dx * dx + dy * dy).sqrt();
-        if hmag > 12.0 * S {
-            let sc = 12.0 * S / hmag;
+        if hmag > 12.0 * scale {
+            let sc = 12.0 * scale / hmag;
             dx *= sc;
             dy *= sc;
         }
@@ -400,19 +417,24 @@ pub fn apply_foot_3d_ik(
 
 /// Returns local foot position if `SOV_Walk` crossed an exact BioWare foot-plant timestamp
 /// between `prev_t` and `cur_t` (handling loop wrap cleanly).
-pub fn check_stomp(prev_t: f32, cur_t: f32) -> Option<[f32; 3]> {
+pub fn check_stomp(prev_t: f32, cur_t: f32, s: f32, legs: &[usize]) -> Option<[f32; 3]> {
     let b = bank();
     let dur = (b.walk.len() as f32) / b.fps;
     let a = prev_t.rem_euclid(dur);
     let c = cur_t.rem_euclid(dur);
+    let k = s / bank_scale();
     for ev in &b.stomps {
+        // A stomp names the foot's pose part; skip feet this Reaper doesn't have
+        if !legs.iter().any(|&l| LEG_IK_CHAINS[l].2.unwrap_or(LEG_IK_CHAINS[l].1) == ev.part_idx as usize) {
+            continue;
+        }
         let hit = if c >= a {
             ev.time_s > a && ev.time_s <= c
         } else {
             ev.time_s > a || ev.time_s <= c
         };
         if hit {
-            return Some(ev.foot_local);
+            return Some([ev.foot_local[0] * k, ev.foot_local[1] * k, ev.foot_local[2] * k]);
         }
     }
     None

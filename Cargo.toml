@@ -1,8 +1,8 @@
 [package]
 name = "reaper_vi"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
-description = "Mass Effect 3 Sovereign-class Reaper patrolling hazard for GTA VI (VISE)"
+description = "Mass Effect 3's Sovereign and Harbinger as patrolling hazards for GTA VI (VISE)"
 license = "MIT"
 
 [lib]

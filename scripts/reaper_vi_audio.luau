@@ -8,33 +8,34 @@ local CLIPS: { [string]: string } = {
     beam_charge = "reaper_vi_audio/beam_charge.wav",
     beam_sweep = "reaper_vi_audio/beam_sweep.wav",
     servos = "reaper_vi_audio/servos.wav",
+    har_laser_attack = "reaper_vi_audio/har_laser_attack.wav",
+    har_laser_a = "reaper_vi_audio/har_laser_a.wav",
+    har_laser_b = "reaper_vi_audio/har_laser_b.wav",
 }
 
--- "horn" (hunting, and the menu's horn button) picks one of these at random, never the same
--- one twice running. The landing has its own clip, "horn_land".
-local HUNT_HORNS: { string } = {
-    "reaper_vi_audio/horn_hunt_1.wav",
-    "reaper_vi_audio/horn_hunt_2.wav",
-    "reaper_vi_audio/horn_hunt_3.wav",
-    "reaper_vi_audio/horn_hunt_4.wav",
-    "reaper_vi_audio/horn_hunt_5.wav",
-    "reaper_vi_audio/horn_hunt_6.wav",
-    "reaper_vi_audio/horn_hunt_7.wav",
+-- These pick one of `<file>_1..n` at random, never the same one twice running: "horn" (hunting,
+-- and the menu's horn button) and Harbinger's growls. The landing has its own clip, "horn_land".
+local RANDOM_CLIPS: { [string]: { file: string, n: number, last: number } } = {
+    horn = { file = "horn_hunt", n = 7, last = 0 },
+    har_vox = { file = "har_vox", n = 7, last = 0 },
 }
-local last_hunt_horn = 0
 
-local function pick_hunt_horn(): string
+local function pick_clip(name: string): string?
+    local r = RANDOM_CLIPS[name]
+    if r == nil then
+        return CLIPS[name]
+    end
     local i
-    if last_hunt_horn == 0 then
-        i = math.random(1, #HUNT_HORNS)
+    if r.last == 0 then
+        i = math.random(1, r.n)
     else
-        i = math.random(1, #HUNT_HORNS - 1)
-        if i >= last_hunt_horn then
+        i = math.random(1, r.n - 1)
+        if i >= r.last then
             i += 1
         end
     end
-    last_hunt_horn = i
-    return HUNT_HORNS[i]
+    r.last = i
+    return string.format("reaper_vi_audio/%s_%d.wav", r.file, i)
 end
 
 local active_ids: { number } = {}
@@ -73,7 +74,7 @@ vise.events.on("reaper_vi:audio", function(payload: any)
         return
     end
     if payload.cmd == "play" then
-        local clip = if payload.clip == "horn" then pick_hunt_horn() else CLIPS[tostring(payload.clip or "")]
+        local clip = pick_clip(tostring(payload.clip or ""))
         if clip == nil or type(vise.audio) ~= "table" or type(vise.audio.play_at) ~= "function" then
             return
         end
@@ -99,7 +100,7 @@ vise.events.on("reaper_vi:audio", function(payload: any)
         if not played and fail_logs < 20 then
             fail_logs += 1
             vise.log(string.format("reaper_vi_audio: %s did not play (%s) at %s", tostring(payload.clip), tostring(id), dist))
-        elseif played and (payload.clip == "horn" or payload.clip == "horn_land") then
+        elseif played and (payload.clip == "horn" or payload.clip == "horn_land" or payload.clip == "har_vox") then
             vise.log(string.format("reaper_vi_audio: %s id=%d at %s (near %.0f, far %.0f, vol %.2f)", clip, id, dist, near, far, vol))
         end
         if played then

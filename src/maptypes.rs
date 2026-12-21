@@ -19,7 +19,6 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::log;
-use crate::rig::{UNIQUE_MODEL_COUNT, UNIQUE_MODELS};
 
 pub const SCARLETT_IMAGE_SIZE: u32 = 0x0B06_D000;
 const SCARLETT_TIMESTAMP: u32 = 0x6AF7_83D4;
@@ -356,14 +355,16 @@ pub fn request_reaper_addons_once() {
         };
         log::info(&format!("maptypes: selected path scheme [{win_label}] prefix='{win_prefix}'"));
 
+        let models = crate::model::all_models();
+        let model_total = models.len();
         // Step 1: Register all unique companion .zdr drawables FIRST
         let mut zdr_ok = 0u32;
-        for spec in &UNIQUE_MODELS {
-            let path = format!("{win_prefix}\\{}.zdr", spec.name);
+        for &name in &models {
+            let path = format!("{win_prefix}\\{}.zdr", name);
             let Ok(cpath) = CString::new(path.as_bytes()) else { continue };
             let raw_idx = fn_get_idx(raw_ptr, cpath.as_ptr());
             if raw_idx == INVALID_RAW_ENTRY_INDEX {
-                log::warn(&format!("maptypes: .zdr GetEntryIndex failed for {}", spec.name));
+                log::warn(&format!("maptypes: .zdr GetEntryIndex failed for {}", name));
                 continue;
             }
             let is_res = fn_is_res(raw_ptr, raw_idx as u32);
@@ -371,32 +372,32 @@ pub fn request_reaper_addons_once() {
             let _ = fn_reg_file(&mut str_idx, raw_idx as u32);
             if str_idx < GAME_INVALID_STR_INDEX {
                 zdr_ok += 1;
-                if spec.name == "reaper_sov_hull" {
+                if name == "reaper_sov_hull" {
                     let h32 = fn_get_h32(raw_ptr, raw_idx as u32);
                     let h64 = fn_get_h64(raw_ptr, raw_idx as u32);
                     log::info(&format!(
                         "maptypes: registered {}.zdr rawIdx={raw_idx} is_res={is_res} strIdx={str_idx} h32={h32:#010x} h64={h64:#018x}",
-                        spec.name
+                        name
                     ));
                 }
             } else {
                 log::warn(&format!(
                     "maptypes: RegisterStreamingFile failed for {}.zdr (rawIdx={raw_idx} is_res={is_res} strIdx={str_idx:#x})",
-                    spec.name
+                    name
                 ));
             }
         }
-        log::info(&format!("maptypes: registered {zdr_ok}/{UNIQUE_MODEL_COUNT} .zdr drawables"));
+        log::info(&format!("maptypes: registered {zdr_ok}/{model_total} .zdr drawables"));
 
         // Step 2: Register all unique standalone .ztyp archetypes and submit permanent MapTypesStore requests
         let mut ztyp_ok = 0u32;
         let mut tracked_list: Vec<(&'static str, u32)> = Vec::new();
-        for spec in &UNIQUE_MODELS {
-            let path = format!("{win_prefix}\\{}.ztyp", spec.name);
+        for &name in &models {
+            let path = format!("{win_prefix}\\{}.ztyp", name);
             let Ok(cpath) = CString::new(path.as_bytes()) else { continue };
             let raw_idx = fn_get_idx(raw_ptr, cpath.as_ptr());
             if raw_idx == INVALID_RAW_ENTRY_INDEX {
-                log::warn(&format!("maptypes: .ztyp GetEntryIndex failed for {}", spec.name));
+                log::warn(&format!("maptypes: .ztyp GetEntryIndex failed for {}", name));
                 continue;
             }
             let is_res = fn_is_res(raw_ptr, raw_idx as u32);
@@ -405,7 +406,7 @@ pub fn request_reaper_addons_once() {
             if str_idx >= GAME_INVALID_STR_INDEX || str_idx < base_index {
                 log::warn(&format!(
                     "maptypes: RegisterStreamingFile failed for {}.ztyp (rawIdx={raw_idx} is_res={is_res} strIdx={str_idx:#x})",
-                    spec.name
+                    name
                 ));
                 continue;
             }
@@ -414,7 +415,7 @@ pub fn request_reaper_addons_once() {
             let store_index = ((pool_id & 0x3F) << 22) | local_idx;
             let slot = get_slot(mod_ptr, store_index);
             if slot.is_null() {
-                log::warn(&format!("maptypes: null MapTypesStore slot for {} (storeIdx={store_index:#x})", spec.name));
+                log::warn(&format!("maptypes: null MapTypesStore slot for {} (storeIdx={store_index:#x})", name));
                 continue;
             }
 
@@ -430,19 +431,19 @@ pub fn request_reaper_addons_once() {
             request_perm(&mut lookup, &store_index, &str_idx, &request_flags);
             if lookup.inserted <= 1 {
                 ztyp_ok += 1;
-                tracked_list.push((spec.name, str_idx));
+                tracked_list.push((name, str_idx));
                 log::info(&format!(
                     "maptypes: registered & requested {}.ztyp (rawIdx={raw_idx} is_res={is_res} local={local_idx} strIdx={str_idx} inserted={})",
-                    spec.name, lookup.inserted
+                    name, lookup.inserted
                 ));
             } else {
                 log::warn(&format!(
                     "maptypes: request_perm failed for {}.ztyp (strIdx={str_idx} inserted={})",
-                    spec.name, lookup.inserted
+                    name, lookup.inserted
                 ));
             }
         }
-        log::info(&format!("maptypes: standalone addon setup complete (zdr={zdr_ok}/{UNIQUE_MODEL_COUNT}, ztyp={ztyp_ok}/{UNIQUE_MODEL_COUNT})"));
+        log::info(&format!("maptypes: standalone addon setup complete (zdr={zdr_ok}/{model_total}, ztyp={ztyp_ok}/{model_total})"));
 
         if let Ok(mut g) = TRACKED.lock() {
             *g = Some(TrackedState {
