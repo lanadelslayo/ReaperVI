@@ -613,3 +613,56 @@
 - **Build:** 0 warnings, 554,496 B (v0.2.0).
   - Not installed yet, because GTA VI was running (PID 31092). The installed asi (`e701ea0f…`) is the same code labelled 0.1.0.
 - While searching OpenRAGE's CLI, `openrage-gui.exe` was launched by mistake (a `find` picked it). The user saw the window open. It was closed by stopping that task. Only `openrage.exe` is called now.
+
+## 2026-12-21 — Harbinger, 960 m, v0.3.0 (Claude Code)
+- **User:** add Harbinger, "notably taller than the sovereign class reaper". The Destroyer comes much later, after Harbinger fully works. A picture of ME3's Harbinger was given as reference (six amber eyes with long horizontal streaks).
+- **Source:** `HarbingerA_MDL` in `BioD_End001_900Facility.pcc` (umodel `-export -game=massl -png -psk <pcc> HarbingerA_MDL SkeletalMesh`).
+  - 5,085 points, 9,316 triangles (Sovereign has 21,483), 38 bones, same raw height as Sovereign.
+  - The skeleton is Sovereign's without the front-centre leg, so `SOV_Idle`/`SOV_Walk` apply directly, scaled by 1.5. The textures and materials are Sovereign's.
+  - Muzzles and eyes are at the world positions of BioWare's own emitters (211–1,156 cm off the front plate). Their bone-relative values are wrong. Side pairs are averaged.
+- **`tools/build_reaper_props.py`:** new `--class sovereign|harbinger`. Harbinger's props are `reaper_har_*`, its table is `src/parts_har.rs`, its metadata `reaper_har_meta.json`. New texture `har_eye` (`reaper_har_eye_amber_2719`). Both tables now hold a `ReaperModel`.
+- **`src/model.rs` (new):** `CLASSES` sets each class's size, legs, projector cones, ranges and sounds.
+- **`src/anim.rs`, `src/rig.rs`, `src/reaper.rs`:** the fixed 640 m scale is now a per-Reaper value; one controller per class.
+  - Harbinger: 23 body parts, 3 fixed projectors (cones +0.34, 0, -0.34 rad), 8 beam rods each, 50 entities. Range 195–1,140 m.
+  - Both can be out at once. The storm and the sounds stop only when the last one leaves. A second spawn turns aside if the other stands there, and they steer around each other (170 m × the sum of their scales).
+- **`src/ui.rs`:** a banner per Reaper, menu buttons per Reaper, and Harbinger's amber eye streaks (seen from the front only, with one line-of-sight probe).
+- **`src/config.rs`:** `hotkey_harbinger_vk`, default `0x72` (F3). F9 was the first choice, but it opens VODKA's performance overlay; VODKA uses F5–F11.
+- **Sounds:** 10 new clips from `BioP_End001.pcc`: `har_laser_attack`, `har_laser_a`, `har_laser_b` (played together, as the ME3 events do) and `har_vox_1..7`. While hunting it picks horns or growls at random. The growls are about 12 dB quieter than the horns, so they play at gain 2.0. The user hasn't heard these clips yet.
+- **`setup_reaper.py`:** builds both classes, `--harbinger-height`, 48 models, 7 textures, 22 wavs.
+- **Checks outside the game:**
+  - Sovereign's 46 props, 6 textures and `reaper_anims.bin` are byte-identical to the installed ones.
+  - The setup script's extract and convert steps, run into the scratchpad, give the same 96 props and 7 textures.
+  - Harbinger's shots clear its own leg capsules 98–100% of the time over the walk cycle (Sovereign 35–52%).
+  - Rendered in the idle, walk and landing poses: feet within 7.1 m below ground level before IK.
+- **Build:** 0 warnings, 570,368 B, sha256 `500deb3a2683bf03…`.
+- **Installed** (game closed): asi, 96 prop files, 7 textures, script, 22 wavs. All compared equal to the build.
+- **Backup:** `backup\pre-harbinger-20261221\` (asi, ini, log, assets, textures, script, wavs).
+- **Not verified in game yet**, including Sovereign on the new code and the horns from 2026-12-20.
+- **Pending:** in-game check of Harbinger and Sovereign, then both together. The Destroyer class only after that.
+
+## 2026-12-21 — Harbinger's first in-game test: eyes and lens flare fixed (Claude Code)
+- **User's session (18:24–18:31, asi `500deb3a…`):** Harbinger spawned with F3 (50/50 parts in 3 s), landed, walked, hunted and fired all three projectors. Sovereign (F8) was then out at the same time. No warnings in `ReaperVI.log`, no crash dump and no Windows error event. The horns and growls played (`vise.log`), but the user hasn't commented on them.
+- **User's picture:** the eye streaks were flat tan bars and no glowing eyes were visible. The user pointed out that ME3's streaks are lens flare.
+- **Cause (eyes):** `make_projector_core_mesh` winds its faces inwards (0/288 outward), so the game culls the near side and the hull hides the far side. The eyes were not buried (0.3–0.7 m off the plate) and `har_eye` was being read. The earlier winding check covered only the body parts.
+  - Sovereign's projector cores have the same fault and have only ever been seen as the overlay's orb. They are unchanged, because the user approved that look.
+- **Cause (flare):** the overlapping passes were too thick and too opaque, and their profile had no taper.
+- **`tools/build_reaper_props.py`:** `make_projector_core_mesh(outward=)`, used for Harbinger's eyes and cores. The eyes are now round, 1.0 instead of 0.8 radius (at 320 m), and peach-white `(255, 214, 160)`.
+- **`src/ui.rs`:** `draw_eye_streak` replaced by `draw_eye_flare`: an amber halo and a thin 16-pass tapering streak, 150 m half-length at 960 m. It keeps at least 7% of the screen width and dims with distance.
+- **`src/reaper.rs`:** `world_los` split out of `has_los`. Harbinger's legs hide each eye separately, and the glow eases in and out.
+- **Checks outside the game:** eyes and Harbinger's cores 288/288 faces outward. The flare was simulated on the user's picture and compared with the ME3 reference.
+- **Build:** 0 warnings, 571,392 B, sha256 `32f390e93f41dfc4…`.
+- **Installed** (game closed): asi, `reaper_har_eyes.zdr`, `reaper_har_core.zdr`, `har_eye.dgtex`.
+- **Backup:** `backup\pre-harbinger-eyes-20261221\` (those files, plus the session's logs).
+- **Not verified in game yet:** the new eyes and flare.
+- **Pending:** that check, and the user's verdict on Harbinger's sounds. The Destroyer class only after Harbinger is fully approved.
+
+## 2026-12-21 — Harbinger's eyes and flare approved in game (Claude Code)
+- **User:** "looks great", after a session on asi `32f390e93f41dfc4…` (log ends 18:59:13): Harbinger spawned (50/50 parts), landed, and was despawned after about 3.5 minutes. No warnings or errors.
+- The user hasn't commented on Harbinger's growls and laser sound.
+- **Pending:** commit and push v0.3.0 when the user asks. Then the Destroyer class.
+
+## 2026-12-21 — v0.3.0 pushed and zipped (Claude Code)
+- **User:** "push the latest to github, and package it in a zip".
+- Committed to `main` and pushed to `origin` (code and notes only; the assets are git-ignored).
+- `G:\Game Modding\ReaperVI-v0.3.0-installed.zip`: a personal copy of the installed mod (asi `32f390e93f41dfc4…`, 96 props, 7 textures, audio script, 22 wavs). It contains ME3-derived assets, so it must not be shared.
+- **Pending:** the Destroyer class, when the user says so.

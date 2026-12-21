@@ -5,14 +5,17 @@ Rebuilds and installs the whole mod on a clean Windows PC from your own game ins
 repository ships no game files:
   1. Ensures Python Pillow (PIL) is installed.
   2. Downloads & unpacks the open-source tools (VISE, OpenRAGE, UE Viewer/umodel, vgmstream-cli).
-  3. Extracts Sovereign's mesh, BioWare animations and 4K textures from Mass Effect 3 LE.
+  3. Extracts Sovereign's mesh, BioWare animations and 4K textures, and Harbinger's mesh, from
+     Mass Effect 3 LE.
   4. Extracts & decodes the Reaper audio from Mass Effect 3 LE: the landing horn, 7 hunting
-     horns (Tuchanka, London, Earth prologue), footstep stomp, beam charge/sweep and servos.
+     horns (Tuchanka, London, Earth prologue), footstep stomp, beam charge/sweep and servos, and
+     Harbinger's laser and 7 growls.
   5. Extracts the stock GTA VI prop donors with OpenRAGE: Prop_Am_Camera_Action_01a.#dr and
      am_electronics.#typ (body parts), le_led_diode_02_red.#dr (self-lit beams and projector cores).
-  6. Converts everything into standalone RAGE9 .zdr/.ztyp props (one per body part, the two
-     aimable projector arms, eye and beam), 6 runtime .dgtex textures, src/reaper_anims.bin and
-     src/parts_gen.rs (the part table the plugin is compiled against), at --height (640 m).
+  6. Converts everything into standalone RAGE9 .zdr/.ztyp props for Sovereign (--height, 640 m)
+     and Harbinger (--harbinger-height, 960 m): one per body part, plus a projector core and a beam.
+     Also writes 7 runtime .dgtex textures, src/reaper_anims.bin, and src/parts_gen.rs and
+     src/parts_har.rs (the part tables the plugin is compiled against).
   7. Builds plugins/ReaperVI.asi via Cargo + MSVC (if Rust & VS Build Tools are installed).
   8. Installs everything into your VISE runner folder (vodka-win64) with zero base-game overrides.
 
@@ -67,13 +70,21 @@ def audio_pack_names() -> list[str]:
         sys.path.pop(0)
 
 
-def expected_model_count() -> int:
-    """Unique prop models the build produces: the body parts listed in src/parts_gen.rs
-    (written by build_reaper_props.py) plus the eye and the beam."""
-    text = (REPO_ROOT / "src" / "parts_gen.rs").read_text(encoding="utf-8")
+REAPER_CLASSES = {  # tools/build_reaper_props.py --class: (prop file prefix, generated part table)
+    "sovereign": ("reaper_sov", "parts_gen.rs"),
+    "harbinger": ("reaper_har", "parts_har.rs"),
+}
+
+
+def expected_model_count(cls: str | None = None) -> int:
+    """Unique prop models the build produces for one Reaper (or for all of them): the body parts
+    listed in its generated table (written by build_reaper_props.py) plus the core and the beam."""
+    if cls is None:
+        return sum(expected_model_count(c) for c in REAPER_CLASSES)
+    text = (REPO_ROOT / "src" / REAPER_CLASSES[cls][1]).read_text(encoding="utf-8")
     return len(re.findall(r"BodyPart \{ name:", text)) + 2
 
-EXPECTED_DGTEX = 6  # body/legs diffuse + normal, molten_diff, beam_red
+EXPECTED_DGTEX = 7  # body/legs diffuse + normal, molten_diff, beam_red, har_eye
 
 
 # ---- Console helpers -----------------------------------------------------------------------------
@@ -505,6 +516,34 @@ def extract_me3_reaper_assets(umodel_exe: pathlib.Path, me3_dir: pathlib.Path, o
     return expected[0], expected[1], base / "Texture2D"
 
 
+def extract_me3_harbinger_mesh(umodel_exe: pathlib.Path, me3_dir: pathlib.Path, out_dir: pathlib.Path, force: bool):
+    """Harbinger's mesh. It uses Sovereign's textures and animations, so nothing else is needed."""
+    psk = out_dir / "BioD_End001_900Facility" / "SkeletalMesh3" / "HarbingerA_MDL.psk"
+    if not force and psk.is_file():
+        print(f"  Harbinger mesh already extracted: {psk}")
+        return psk
+    win64_bin = me3_dir / "Binaries" / "Win64"
+    env = os.environ.copy()
+    if win64_bin.is_dir():
+        env["PATH"] = str(win64_bin) + os.pathsep + env.get("PATH", "")
+    run_checked([
+        str(umodel_exe),
+        "-export",
+        "-game=massl" if (win64_bin / "oo2core_8_win64.dll").is_file() else "-game=mass3",
+        f"-path={me3_dir / 'BioGame' / 'CookedPCConsole'}",
+        f"-out={out_dir}",
+        "-png",
+        "-psk",
+        "BioD_End001_900Facility.pcc",
+        "HarbingerA_MDL",
+        "SkeletalMesh",
+    ], env=env)
+    if not psk.is_file():
+        fail(f"umodel export finished, but Harbinger's mesh is missing: {psk}")
+    print(f"  Extracted Harbinger mesh -> {psk}")
+    return psk
+
+
 def extract_me3_audio(me3_dir: pathlib.Path, vgmstream_exe: pathlib.Path, out_final_dir: pathlib.Path, force: bool):
     expected = [out_final_dir / n for n in audio_pack_names()]
     if not force and all(p.is_file() and p.stat().st_size > 1000 for p in expected):
@@ -554,39 +593,46 @@ def convert_reaper_assets(
     stream_out: pathlib.Path,
     dgtex_out: pathlib.Path,
     height_m: float,
+    harbinger_psk: pathlib.Path,
+    harbinger_height_m: float,
 ):
     anims_bin = REPO_ROOT / "src" / "reaper_anims.bin"
     meta_json = REPO_ROOT / "reaper_rig_meta.json"
-    run_checked([
-        sys.executable,
-        str(REPO_ROOT / "tools" / "build_reaper_props.py"),
-        "--vise-dir", str(vise_dir),
-        "--psk", str(psk),
-        "--psa", str(psa),
-        "--tex-dir", str(tex_dir),
-        "--donor-dr", str(donor_dr),
-        "--donor-typ", str(donor_typ),
-        "--emissive-donor", str(emissive_donor),
-        "--stock-pool", str(stock_pool),
-        "--height", str(height_m),
-        "--out", str(stream_out),
-        "--dgtex-out", str(dgtex_out),
-        "--meta", str(meta_json),
-        "--anims", str(anims_bin),
-    ])
+    for cls, mesh, height, meta in (
+        ("sovereign", psk, height_m, meta_json),
+        ("harbinger", harbinger_psk, harbinger_height_m, REPO_ROOT / "reaper_har_meta.json"),
+    ):
+        run_checked([
+            sys.executable,
+            str(REPO_ROOT / "tools" / "build_reaper_props.py"),
+            "--class", cls,
+            "--vise-dir", str(vise_dir),
+            "--psk", str(mesh),
+            "--psa", str(psa),
+            "--tex-dir", str(tex_dir),
+            "--donor-dr", str(donor_dr),
+            "--donor-typ", str(donor_typ),
+            "--emissive-donor", str(emissive_donor),
+            "--stock-pool", str(stock_pool),
+            "--height", str(height),
+            "--out", str(stream_out),
+            "--dgtex-out", str(dgtex_out),
+            "--meta", str(meta),
+            "--anims", str(anims_bin),
+        ])
 
     addon_dir = stream_out / "addon"
-    zdrs = list(addon_dir.glob("reaper_sov_*.zdr"))
-    ztyps = list(addon_dir.glob("reaper_sov_*.ztyp"))
+    for cls, (prefix, table) in REAPER_CLASSES.items():
+        n = expected_model_count(cls)
+        zdrs = list(addon_dir.glob(f"{prefix}_*.zdr"))
+        ztyps = list(addon_dir.glob(f"{prefix}_*.ztyp"))
+        if len(zdrs) != n or len(ztyps) != n:
+            fail(f"Conversion check failed for {cls}: {len(zdrs)} zdr, {len(ztyps)} ztyp (expected {n} each)")
+        print(f"  Verified {cls}: {n} .zdr + {n} .ztyp + src/{table}")
     dgtexs = list(dgtex_out.glob("*.dgtex"))
-    models = expected_model_count()
-    if len(zdrs) != models or len(ztyps) != models or len(dgtexs) != EXPECTED_DGTEX or not anims_bin.is_file():
-        fail(
-            f"Conversion check failed: {len(zdrs)} zdr, {len(ztyps)} ztyp (expected {models} each), "
-            f"{len(dgtexs)} dgtex (expected {EXPECTED_DGTEX}), anims={anims_bin.is_file()}"
-        )
-    print(f"  Verified {models} .zdr + {models} .ztyp + {EXPECTED_DGTEX} .dgtex + {anims_bin.name} "
-          f"({anims_bin.stat().st_size:,} B) + src/parts_gen.rs")
+    if len(dgtexs) != EXPECTED_DGTEX or not anims_bin.is_file():
+        fail(f"Conversion check failed: {len(dgtexs)} dgtex (expected {EXPECTED_DGTEX}), anims={anims_bin.is_file()}")
+    print(f"  Verified {EXPECTED_DGTEX} .dgtex + {anims_bin.name} ({anims_bin.stat().st_size:,} B)")
     return addon_dir, dgtex_out
 
 
@@ -757,7 +803,7 @@ def install_to_vodka(
         print(f"  Installed {dst_asi} ({dst_asi.stat().st_size:,} B)")
 
     # Remove stale ReaperVI add-on props/textures before copying fresh outputs
-    for old in assets_dir.glob("reaper_sov_*"):
+    for old in assets_dir.glob("reaper_*"):
         if old.is_file() and old.suffix.lower() in (".zdr", ".ztyp"):
             old.unlink()
     for old in tex_dir.glob("*.dgtex"):
@@ -824,6 +870,7 @@ def main():
     ap.add_argument("--tools-dir", default=str(REPO_ROOT / ".tools"), help="Directory where tools are downloaded/cached (default: .tools)")
     ap.add_argument("--work-dir", default=str(REPO_ROOT / ".work"), help="Directory for extracted intermediate assets (default: .work)")
     ap.add_argument("--height", type=float, default=640.0, help="Target Sovereign height in meters (default: 640.0)")
+    ap.add_argument("--harbinger-height", type=float, default=960.0, help="Target Harbinger height in meters (default: 960.0)")
     ap.add_argument("--skip-audio", action="store_true", help="Skip extracting the ME3 Reaper audio clips (horns, stomp, beam, servos)")
     ap.add_argument("--skip-build", action="store_true", help="Skip compiling ReaperVI.asi with Cargo")
     ap.add_argument("--skip-install", action="store_true", help="Skip copying built assets/plugin into vodka-win64")
@@ -882,6 +929,7 @@ def main():
     print(f"  Tools cache   : {tools_dir}")
     print(f"  Work output   : {work_dir}")
     print(f"  Sovereign     : {args.height:.1f} m tall")
+    print(f"  Harbinger     : {args.harbinger_height:.1f} m tall")
 
     if args.dry_run:
         print("\nDry run complete — no files were downloaded or modified.")
@@ -896,8 +944,9 @@ def main():
     umodel_exe = ensure_umodel(tools_dir, force=args.force)
     vgmstream_exe = None if args.skip_audio else ensure_vgmstream(tools_dir, force=args.force)
 
-    banner(2, total_steps, "Extracting Sovereign mesh, animations & 4K textures from Mass Effect 3")
+    banner(2, total_steps, "Extracting the Sovereign and Harbinger meshes, animations & 4K textures from Mass Effect 3")
     psk, psa, tex_dir = extract_me3_reaper_assets(umodel_exe, me3_dir, work_dir / "umodel_out", force=args.force)
+    harbinger_psk = extract_me3_harbinger_mesh(umodel_exe, me3_dir, work_dir / "umodel_out", force=args.force)
 
     banner(3, total_steps, "Extracting & decoding the Reaper horns, stomp, beam and servo audio from Mass Effect 3")
     audio_final_dir = None
@@ -909,7 +958,7 @@ def main():
     banner(4, total_steps, "Extracting stock GTA VI prop donors with OpenRAGE")
     donor_dr, donor_typ, emissive_donor = extract_gta6_donor(openrage_exe, gta6_dir, work_dir / "donor", force=args.force)
 
-    banner(5, total_steps, f"Converting Sovereign to {args.height:.0f} m RAGE9 props, .dgtex textures & animations")
+    banner(5, total_steps, f"Converting Sovereign ({args.height:.0f} m) and Harbinger ({args.harbinger_height:.0f} m) to RAGE9 props, .dgtex textures & animations")
     addon_dir, dgtex_out = convert_reaper_assets(
         vise_dir=vise_dir,
         psk=psk,
@@ -922,6 +971,8 @@ def main():
         stream_out=work_dir / "rage9_stream",
         dgtex_out=work_dir / "dgtex_out",
         height_m=args.height,
+        harbinger_psk=harbinger_psk,
+        harbinger_height_m=args.harbinger_height,
     )
 
     banner(6, total_steps, "Building ReaperVI.asi (Rust release)")

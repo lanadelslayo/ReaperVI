@@ -4,6 +4,8 @@ use std::sync::{Mutex, OnceLock};
 #[derive(Clone, Debug)]
 pub struct Config {
     pub hotkey_vk: i32,
+    /// Spawns or despawns Harbinger (`hotkey_vk` is Sovereign's).
+    pub hotkey_harbinger_vk: i32,
     pub hover_clearance_m: f32,
     pub patrol_radius_m: f32,
     pub patrol_speed_mps: f32,
@@ -28,6 +30,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             hotkey_vk: 0x77, // F8
+            hotkey_harbinger_vk: 0x72, // F3 (VODKA uses F5-F11)
             hover_clearance_m: 0.0,
             patrol_radius_m: 320.0,
             patrol_speed_mps: 2.4,
@@ -61,6 +64,14 @@ pub fn update<F: FnOnce(&mut Config)>(f: F) {
     f(&mut g);
 }
 
+/// A virtual-key code, decimal or `0x` hex.
+fn parse_vk(v: &str) -> Option<i32> {
+    match v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
+        Some(hex) => i32::from_str_radix(hex, 16).ok(),
+        None => v.parse().ok(),
+    }
+}
+
 pub fn load_or_create(dir: &Path) -> Config {
     let path = dir.join("ReaperVI.ini");
     let _ = CFG_PATH.set(path.clone());
@@ -72,15 +83,8 @@ pub fn load_or_create(dir: &Path) -> Config {
             let k = k.trim();
             let v = v.trim();
             match k {
-                "hotkey_vk" => {
-                    if let Some(hex) = v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
-                        if let Ok(n) = i32::from_str_radix(hex, 16) {
-                            cfg.hotkey_vk = n;
-                        }
-                    } else if let Ok(n) = v.parse() {
-                        cfg.hotkey_vk = n;
-                    }
-                }
+                "hotkey_vk" => if let Some(n) = parse_vk(v) { cfg.hotkey_vk = n; },
+                "hotkey_harbinger_vk" => if let Some(n) = parse_vk(v) { cfg.hotkey_harbinger_vk = n; },
                 "hover_clearance_m" => if let Ok(n) = v.parse::<f32>() { cfg.hover_clearance_m = n.clamp(-15.0, 140.0); },
                 "patrol_radius_m" => if let Ok(n) = v.parse::<f32>() { cfg.patrol_radius_m = n.clamp(120.0, 800.0); },
                 "patrol_speed_mps" => if let Ok(n) = v.parse::<f32>() { cfg.patrol_speed_mps = n.clamp(0.6, 8.0); },
@@ -115,6 +119,7 @@ fn save_to(path: &Path, c: &Config) {
     let content = format!(
         "# ReaperVI configuration\n\
 hotkey_vk = {:#x}\n\
+hotkey_harbinger_vk = {:#x}\n\
 hover_clearance_m = {:.1}\n\
 patrol_radius_m = {:.1}\n\
 patrol_speed_mps = {:.1}\n\
@@ -129,6 +134,7 @@ follow_player_district = {}\n\
 beam_3d = {}\n\
 beam_2d_glow = {}\n",
         c.hotkey_vk,
+        c.hotkey_harbinger_vk,
         c.hover_clearance_m,
         c.patrol_radius_m,
         c.patrol_speed_mps,

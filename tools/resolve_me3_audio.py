@@ -196,6 +196,18 @@ REAPER_AUDIO_PACK = [
     ("beam_charge.wav", "BioD_Gth002_220ReaperAwakes.pcc", "stream", "cinedes_gth002_reaper_eye_on_wav",           None),
     ("beam_sweep.wav",  "BioD_Cat002_080Reapers.pcc",      "stream", "env_cat002_reaper_gunships_wav",             None),
     ("servos.wav",      "BioD_Cat002_080Reapers.pcc",      "stream", "env_cat002_reaper_walk_servos_wav",          None),
+    # Harbinger's own, from the final run to the beam. The laser is an attack plus two tracks that play
+    # together. Its voice event picks one clip at random: these growls, or the London horns above.
+    ("har_laser_attack.wav", "BioP_End001.pcc", "event", "Play_env_end001_harbinger_laser_attack", 255968132),
+    ("har_laser_a.wav", "BioP_End001.pcc",         "event",  "Play_env_end001_harbinger_laser",              48630944),
+    ("har_laser_b.wav", "BioP_End001.pcc",         "event",  "Play_env_end001_harbinger_laser",              98318085),
+    ("har_vox_1.wav",   "BioP_End001.pcc",         "event",  "Play_env_end001_harbinger_vox",                431180365),
+    ("har_vox_2.wav",   "BioP_End001.pcc",         "event",  "Play_env_end001_harbinger_vox",                220935111),
+    ("har_vox_3.wav",   "BioP_End001.pcc",         "event",  "Play_env_end001_harbinger_vox",                401619543),
+    ("har_vox_4.wav",   "BioP_End001.pcc",         "event",  "Play_env_end001_harbinger_vox",                568778536),
+    ("har_vox_5.wav",   "BioP_End001.pcc",         "event",  "Play_env_end001_harbinger_vox",                550004540),
+    ("har_vox_6.wav",   "BioP_End001.pcc",         "event",  "Play_env_end001_harbinger_vox",                244439588),
+    ("har_vox_7.wav",   "BioP_End001.pcc",         "event",  "Play_env_end001_harbinger_vox",                307973193),
 ]
 
 
