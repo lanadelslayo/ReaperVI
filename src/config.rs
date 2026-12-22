@@ -6,6 +6,8 @@ pub struct Config {
     pub hotkey_vk: i32,
     /// Spawns or despawns Harbinger (`hotkey_vk` is Sovereign's).
     pub hotkey_harbinger_vk: i32,
+    /// Spawns or despawns the Destroyer.
+    pub hotkey_destroyer_vk: i32,
     pub hover_clearance_m: f32,
     pub patrol_radius_m: f32,
     pub patrol_speed_mps: f32,
@@ -24,6 +26,10 @@ pub struct Config {
     /// With `beam_3d`: also draw the soft 2D crimson glow around the rods. It's an overlay, so
     /// it can't be hidden by foliage as exactly as the rods are.
     pub beam_2d_glow: bool,
+    /// The body parts are solid: vehicles, people and bullets hit them. Read when it spawns.
+    pub solid_body: bool,
+    /// Legs smash into buildings, feet land on low roofs, and it steers round towers.
+    pub buildings: bool,
 }
 
 impl Default for Config {
@@ -31,6 +37,7 @@ impl Default for Config {
         Self {
             hotkey_vk: 0x77, // F8
             hotkey_harbinger_vk: 0x72, // F3 (VODKA uses F5-F11)
+            hotkey_destroyer_vk: 0x70, // F1
             hover_clearance_m: 0.0,
             patrol_radius_m: 320.0,
             patrol_speed_mps: 2.4,
@@ -44,6 +51,8 @@ impl Default for Config {
             follow_player_district: true,
             beam_3d: true,
             beam_2d_glow: true,
+            solid_body: true,
+            buildings: true,
         }
     }
 }
@@ -85,6 +94,7 @@ pub fn load_or_create(dir: &Path) -> Config {
             match k {
                 "hotkey_vk" => if let Some(n) = parse_vk(v) { cfg.hotkey_vk = n; },
                 "hotkey_harbinger_vk" => if let Some(n) = parse_vk(v) { cfg.hotkey_harbinger_vk = n; },
+                "hotkey_destroyer_vk" => if let Some(n) = parse_vk(v) { cfg.hotkey_destroyer_vk = n; },
                 "hover_clearance_m" => if let Ok(n) = v.parse::<f32>() { cfg.hover_clearance_m = n.clamp(-15.0, 140.0); },
                 "patrol_radius_m" => if let Ok(n) = v.parse::<f32>() { cfg.patrol_radius_m = n.clamp(120.0, 800.0); },
                 "patrol_speed_mps" => if let Ok(n) = v.parse::<f32>() { cfg.patrol_speed_mps = n.clamp(0.6, 8.0); },
@@ -98,6 +108,8 @@ pub fn load_or_create(dir: &Path) -> Config {
                 "follow_player_district" => cfg.follow_player_district = v.eq_ignore_ascii_case("true") || v == "1",
                 "beam_3d" => cfg.beam_3d = v.eq_ignore_ascii_case("true") || v == "1",
                 "beam_2d_glow" => cfg.beam_2d_glow = v.eq_ignore_ascii_case("true") || v == "1",
+                "solid_body" => cfg.solid_body = v.eq_ignore_ascii_case("true") || v == "1",
+                "buildings" => cfg.buildings = v.eq_ignore_ascii_case("true") || v == "1",
                 _ => {}
             }
         }
@@ -120,6 +132,7 @@ fn save_to(path: &Path, c: &Config) {
         "# ReaperVI configuration\n\
 hotkey_vk = {:#x}\n\
 hotkey_harbinger_vk = {:#x}\n\
+hotkey_destroyer_vk = {:#x}\n\
 hover_clearance_m = {:.1}\n\
 patrol_radius_m = {:.1}\n\
 patrol_speed_mps = {:.1}\n\
@@ -132,9 +145,12 @@ show_hud = {}\n\
 audio_volume = {:.2}\n\
 follow_player_district = {}\n\
 beam_3d = {}\n\
-beam_2d_glow = {}\n",
+beam_2d_glow = {}\n\
+solid_body = {}\n\
+buildings = {}\n",
         c.hotkey_vk,
         c.hotkey_harbinger_vk,
+        c.hotkey_destroyer_vk,
         c.hover_clearance_m,
         c.patrol_radius_m,
         c.patrol_speed_mps,
@@ -148,6 +164,8 @@ beam_2d_glow = {}\n",
         c.follow_player_district,
         c.beam_3d,
         c.beam_2d_glow,
+        c.solid_body,
+        c.buildings,
     );
     let _ = std::fs::write(path, content);
 }

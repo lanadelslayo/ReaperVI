@@ -44,6 +44,12 @@
       "size": "1024x1024",
       "format": "BC1_UNORM_SRGB"
     },
+    "beam_me3": {
+      "name": "reaper_beam_me3_45019",
+      "key": "0xFFFEC5449B498B01",
+      "size": "1024x1024",
+      "format": "BC1_UNORM_SRGB"
+    },
     "har_eye": {
       "name": "reaper_har_eye_amber_2719",
       "key": "0xFFFAC27C22681BCD",
@@ -619,7 +625,7 @@
     "reaper_har_beam": {
       "name": "reaper_har_beam",
       "mm3_64": "0xFA6E86FBAE5519BC",
-      "verts": 80,
+      "verts": 85,
       "tris": 128,
       "lo": [
         -2.1,

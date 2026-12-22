@@ -1,5 +1,5 @@
 //! Mass Effect 3 Vancouver-style Reaper patrolling hazard, one state machine per Reaper class
-//! (`model::CLASSES`: Sovereign, Harbinger). Both can be out at once.
+//! (`model::CLASSES`: Sovereign, Harbinger, Destroyer). All can be out at once.
 //! - BioWare's real `SOV_Idle` & `SOV_Walk` animations + "Take Earth Back" `LandingDescend`.
 //! - Foot-anchored 3D 2-bone IK step-turning (ZERO turntable axis spin!).
 //! - Projectors that charge and fire independently while the Reaper keeps walking. Each has its own
@@ -10,7 +10,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use crate::anim::{self, BIOWARE_BASE_WALK_SPEED_320, Pose14};
+use crate::buildings::{self, Buildings};
+use crate::anim::{self, Pose};
 use crate::config::{self, Config};
 use crate::log;
 use crate::natives::{self, Entity};
@@ -109,6 +110,8 @@ pub struct BeamStream2D {
     pub glow: f32,      // 0..1 (charge, fire, afterburn)
     pub firing: bool,
     pub prelock: f32,   // 0..1 faint targeting lock during late charge
+    /// 0..1 through the charge-up (0 when not charging): drives ME3's charge glow and crackle.
+    pub charge: f32,
     pub hit_visible: bool,
     pub hit_sx: f32,
     pub hit_sy: f32,
@@ -145,6 +148,7 @@ impl Default for BeamStream2D {
             glow: 0.0,
             firing: false,
             prelock: 0.0,
+            charge: 0.0,
             hit_visible: false,
             hit_sx: 0.0,
             hit_sy: 0.0,
@@ -174,6 +178,10 @@ pub struct VisualFxData {
     /// The beam is drawn as 3D rods: the overlay draws glow only (no 2D core), or nothing.
     pub rods_3d: bool,
     pub glow_2d: bool,
+    /// Firing muzzles get the ME3 bloom and streak (see `ReaperClass::muzzle_flare`).
+    pub muzzle_flare: bool,
+    /// Beam rod radius (m), for the overlay's glow and aura round the rods.
+    pub beam_r_m: f32,
 }
 
 impl Default for VisualFxData {
@@ -186,6 +194,8 @@ impl Default for VisualFxData {
             arcs: [LightningArc2D::default(); MAX_LIGHTNING_ARCS],
             rods_3d: false,
             glow_2d: true,
+            muzzle_flare: false,
+            beam_r_m: 1.0,
         }
     }
 }
@@ -257,6 +267,27 @@ struct Controller {
     foot_pin_active: [bool; 5],
     foot_pin_weight: [f32; 5],
 
+    /// Gliding approach (`glide_landing`): horizontal distance left to touchdown, the body centre's
+    /// height above its standing height, the current speed, the touchdown spot and the pivot (the
+    /// body's local position in idle, which the pitch turns about).
+    glide_d: f32,
+    glide_h: f32,
+    glide_v: f32,
+    glide_touch: [f32; 2],
+    glide_pivot: [f32; 3],
+    /// Its standing foot tips (idle frame 0, Reaper-local), so a nose-up pitch can be met by lifting
+    /// the body until the lowest foot is no lower than when level.
+    glide_tips: [[f32; 3]; 5],
+    /// Its front feet have touched down after the derotation.
+    glide_front_done: bool,
+    /// Catch-up steps: progress 0..1 per foot (-1 when not stepping) and where each began; how many
+    /// were taken and how long feet were dragged at their slack since the last report.
+    foot_step_p: [f32; 5],
+    foot_step_from: [[f32; 2]; 5],
+    catchup_count: u32,
+    drag_t: f32,
+    step_log_t: f32,
+
     /// Atmospheric entry & landing red lightning timer/state
     entry_lightning_cd: f32,
     entry_bolt_seed: u32,
@@ -271,6 +302,14 @@ struct Controller {
     /// Each projector's turn about its pivot, Reaper-local (identity = rest).
     proj_aim: Aim,
     servo_cooldown_t: f32,
+    /// Time in the class's fire clip (`CB_Fire`) and how much of it shows.
+    fire_anim_t: f32,
+    fire_anim_w: f32,
+    /// How far the face plates are open (0 shut, 1 open): Destroyer, while a projector charges and fires.
+    plates_open: f32,
+    /// How much the "hemmed in by towers" slow-down applies (0..1).
+    boxed_w: f32,
+    roof_log_t: f32,
     /// One per projector of the class. Each has its own cone, target and timing.
     guns: Vec<Projector>,
     gun_seed: u32,
@@ -286,6 +325,7 @@ struct Controller {
     nearby_logged: bool,
     /// Sovereign's leg segments in world space this frame, `(a, b, radius_m)`, for beam/leg tests.
     leg_caps: Vec<([f32; 3], [f32; 3], f32)>,
+    buildings: Buildings,
     legs_valid: bool,
     /// Shots refused or cut short because a leg was in the way (logged every 10th).
     leg_blocks: u32,
@@ -338,6 +378,18 @@ fn new_controller(host: HostPtr, class: &'static ReaperClass) -> Controller {
         foot_pin_xy: [[0.0; 2]; 5],
         foot_pin_active: [false; 5],
         foot_pin_weight: [0.0; 5],
+        glide_d: 0.0,
+        glide_h: 0.0,
+        glide_v: 0.0,
+        glide_touch: [0.0; 2],
+        glide_pivot: [0.0; 3],
+        glide_tips: [[0.0; 3]; 5],
+        glide_front_done: false,
+        foot_step_p: [-1.0; 5],
+        foot_step_from: [[0.0; 2]; 5],
+        catchup_count: 0,
+        drag_t: 0.0,
+        step_log_t: 30.0,
         entry_lightning_cd: 0.0,
         entry_bolt_seed: 1,
         touchdown_flash_t: 0.0,
@@ -346,6 +398,11 @@ fn new_controller(host: HostPtr, class: &'static ReaperClass) -> Controller {
         landing_horn_done: false,
         proj_aim: [[0.0, 0.0, 0.0, 1.0]; MAX_GUNS],
         servo_cooldown_t: 2.0,
+        fire_anim_t: 0.0,
+        fire_anim_w: 0.0,
+        plates_open: 0.0,
+        boxed_w: 0.0,
+        roof_log_t: 0.0,
         guns: Projector::all_of(class),
         gun_seed: 0x5EED_1234,
         force_fire: false,
@@ -358,6 +415,7 @@ fn new_controller(host: HostPtr, class: &'static ReaperClass) -> Controller {
         hunt_retry_t: 0.0,
         nearby_logged: false,
         leg_caps: vec![([0.0; 3], [0.0; 3], 0.0); class.model.leg_capsules.len()],
+        buildings: Buildings::new(class.model.leg_capsules.len()),
         legs_valid: false,
         leg_blocks: 0,
         leg_skip_logged: false,
@@ -466,15 +524,76 @@ fn hash_unit(x: u32) -> f32 {
 }
 
 // --- Independent twin projectors -------------------------------------------------------------
-const CHARGE_S: f32 = 2.8;
-const FIRE_S: f32 = 4.8;
 /// Half-width of each projector's cone (its centre is the class's `cone_bias`).
 const CONE_HALF_RAD: f32 = 0.24; // +-14 deg
-const RANGE_MAX_320: f32 = 380.0;
 /// Lateral distance the beam sweeps across its target (each side of it).
 const SWEEP_HALF_320: f32 = 22.0;
 /// Two Reapers keep at least this far apart, x the sum of their scales.
 const CLEARANCE_320: f32 = 170.0;
+
+// The Destroyer's gliding approach (`ReaperClass::glide_landing`; m and m/s at 320 m). Its body centre
+// runs GLIDE_DIST along its heading while dropping GLIDE_ALT on
+// h = GLIDE_ALT x ((1 - GLIDE_FINAL_SHARE) frac^GLIDE_POW + GLIDE_FINAL_SHARE frac) (frac = share of
+// the run left): 24 degrees at entry, still 7 degrees at touchdown, so it comes down onto its feet
+// instead of skimming the ground (the path used to flatten to level, and it looked as if it slid in,
+// 2026-12-22). Tuned offline (scratch `desglide\tune2.py`, `gear.py`), at 160 m: 13.5 s in all; nose
+// 41 degrees down until 125 m up; it flares to +19.5 degrees over 3 s (at most 30 degrees/s) while
+// braking from 80 m/s; the legs unfold from 27 m up (70 m until 2026-12-22); its hind feet touch down first, like an
+// airliner's main gear, at 14 m/s and 1.7 m/s sink, 12 degrees nose-up, with its front feet 13-17 m up.
+const GLIDE_DIST_320: f32 = 1400.0;
+const GLIDE_ALT_320: f32 = 520.0;
+const GLIDE_POW: f32 = 1.2;
+const GLIDE_FINAL_SHARE: f32 = 0.33;
+const GLIDE_V_CRUISE_320: f32 = 160.0;
+const GLIDE_V_TOUCH_320: f32 = 28.0;
+/// It brakes over the last 40% of the run.
+const GLIDE_BRAKE_FRAC: f32 = 0.40;
+/// The legs unfold over the last 15% of the run: from 27 m up and 4.9 s out, three-quarters done 2.1 s
+/// before its hind feet touch (it was 36%: from 76 m up and 7.7 s out, three-quarters done 4.5 s
+/// before, and the user found it hung in its landing pose too long, 2026-12-22).
+const GLIDE_UNFOLD_FRAC: f32 = 0.15;
+/// It pitches from the dive up to the flare between these shares of the run left...
+const GLIDE_FLARE_FROM: f32 = 0.55;
+const GLIDE_FLARE_TO: f32 = 0.22;
+/// ...and eases from the flare to the touchdown pitch over the last 12%.
+const GLIDE_SETTLE_FRAC: f32 = 0.12;
+/// Nose this much further down than the flight path while folded.
+const GLIDE_DIVE_RAD: f32 = 0.30;
+/// Nose-up at the flare, so the unfolding legs swing forward into the direction of travel.
+const GLIDE_FLARE_RAD: f32 = 0.34;
+/// Nose-up when its hind feet touch down (12 degrees).
+const GLIDE_TOUCH_RAD: f32 = 0.21;
+/// Then its nose comes down under its weight, pitch = GLIDE_TOUCH_RAD x (1 - (t/GLIDE_DEROT_S)^2), while
+/// its body carries on over its planted hind feet, until its front feet touch down.
+const GLIDE_DEROT_S: f32 = 1.1;
+// The gliding lander's brace (`LandedBrace`), as functions of the time t since its hind feet touched
+// down, so its weight shows. Its hind legs give a little (HIND_CROUCH, deepest at HIND_CROUCH_T); when
+// its front feet come down (t = GLIDE_DEROT_S) its legs take the load in a crouch of depth
+// BRACE_CROUCH x (u/T)^2 e^(2(1 - u/T)) (u = time since then; deepest at T, back up by about 2.5 s), the
+// nose dips past level once on a damped spring (its downward swing carried on), and a small roll
+// wobble dies away. All along, the body slides on over its pinned feet by v0 / BRACE_SLIDE_DECAY.
+// Tuned offline 2026-12-22 (scratch `desglide\gear.py`): hind knees give 3 m, the crouch is 8 m, the
+// nose dips 4 degrees below level, it slides 10.7 m.
+const HIND_CROUCH_320: f32 = 6.0;
+const HIND_CROUCH_T: f32 = 0.45;
+const BRACE_CROUCH_320: f32 = 16.0;
+const BRACE_CROUCH_T: f32 = 0.6;
+const BRACE_PITCH_W: f32 = 3.2;
+const BRACE_PITCH_ZETA: f32 = 0.45;
+const BRACE_ROLL_RAD: f32 = 0.025;
+const BRACE_SLIDE_DECAY: f32 = 1.3;
+/// How long the brace lasts after its front feet are down.
+const BRACE_AFTER_S: f32 = 2.6;
+
+// Catch-up steps (`ReaperClass::catchup_steps`): a planted foot whose pin lags more than CATCHUP_START of
+// its slack behind its animated spot (the body turned or walked on over it) lifts CATCHUP_LIFT (m at
+// 320 m) and swings to its spot, CATCHUP_LEAD of the lag past it, over CATCHUP_STEP_S. One foot at a
+// time, or two diagonal ones, so it always stands on the other two. 0.75 of the Destroyer's 13 m slack
+// is 9.75 m, beyond the 9.4 m its own walk slips at worst, so walking straight takes none.
+const CATCHUP_START: f32 = 0.75;
+const CATCHUP_STEP_S: f32 = 0.75;
+const CATCHUP_LIFT_320: f32 = 14.0;
+const CATCHUP_LEAD: f32 = 0.35;
 /// Seconds between one projector's impact explosions.
 const EXPLOSION_STEP_S: f32 = 0.11;
 
@@ -500,6 +619,9 @@ struct Projector {
     cone_bias: f32,
     state: GunState,
     t: f32,
+    /// Seconds it charges, then fires (the class's).
+    charge_s: f32,
+    fire_s: f32,
     cooldown_t: f32,
     kind: TargetKind,
     target: Entity,
@@ -521,15 +643,18 @@ struct Projector {
 
 impl Projector {
     fn all_of(class: &ReaperClass) -> Vec<Self> {
-        class.gun_names.iter().zip(class.cone_bias).map(|(n, b)| Self::new(n, *b, class.scale())).collect()
+        class.gun_names.iter().zip(class.cone_bias).map(|(n, b)| Self::new(n, *b, class)).collect()
     }
 
-    fn new(name: &'static str, cone_bias: f32, s: f32) -> Self {
+    fn new(name: &'static str, cone_bias: f32, class: &ReaperClass) -> Self {
+        let s = class.scale();
         Self {
             name,
             cone_bias,
             state: GunState::Ready,
             t: 0.0,
+            charge_s: class.charge_s,
+            fire_s: class.fire_s,
             cooldown_t: 16.0,
             kind: TargetKind::Ground,
             target: [0, 0],
@@ -549,14 +674,14 @@ impl Projector {
     fn glow(&self) -> f32 {
         match self.state {
             GunState::Ready => self.afterburn,
-            GunState::Charging => (0.25 + 0.75 * smoothstep(self.t / CHARGE_S)).clamp(0.0, 1.0),
+            GunState::Charging => (0.25 + 0.75 * smoothstep(self.t / self.charge_s)).clamp(0.0, 1.0),
             GunState::Firing => 1.0,
         }
     }
 
     fn prelock(&self) -> f32 {
         if self.state == GunState::Charging {
-            ((self.t / CHARGE_S - 0.62) / 0.38).clamp(0.0, 1.0)
+            ((self.t / self.charge_s - 0.62) / 0.38).clamp(0.0, 1.0)
         } else {
             0.0
         }
@@ -587,6 +712,95 @@ impl Controller {
         self.foot_pin_weight = [0.0; 5];
         self.snapshot = HudSnapshot::default();
         log::info(&format!("reaper: {} despawned cleanly", self.class.tag));
+    }
+
+    /// Share of the gliding approach's unfold done (0 until the last GLIDE_UNFOLD_FRAC of the run).
+    fn glide_unfold_t(&self) -> f32 {
+        let frac = (self.glide_d / (GLIDE_DIST_320 * self.s)).clamp(0.0, 1.0);
+        smoothstep(1.0 - frac / GLIDE_UNFOLD_FRAC)
+    }
+
+    /// Puts the gliding Reaper on its approach path `glide_d` short of touchdown: its body centre
+    /// (`glide_pivot`) goes back along the heading and up by `glide_h`; it dives nose-down beyond the
+    /// path, flares nose-up as it brakes (just before its legs unfold), and is still nose-up at
+    /// touchdown; the ground origin follows from the pivot.
+    fn glide_place(&mut self, ground_z: f32) {
+        let frac = (self.glide_d / (GLIDE_DIST_320 * self.s)).clamp(0.0, 1.0);
+        let m = GLIDE_FINAL_SHARE;
+        self.glide_h = GLIDE_ALT_320 * self.s * ((1.0 - m) * frac.powf(GLIDE_POW) + m * frac);
+        // dh/dd along the path (scale-free); GLIDE_ALT / GLIDE_DIST x m at touchdown (7 degrees)
+        let curve = if frac > 0.0 { (1.0 - m) * GLIDE_POW * frac.powf(GLIDE_POW - 1.0) } else { 0.0 };
+        let slope = GLIDE_ALT_320 / GLIDE_DIST_320 * (curve + m);
+        let flare = smoothstep((GLIDE_FLARE_FROM - frac) / (GLIDE_FLARE_FROM - GLIDE_FLARE_TO));
+        let settle = smoothstep((GLIDE_SETTLE_FRAC - frac) / GLIDE_SETTLE_FRAC);
+        let dive = -(slope.atan() + GLIDE_DIVE_RAD);
+        let pitch = lerp(lerp(dive, GLIDE_FLARE_RAD, flare), GLIDE_TOUCH_RAD, settle);
+        let (d, h, w) = (self.glide_d, self.glide_h, self.glide_unfold_t());
+        self.glide_put(ground_z, d, h, [pitch, 0.0], w);
+    }
+
+    /// The brace after a gliding touchdown, `t` s after its hind feet touched (see GLIDE_DEROT_S and
+    /// the HIND_*/BRACE_* constants): derotation onto its front feet, then crouch, nose dip and wobble,
+    /// sliding on over its pinned feet all along.
+    fn glide_brace(&mut self, ground_z: f32, t: f32) {
+        // Rises from 0 to 1 at x = 1 and dies away: x^2 e^(2(1 - x))
+        let bump = |x: f32| if x > 0.0 { x * x * (2.0 * (1.0 - x)).exp() } else { 0.0 };
+        let td = GLIDE_DEROT_S;
+        let u = t - td;
+        let mut crouch = HIND_CROUCH_320 * self.s * bump(t / HIND_CROUCH_T);
+        let (pitch, roll);
+        if u < 0.0 {
+            pitch = GLIDE_TOUCH_RAD * (1.0 - (t / td) * (t / td));
+            roll = 0.0;
+        } else {
+            // The nose comes down at 2 x GLIDE_TOUCH_RAD / td and springs back from below level
+            let (w, z) = (BRACE_PITCH_W, BRACE_PITCH_ZETA);
+            let wd = w * (1.0 - z * z).sqrt();
+            let w0 = -2.0 * GLIDE_TOUCH_RAD / td;
+            pitch = w0 / wd * (-z * w * u).exp() * (wd * u).sin();
+            let roll_sign = if (self.glide_touch[0] + self.glide_touch[1]).rem_euclid(2.0) < 1.0 { 1.0 } else { -1.0 };
+            roll = roll_sign * BRACE_ROLL_RAD * (-u / 0.9).exp() * (4.5 * u).sin();
+            crouch += BRACE_CROUCH_320 * self.s * bump(u / BRACE_CROUCH_T);
+        }
+        let slide = self.glide_v / BRACE_SLIDE_DECAY * (1.0 - (-BRACE_SLIDE_DECAY * t).exp());
+        self.glide_put(ground_z, -slide, -crouch, [pitch, roll], 1.0);
+    }
+
+    /// A catch-up step may start on foot `k` if no other foot is stepping, or only its diagonal
+    /// partner (FL with BR, FR with BL), so it always stands on two feet at least.
+    fn may_start_step(&self, k: usize, legs: &[usize]) -> bool {
+        let partner = match k {
+            1 => 4,
+            4 => 1,
+            2 => 3,
+            3 => 2,
+            _ => usize::MAX,
+        };
+        legs.iter().all(|&j| j == k || j == partner || self.foot_step_p[j] < 0.0)
+            && (partner == usize::MAX || self.foot_step_p[partner] < 0.0 || legs.iter().filter(|&&j| self.foot_step_p[j] >= 0.0).count() < 2)
+    }
+
+    /// Places the gliding Reaper's body centre `d` short of the touchdown spot (past it when negative)
+    /// and `h` above its standing height, turned by `pitch_roll` about that centre and lifted so its
+    /// hind (or front) feet, `lift_w` of the way unfolded, don't end up below the ground.
+    fn glide_put(&mut self, ground_z: f32, d: f32, h: f32, pitch_roll: [f32; 2], lift_w: f32) {
+        let pitch = pitch_roll[0];
+        self.world_pitch_roll = pitch_roll;
+        let c = self.glide_pivot;
+        // Pitching about the body centre drops the feet on one side (the hind feet when nose-up); lift
+        // the body by the most any unfolded foot drops, so they don't land below the ground
+        let (sp, cp) = pitch.sin_cos();
+        let mut drop = 0.0f32;
+        for &k in self.class.legs {
+            let (ry, rz) = (self.glide_tips[k][1] - c[1], self.glide_tips[k][2] - c[2]);
+            drop = drop.max(rz - (ry * sp + rz * cp));
+        }
+        let lift = drop * lift_w;
+        let c_touch = ReaperRig::reaper_local_to_world([self.glide_touch[0], self.glide_touch[1], ground_z], self.world_yaw, [0.0, 0.0], c);
+        let fwd = [-self.world_yaw.sin(), self.world_yaw.cos()];
+        let centre = [c_touch[0] - fwd[0] * d, c_touch[1] - fwd[1] * d, c_touch[2] + h + lift];
+        let off = ReaperRig::reaper_local_to_world([0.0; 3], self.world_yaw, self.world_pitch_roll, c);
+        self.world_pos = [centre[0] - off[0], centre[1] - off[1], centre[2] - off[2]];
     }
 
     fn start_spawn(&mut self, ped_pos: [f32; 3], ped_hdg: f32, cfg: &Config, static_mode: bool) {
@@ -625,6 +839,26 @@ impl Controller {
         let to_player_yaw = (-(ped_pos[0] - gx)).atan2(ped_pos[1] - gy);
         self.world_yaw = wrap_angle(to_player_yaw + 0.16);
         self.world_pitch_roll = [0.0, 0.0];
+        self.glide_d = 0.0;
+        self.glide_h = 0.0;
+        self.glide_v = 0.0;
+        self.glide_front_done = false;
+        self.foot_step_p = [-1.0; 5];
+        self.catchup_count = 0;
+        self.drag_t = 0.0;
+        self.step_log_t = 30.0;
+        if self.class.glide_landing && !static_mode {
+            // Comes in along its heading from GLIDE_DIST behind the touchdown spot (from beyond it, as
+            // the player sees it) and lands there facing the player
+            self.glide_touch = [gx, gy];
+            let bank = (self.class.anims)();
+            let stand = bank.sample_idle(0.0, self.s);
+            self.glide_pivot = stand[0].pos;
+            self.glide_tips = bank.foot_tips_local(&stand, self.s);
+            self.glide_d = GLIDE_DIST_320 * self.s;
+            self.glide_v = GLIDE_V_CRUISE_320 * self.s;
+            self.glide_place(gz + cfg.hover_clearance_m);
+        }
         self.patrol_orbit_sign = 1.0;
         self.idle_t = 0.0;
         self.walk_t = 0.0;
@@ -649,6 +883,9 @@ impl Controller {
         self.horn_cooldown_t = 16.0;
         self.landing_horn_done = false;
         self.servo_cooldown_t = 2.0;
+        self.fire_anim_t = 0.0;
+        self.fire_anim_w = 0.0;
+        self.plates_open = 0.0;
 
         if cfg.storm_weather && !static_mode {
             natives::set_storm_weather(self.host, true);
@@ -687,7 +924,7 @@ impl Controller {
         let dx = p[0] - origin[0];
         let dy = p[1] - origin[1];
         let dist = (dx * dx + dy * dy).sqrt();
-        if !(self.class.range_min_320 * self.s..=RANGE_MAX_320 * self.s).contains(&dist) {
+        if !(self.class.range_min_320 * self.s..=self.class.range_max_320 * self.s).contains(&dist) {
             return None;
         }
         let rel = wrap_angle((-dx).atan2(dy) - self.cone_yaw(idx));
@@ -697,7 +934,7 @@ impl Controller {
     /// Updates the world-space leg capsules from this frame's final (post-IK) pose. The capsules
     /// are fitted to the leg meshes by the asset builder (`parts_gen::LEG_CAPSULES`, 4 per leg
     /// part following its arch), in each part's bone frame.
-    fn update_leg_caps(&mut self, pose: &Pose14) {
+    fn update_leg_caps(&mut self, pose: &Pose) {
         for (k, c) in self.class.model.leg_capsules.iter().enumerate() {
             let bone = pose[c.pose_idx];
             let to_local = |p: [f32; 3]| {
@@ -847,11 +1084,82 @@ impl Controller {
         None
     }
 
+    /// Plays the class's fire clip on the head while a projector charges and fires: the head lunges
+    /// to its firing pose as the charge completes, holds it through the burst, then pulls back.
+    /// Only the head's motion relative to the body is used, so it rides on the walk or idle. The
+    /// head's own parts (Destroyer: mouth claws, face plates) are carried along: the claws blend to
+    /// the fire clip's motion, and the face plates swing open from the bank's open clip early in the
+    /// charge, so the projector is bare before the beam fires, and close after the burst.
+    fn graft_fire_head(&mut self, dt: f32, pose: &mut Pose, bank: &anim::AnimBank) {
+        /// The bank's head and body slots (Destroyer: Head, Pelvis).
+        const HEAD: usize = 1;
+        const BODY: usize = 0;
+        /// Face plates: seconds to swing fully open (well inside the 1.4 s charge) and to close.
+        const PLATES_OPEN_S: f32 = 0.8;
+        const PLATES_CLOSE_S: f32 = 1.6;
+        let clip = bank.fire_duration_s();
+        if clip <= 0.0 {
+            return;
+        }
+        // CB_Fire reaches its firing pose at frame 40 of 65 (30 fps)
+        let peak = clip * 40.0 / 65.0;
+        let charging = self.guns.iter().find(|g| g.state == GunState::Charging).map(|g| g.t / g.charge_s);
+        let firing = self.guns.iter().any(|g| g.state == GunState::Firing);
+        if firing {
+            self.fire_anim_t = peak;
+        } else if let Some(p) = charging {
+            self.fire_anim_t = p.clamp(0.0, 1.0) * peak;
+        } else if self.fire_anim_t > 0.0 {
+            self.fire_anim_t += dt;
+            if self.fire_anim_t >= clip {
+                self.fire_anim_t = 0.0;
+            }
+        }
+        let want = if firing || charging.is_some() || self.fire_anim_t > 0.0 { 1.0 } else { 0.0 };
+        self.fire_anim_w = lerp(self.fire_anim_w, want, (dt * 4.0).min(1.0));
+        self.plates_open = if firing || charging.is_some() {
+            (self.plates_open + dt / PLATES_OPEN_S).min(1.0)
+        } else {
+            (self.plates_open - dt / PLATES_CLOSE_S).max(0.0)
+        };
+        let graft = self.fire_anim_w >= 0.01;
+        if !graft && self.plates_open <= 0.0 {
+            return;
+        }
+        let fire = if graft { bank.sample_fire(self.fire_anim_t, self.s) } else { None };
+        let open = if self.plates_open > 0.0 { bank.sample_open(smoothstep(self.plates_open), self.s) } else { None };
+
+        // The head's parts relative to the head, before it moves
+        let mut kids = [anim::PartTransform::default(); anim::POSE_SLOTS];
+        for &k in &bank.head_kids {
+            let mut r = pose[HEAD].relative(&pose[k]);
+            if let Some(f) = &fire {
+                r = r.lerp(&f[HEAD].relative(&f[k]), self.fire_anim_w);
+            }
+            kids[k] = r;
+        }
+        if let Some(o) = &open {
+            for &k in &bank.plates {
+                kids[k] = o[HEAD].relative(&o[k]);
+            }
+        }
+
+        if let Some(f) = &fire {
+            let w = self.fire_anim_w;
+            let r = pose[BODY].relative(&pose[HEAD]).lerp(&f[BODY].relative(&f[HEAD]), w);
+            pose[HEAD] = pose[BODY].compose(&r);
+        }
+        let head = pose[HEAD];
+        for &k in &bank.head_kids {
+            pose[k] = head.compose(&kids[k]);
+        }
+    }
+
     /// Turns each projector arm so its barrel points from the muzzle at what its gun is aiming at
     /// (the charge point, then the moving hit point), up to `PROJ_MAX_AIM_RAD` from rest; back to
     /// rest when it's idle. Uses last frame's gun state, so the arm trails the beam by a frame.
     /// The muzzle sits off the pivot, so the turn is refined over 3 passes from the muzzle.
-    fn update_proj_aim(&mut self, dt: f32, pose: &Pose14) {
+    fn update_proj_aim(&mut self, dt: f32, pose: &Pose) {
         let world_q = anim::quat_from_zxy(self.world_pitch_roll[0], self.world_pitch_roll[1], self.world_yaw);
         let inv_q = [-world_q[0], -world_q[1], -world_q[2], world_q[3]];
         for (side, mount) in self.class.model.guns.iter().enumerate() {
@@ -1082,6 +1390,36 @@ impl Controller {
         Some(wrap_angle(bearing + if off >= 0.0 { 1.6 } else { -1.6 }))
     }
 
+    /// A heading round the towers between this Reaper and `goal_yaw`, if any stand in the way.
+    fn tower_detour(&mut self, dt: f32, cfg: &Config, goal_yaw: f32) -> Option<f32> {
+        if !cfg.buildings {
+            return None;
+        }
+        let target = if self.hunt_active { Self::horiz_dist(self.world_pos, self.hunt_pos) } else { f32::MAX };
+        self.buildings.steer(self.host, dt, self.world_pos, goal_yaw, self.s, self.ground_z, self.class.tower_z_320 * self.s, target)
+    }
+
+    /// Blast, crash sound and shake where a leg goes into a building.
+    fn smash_buildings(&mut self, dt: f32, ped_pos: [f32; 3], cfg: &Config) {
+        let Some(hit) = self.buildings.leg_impact(self.host, dt, &self.leg_caps, self.ground_z, self.class.step_on_320 * self.s) else { return };
+        let d = dist3(hit.pos, ped_pos);
+        // 40 = tank shell, 58 = breaching charge: masonry blasts rather than fireballs
+        let (kind, scale) = if hit.first { (40, 2.6) } else { (58, 1.5) };
+        natives::add_explosion(self.host, hit.pos, kind, scale, 0.0);
+        let vol = if hit.first { 0.8 } else { 0.4 };
+        emit_audio(self.host, "stomp", hit.pos, 160.0, 1500.0, cfg.audio_volume * vol);
+        let reach = 300.0 * self.s;
+        if d < reach {
+            natives::shake_gameplay_cam(self.host, (1.0 - d / reach) * if hit.first { 0.9 } else { 0.4 });
+        }
+        if hit.first {
+            log::info(&format!(
+                "reaper: {} leg hit a building at ({:.0},{:.0},{:.0}), {:.0} m from the player",
+                self.class.tag, hit.pos[0], hit.pos[1], hit.pos[2], d
+            ));
+        }
+    }
+
     /// Keeps the hunt target's position current and drops it when gone, too far or committed long enough.
     fn update_hunt(&mut self, dt: f32, ped: Entity, ped_pos: [f32; 3], cfg: &Config) {
         self.hunt_t += dt;
@@ -1147,7 +1485,7 @@ impl Controller {
                 GunState::Charging => {
                     self.track_target(idx, origin);
                     let g = self.guns[idx];
-                    let progress = (g.t / CHARGE_S).clamp(0.0, 1.0);
+                    let progress = (g.t / g.charge_s).clamp(0.0, 1.0);
                     let pulse = 0.85 + 0.15 * (g.t * 24.0).sin();
                     natives::draw_light(self.host, origin, 255, 28, 36, 220.0, (420.0 + 1850.0 * progress) * pulse);
                     let pre = g.prelock();
@@ -1163,7 +1501,7 @@ impl Controller {
                     if dist3(origin, ped_pos) < 520.0 * self.s && progress > 0.45 {
                         natives::shake_gameplay_cam(self.host, (progress - 0.45) * 0.35);
                     }
-                    if g.t >= CHARGE_S && self.beam_blocked(origin, g.aim_center) {
+                    if g.t >= g.charge_s && self.beam_blocked(origin, g.aim_center) {
                         // The target moved behind a leg while charging: stand down instead of firing through it
                         let name = g.name;
                         let gm = &mut self.guns[idx];
@@ -1173,7 +1511,7 @@ impl Controller {
                         gm.cooldown_t = 0.75;
                         gm.target = [0, 0];
                         self.note_leg_block(&format!("{name} projector stands down"));
-                    } else if g.t >= CHARGE_S {
+                    } else if g.t >= g.charge_s {
                         let gm = &mut self.guns[idx];
                         gm.state = GunState::Firing;
                         gm.t = 0.0;
@@ -1182,6 +1520,12 @@ impl Controller {
                         gm.blocked_t = 0.0;
                         gm.last_clear_hit = gm.aim_center;
                         let first = gm.hit;
+                        let name = gm.name;
+                        let len = Self::horiz_dist(origin, first).hypot(first[2] - origin[2]);
+                        log::info(&format!(
+                            "reaper: {} {name} projector fires: muzzle ({:.1}, {:.1}, {:.1}) -> ({:.1}, {:.1}, {:.1}), {len:.0} m",
+                            self.class.tag, origin[0], origin[1], origin[2], first[0], first[1], first[2]
+                        ));
                         for clip in self.class.fire_clips {
                             emit_audio(self.host, clip, origin, 260.0, 2400.0, cfg.audio_volume);
                         }
@@ -1193,7 +1537,7 @@ impl Controller {
                 GunState::Firing => {
                     self.track_target(idx, origin);
                     let g = self.guns[idx];
-                    let progress = (g.t / FIRE_S).clamp(0.0, 1.0);
+                    let progress = (g.t / g.fire_s).clamp(0.0, 1.0);
                     let off = lerp(-g.sweep_half, g.sweep_half, progress);
                     let aim = [
                         g.aim_center[0] + g.sweep_axis[0] * off,
@@ -1261,7 +1605,7 @@ impl Controller {
                         }
                     }
 
-                    if g.t >= FIRE_S {
+                    if g.t >= g.fire_s {
                         let interval = cfg.beam_interval_s.max(4.0);
                         let jitter = 0.6 + 0.8 * self.next_rand();
                         let gm = &mut self.guns[idx];
@@ -1294,7 +1638,8 @@ impl Controller {
             lerp(cam[1], world_pt[1], frac),
             lerp(cam[2], world_pt[2], frac),
         ];
-        natives::probe_los(self.host, cam, end, [0, 0]).is_none()
+        // Own parts block too, except within 8 m x scale of the point (a projector's or eye's housing)
+        natives::sight_clear(self.host, cam, end, 8.0 * self.s)
     }
 
     /// Projects one jagged 3D lightning bolt from `a` to `b` with lateral 3D displacement `amp_m`
@@ -1415,13 +1760,29 @@ impl Controller {
         //    on-screen part is found, and an end that runs off-screen is extended to the screen edge
         //    along the projected line (a straight line projects to a straight line);
         //  - by occluders: world, peds, vehicles and Sovereign's own legs (`has_los`).
+        // Points behind the camera are dropped first: GET_SCREEN_COORD_FROM_WORLD_COORD can answer
+        // for them with a mirrored position, which drew a stray line pointing away from the real beam
+        // whenever the beam ran past the camera (seen 2026-12-22 with a camera in front of the Destroyer).
         // 17 cheap screen samples; LOS probes only on on-screen samples (every 2nd, odd ones inferred).
+        let cam_fwd = natives::get_final_rendered_cam_rot(self.host).map(|rot| {
+            let (pitch, yaw) = (rot[0], rot[2]);
+            [-yaw.sin() * pitch.cos(), yaw.cos() * pitch.cos(), pitch.sin()]
+        });
+        let host = self.host;
+        let to_screen = |p: [f32; 3]| -> Option<[f32; 2]> {
+            if let Some(f) = cam_fwd {
+                if (p[0] - cam[0]) * f[0] + (p[1] - cam[1]) * f[1] + (p[2] - cam[2]) * f[2] < 0.5 {
+                    return None;
+                }
+            }
+            natives::world_to_screen(host, p)
+        };
         const N: usize = 17;
         let step = 1.0 / ((N - 1) as f32);
         let at = |t: f32| [lerp(proj[0], hit[0], t), lerp(proj[1], hit[1], t), lerp(proj[2], hit[2], t)];
         let mut scr: [Option<[f32; 2]>; N] = [None; N];
         for (k, v) in scr.iter_mut().enumerate() {
-            *v = natives::world_to_screen(self.host, at(k as f32 * step));
+            *v = to_screen(at(k as f32 * step));
         }
         let mut los = [false; N];
         for k in (0..N).step_by(2) {
@@ -1464,14 +1825,12 @@ impl Controller {
             spans.push(((t0, n0), (t1, n1)));
         }
         if spans.is_empty() {
-            if let Some(rot) = natives::get_final_rendered_cam_rot(self.host) {
+            if let Some(fwd) = cam_fwd {
                 // Camera close to the beam, looking across it: no sample landed on screen. Try the beam
                 // point nearest the camera's forward ray.
-                let (pitch, yaw) = (rot[0], rot[2]);
-                let fwd = [-yaw.sin() * pitch.cos(), yaw.cos() * pitch.cos(), pitch.sin()];
                 let far = [cam[0] + fwd[0] * 4000.0, cam[1] + fwd[1] * 4000.0, cam[2] + fwd[2] * 4000.0];
                 let (tc, _, _) = seg_seg_closest(proj, hit, cam, far);
-                if natives::world_to_screen(self.host, at(tc)).is_some() && self.has_los(cam, at(tc)) {
+                if to_screen(at(tc)).is_some() && self.has_los(cam, at(tc)) {
                     let n0 = if tc > 0.0 { Some(((tc - step).max(0.0), true)) } else { None };
                     let n1 = if tc < 1.0 { Some(((tc + step).min(1.0), true)) } else { None };
                     spans.push(((tc, n0), (tc, n1)));
@@ -1483,10 +1842,10 @@ impl Controller {
         let refine = |t_in: f32, n: Option<(f32, bool)>| -> (f32, bool) {
             let Some((t_out, off)) = n else { return (t_in, false) };
             let (mut lo, mut hi) = (t_in, t_out);
-            let steps = if off { 5 } else { 2 };
+            let steps = if off { 5 } else { 3 };
             for _ in 0..steps {
                 let mid = (lo + hi) * 0.5;
-                let ok = natives::world_to_screen(self.host, at(mid)).is_some()
+                let ok = to_screen(at(mid)).is_some()
                     && (off || self.has_los(cam, at(mid)));
                 if ok { lo = mid; } else { hi = mid; }
             }
@@ -1498,10 +1857,7 @@ impl Controller {
             let (t1, ext1) = refine(t1, n1);
             let p0 = at(t0);
             let p1 = at(t1);
-            let (Some(a_raw), Some(b_raw)) = (
-                natives::world_to_screen(self.host, p0),
-                natives::world_to_screen(self.host, p1),
-            ) else {
+            let (Some(a_raw), Some(b_raw)) = (to_screen(p0), to_screen(p1)) else {
                 continue;
             };
             let (mut a, mut b) = (a_raw, b_raw);
@@ -1550,10 +1906,12 @@ impl Controller {
         s
     }
 
-    fn build_visual_fx(&self, origins: [[f32; 3]; MAX_GUNS], pose: &Pose14, dt: f32) -> VisualFxData {
+    fn build_visual_fx(&self, origins: [[f32; 3]; MAX_GUNS], pose: &Pose, dt: f32) -> VisualFxData {
         let mut fx = VisualFxData {
             clock_t: self.clock_t,
             scale: self.s,
+            muzzle_flare: self.class.muzzle_flare,
+            beam_r_m: self.class.beam_r_320 * self.s,
             ..Default::default()
         };
         let cam = natives::get_gameplay_cam_coord(self.host).unwrap_or(self.world_pos);
@@ -1584,6 +1942,7 @@ impl Controller {
             s.glow = glow;
             s.firing = firing;
             s.prelock = prelock;
+            s.charge = if g.state == GunState::Charging { (g.t / g.charge_s).clamp(0.0, 1.0) } else { 0.0 };
             fx.beams[idx] = s;
         }
 
@@ -1667,7 +2026,7 @@ impl Controller {
             return;
         }
 
-        let hull_ready = self.rig.ensure_spawned(self.host, ped_pos, dt);
+        let hull_ready = self.rig.ensure_spawned(self.host, ped_pos, dt, cfg.solid_body);
         self.clock_t += dt;
         self.idle_t += dt;
         self.phase_t += dt;
@@ -1678,12 +2037,13 @@ impl Controller {
         self.stomp_audio_cd = (self.stomp_audio_cd - dt).max(0.0);
 
         let target_ground_z = self.ground_z + cfg.hover_clearance_m;
-        let mut pose: Pose14;
+        let mut pose: Pose;
 
         match self.phase {
             Phase::Inactive => return,
             Phase::Spawning => {
-                pose = if self.want_static { anim::sample_idle(0.0, self.s) } else { anim::sample_landing(self.s) };
+                let bank = (self.class.anims)();
+                pose = if self.want_static { bank.sample_idle(0.0, self.s) } else { bank.sample_landing(self.s) };
                 if hull_ready && (self.rig.all_ready() || self.phase_t > 8.0) {
                     if self.want_static {
                         self.phase = Phase::StaticPreview;
@@ -1704,7 +2064,44 @@ impl Controller {
             Phase::StaticPreview => {
                 self.world_pos[2] = target_ground_z;
                 self.world_pitch_roll = [0.0, 0.0];
-                pose = anim::sample_idle(self.idle_t, self.s);
+                pose = (self.class.anims)().sample_idle(self.idle_t, self.s);
+            }
+            Phase::OrbitDescend if self.class.glide_landing => {
+                let d_total = GLIDE_DIST_320 * self.s;
+                let frac = (self.glide_d / d_total).clamp(0.0, 1.0);
+                let (vt, vc) = (GLIDE_V_TOUCH_320 * self.s, GLIDE_V_CRUISE_320 * self.s);
+                self.glide_v = lerp(vt, vc, smoothstep(frac / GLIDE_BRAKE_FRAC));
+                self.glide_d = (self.glide_d - self.glide_v * dt).max(0.0);
+                self.glide_place(target_ground_z);
+
+                let unfold_t = self.glide_unfold_t();
+                let bank = (self.class.anims)();
+                let idle_pose = bank.sample_idle(self.idle_t, self.s);
+                // Head, mouth and claws keep their idle motion in flight; the legs ride the body
+                pose = match bank.sample_unfold_on(unfold_t, self.s, &idle_pose) {
+                    Some(unfold_pose) => {
+                        anim::blend_pose(&unfold_pose, &idle_pose, ((unfold_t - 0.92) / 0.08).clamp(0.0, 1.0))
+                    }
+                    None => anim::blend_pose(&bank.sample_landing(self.s), &idle_pose, unfold_t),
+                };
+                if !self.landing_horn_done && unfold_t > 0.0 {
+                    self.landing_horn_done = true;
+                    self.sound_horn("horn_land", ped_pos, &cfg, "landing");
+                }
+                if self.glide_d <= 0.3 {
+                    // Hind feet down (the front ones follow once it has derotated, in LandedBrace)
+                    self.glide_d = 0.0;
+                    self.glide_place(target_ground_z);
+                    self.phase = Phase::LandedBrace;
+                    self.phase_t = 0.0;
+                    self.glide_front_done = false;
+                    emit_audio(self.host, "stomp", self.world_pos, 240.0, 1800.0, cfg.audio_volume * 0.75);
+                    natives::shake_gameplay_cam(self.host, 0.9);
+                    log::info(&format!(
+                        "reaper: {} glided in, hind feet down at {:.0} m/s -> LandedBrace",
+                        self.class.tag, self.glide_v
+                    ));
+                }
             }
             Phase::OrbitDescend => {
                 let remaining = (self.world_pos[2] - target_ground_z).max(0.0);
@@ -1712,9 +2109,16 @@ impl Controller {
                 self.world_pos[2] = (self.world_pos[2] - descent_speed * dt).max(target_ground_z);
 
                 let unfold_t = smoothstep(1.0 - (remaining / (145.0 * self.s)).clamp(0.0, 1.0));
-                let landing_pose = anim::sample_landing(self.s);
-                let idle_pose = anim::sample_idle(self.idle_t, self.s);
-                pose = anim::blend_pose(&landing_pose, &idle_pose, unfold_t);
+                let bank = (self.class.anims)();
+                let idle_pose = bank.sample_idle(self.idle_t, self.s);
+                pose = match bank.sample_unfold(unfold_t, self.s) {
+                    // Destroyer: the legs unfold joint by joint from the flight fold (the clip ends on
+                    // idle frame 0), then ease into the live idle over the last 20%
+                    Some(unfold_pose) => {
+                        anim::blend_pose(&unfold_pose, &idle_pose, ((unfold_t - 0.8) / 0.2).clamp(0.0, 1.0))
+                    }
+                    None => anim::blend_pose(&bank.sample_landing(self.s), &idle_pose, unfold_t),
+                };
                 self.world_pitch_roll = [0.0, 0.0];
                 // The landing horn as the legs start to unfold
                 if !self.landing_horn_done && remaining <= 145.0 * self.s {
@@ -1734,10 +2138,24 @@ impl Controller {
                 }
             }
             Phase::LandedBrace => {
-                self.world_pos[2] = lerp(self.world_pos[2], target_ground_z + self.stomp_recoil, (dt * 3.5).min(1.0));
-                self.world_pitch_roll = [0.0, 0.0];
-                pose = anim::sample_idle(self.idle_t, self.s);
-                if self.phase_t >= 3.0 {
+                if self.class.glide_landing {
+                    // Derotation onto its front feet, then crouch, nose dip and wobble, sliding on over
+                    // its pinned feet (the legs take it)
+                    self.glide_brace(target_ground_z, self.phase_t);
+                    if !self.glide_front_done && self.phase_t >= GLIDE_DEROT_S {
+                        self.glide_front_done = true;
+                        emit_audio(self.host, "stomp", self.world_pos, 260.0, 2200.0, cfg.audio_volume);
+                        natives::shake_gameplay_cam(self.host, 1.6);
+                        natives::force_lightning_flash(self.host);
+                        log::info(&format!("reaper: {} front feet down", self.class.tag));
+                    }
+                } else {
+                    self.world_pos[2] = lerp(self.world_pos[2], target_ground_z + self.stomp_recoil, (dt * 3.5).min(1.0));
+                    self.world_pitch_roll = [0.0, 0.0];
+                }
+                pose = (self.class.anims)().sample_idle(self.idle_t, self.s);
+                let brace_s = if self.class.glide_landing { GLIDE_DEROT_S + BRACE_AFTER_S } else { 3.0 };
+                if self.phase_t >= brace_s {
                     self.phase = Phase::Patrol;
                     self.phase_t = 0.0;
                     self.walk_blend = 0.0;
@@ -1745,17 +2163,30 @@ impl Controller {
                 }
             }
             Phase::Patrol => {
-                let speed_scale = (cfg.patrol_speed_mps / BIOWARE_BASE_WALK_SPEED_320).clamp(0.5, 4.0);
-                self.walk_blend = lerp(self.walk_blend, 1.0, (dt * 0.65).min(1.0));
+                let bank = (self.class.anims)();
+                let speed_scale = match self.class.walk_rate {
+                    None => (cfg.patrol_speed_mps / bank.base_walk_320).clamp(0.5, 4.0),
+                    // Its own pace, scaled by patrol_speed_mps against the 2.4 m/s default
+                    Some(r) => (r * cfg.patrol_speed_mps / 2.4).clamp(0.25, 2.0),
+                };
+                // Hemmed in by towers on every heading: slow right down while it turns out of them
+                // (walk and ground speed scale together, so the feet stay pinned)
+                self.boxed_w = lerp(self.boxed_w, if self.buildings.boxed_in() { 1.0 } else { 0.0 }, (dt * 1.5).min(1.0));
+                let speed_scale = speed_scale * (1.0 - 0.65 * self.boxed_w);
+                // A class that halts to fire eases into its idle (walk and ground speed together, so its
+                // feet stay pinned) while a projector charges or fires, then walks on
+                let halt = self.class.halt_to_fire && self.guns.iter().any(|g| g.state != GunState::Ready);
+                let (walk_to, walk_rate) = if halt { (0.0, 1.6) } else { (1.0, 0.65) };
+                self.walk_blend = lerp(self.walk_blend, walk_to, (dt * walk_rate).min(1.0));
 
                 let prev_walk_t = self.walk_t;
                 self.walk_t += dt * speed_scale * self.walk_blend;
-                let (walk_pose, base_vel_mps) = anim::sample_walk(self.walk_t, self.s);
-                let idle_pose = anim::sample_idle(self.idle_t, self.s);
+                let (walk_pose, base_vel_mps) = bank.sample_walk(self.walk_t, self.s);
+                let idle_pose = (self.class.anims)().sample_idle(self.idle_t, self.s);
                 pose = anim::blend_pose(&idle_pose, &walk_pose, self.walk_blend);
 
                 if self.walk_blend > 0.5 {
-                    if let Some(foot_local) = anim::check_stomp(prev_walk_t, self.walk_t, self.s, self.class.legs) {
+                    if let Some(foot_local) = bank.check_stomp(prev_walk_t, self.walk_t, self.s, self.class.legs) {
                         let foot_world = ReaperRig::reaper_local_to_world(
                             self.world_pos,
                             self.world_yaw,
@@ -1780,10 +2211,12 @@ impl Controller {
                 let step = forward_speed * dt;
 
                 self.update_hunt(dt, ped, ped_pos, &cfg);
+                // Where it wants to go and how fast it may turn: round the other Reaper, else the
+                // hunt, else the patrol. Then round any tower in the way, turning twice as fast.
+                let turn_fast = (step * self.class.turn_rate / (100.0 * self.s)).min(0.06 * self.class.turn_rate * dt);
+                let mut want: Option<(f32, f32)> = None;
                 if let Some(want_yaw) = self.steer_clear_yaw() {
-                    let dyaw = wrap_angle(want_yaw - self.world_yaw);
-                    let max_turn = (step / (100.0 * self.s)).min(0.06 * dt);
-                    self.world_yaw = wrap_angle(self.world_yaw + dyaw.clamp(-max_turn, max_turn));
+                    want = Some((want_yaw, turn_fast));
                 } else if self.hunt_active {
                     // Engage: close to ~240 m (inside both projector ranges), then hold an arc that keeps
                     // the target in front; swing aside if it gets under the hull, then come back round.
@@ -1800,10 +2233,7 @@ impl Controller {
                     } else {
                         self.patrol_orbit_sign * self.class.hunt_offset
                     };
-                    let want_yaw = wrap_angle(bearing + offset);
-                    let dyaw = wrap_angle(want_yaw - self.world_yaw);
-                    let max_turn = (step / (100.0 * self.s)).min(0.06 * dt);
-                    self.world_yaw = wrap_angle(self.world_yaw + dyaw.clamp(-max_turn, max_turn));
+                    want = Some((wrap_angle(bearing + offset), turn_fast));
                 } else if cfg.follow_player_district {
                     let to_px = ped_pos[0] - self.world_pos[0];
                     let to_py = ped_pos[1] - self.world_pos[1];
@@ -1812,9 +2242,15 @@ impl Controller {
                     let radius = (cfg.patrol_radius_m * self.s).max(240.0 * self.s);
                     let radial_bias = ((radius - p_dist) / (140.0 * self.s)).clamp(-0.65, 0.75);
                     let tangent_offset = self.patrol_orbit_sign * (0.95 + radial_bias * 0.55);
-                    let want_yaw = wrap_angle(to_player_yaw + tangent_offset);
+                    let max_turn = (step * self.class.turn_rate / (135.0 * self.s)).min(0.038 * self.class.turn_rate * dt);
+                    want = Some((wrap_angle(to_player_yaw + tangent_offset), max_turn));
+                }
+                let goal = want.map_or(self.world_yaw, |w| w.0);
+                if let Some(detour) = self.tower_detour(dt, &cfg, goal) {
+                    want = Some((detour, turn_fast * 2.0));
+                }
+                if let Some((want_yaw, max_turn)) = want {
                     let dyaw = wrap_angle(want_yaw - self.world_yaw);
-                    let max_turn = (step / (135.0 * self.s)).min(0.038 * dt);
                     self.world_yaw = wrap_angle(self.world_yaw + dyaw.clamp(-max_turn, max_turn));
                 }
 
@@ -1829,10 +2265,12 @@ impl Controller {
                 );
                 self.world_pitch_roll = [0.0, self.stomp_roll_kick];
 
-                let spine_hi = ReaperRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, [0.0, -14.0 * self.s, 210.0 * self.s]);
-                let spine_lo = ReaperRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, [0.0, -2.0 * self.s, 128.0 * self.s]);
-                natives::draw_light(self.host, spine_hi, 75, 115, 255, 130.0 * self.s, 240.0);
-                natives::draw_light(self.host, spine_lo, 75, 115, 255, 110.0 * self.s, 180.0);
+                if self.class.spine_lights {
+                    let spine_hi = ReaperRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, [0.0, -14.0 * self.s, 210.0 * self.s]);
+                    let spine_lo = ReaperRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, [0.0, -2.0 * self.s, 128.0 * self.s]);
+                    natives::draw_light(self.host, spine_hi, 75, 115, 255, 130.0 * self.s, 240.0);
+                    natives::draw_light(self.host, spine_lo, 75, 115, 255, 110.0 * self.s, 180.0);
+                }
 
                 let hull_world = [self.world_pos[0], self.world_pos[1], self.world_pos[2] + 120.0 * self.s];
                 // Periodic horn while hunting (every 22-34 s)
@@ -1855,7 +2293,16 @@ impl Controller {
 
         // 1. Probe exact terrain Z directly under every animated foot bottom
         let legs = self.class.legs;
-        let tips_local = anim::foot_tips_local(&pose, self.s);
+        let bank = (self.class.anims)();
+        self.graft_fire_head(dt, &mut pose, bank);
+        let tips_local = bank.foot_tips_local(&pose, self.s);
+        if cfg.buildings && self.phase == Phase::Patrol {
+            let feet: Vec<[f32; 3]> = legs
+                .iter()
+                .map(|&k| ReaperRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, tips_local[k]))
+                .collect();
+            self.buildings.report_collision(self.host, dt, self.class.tag, &feet);
+        }
         self.ground_probe_t += dt;
         if self.ground_probe_t >= 0.16 {
             self.ground_probe_t = 0.0;
@@ -1868,21 +2315,57 @@ impl Controller {
                     self.world_pitch_roll,
                     tips_local[k],
                 );
-                let gz = natives::get_ground_z(self.host, fw[0], fw[1], self.foot_ground_z[k]);
-                if (gz - self.ground_z).abs() < 36.0 * self.s {
+                let step_on = self.class.step_on_320 * self.s;
+                let gz = if cfg.buildings {
+                    if self.foot_pin_active[k] {
+                        // A planted foot stands where it is pinned, so look there
+                        let at = self.foot_pin_xy[k];
+                        buildings::foothold_z(self.host, at[0], at[1], self.foot_ground_z[k], step_on)
+                    } else {
+                        // A swinging foot also looks a stride ahead, so it rises before the wall
+                        let (fx, fy) = (-self.world_yaw.sin(), self.world_yaw.cos());
+                        let ahead = 12.0 * self.s;
+                        let here = buildings::foothold_z(self.host, fw[0], fw[1], self.foot_ground_z[k], step_on);
+                        let next = buildings::foothold_z(self.host, fw[0] + fx * ahead, fw[1] + fy * ahead, self.foot_ground_z[k], step_on);
+                        here.max(next)
+                    }
+                } else {
+                    natives::get_ground_z(self.host, fw[0], fw[1], self.foot_ground_z[k])
+                };
+                if (gz - self.ground_z).abs() < (36.0 * self.s).max(step_on + 10.0 * self.s) {
                     self.foot_ground_z[k] = lerp(self.foot_ground_z[k], gz, 0.55);
                 }
                 sum_gz += self.foot_ground_z[k];
                 valid_cnt += 1.0;
             }
-            if valid_cnt > 0.0 {
+            // A gliding lander's feet are still far short of its touchdown spot, over whatever it flies
+            // across, so the spot's own height (probed at spawn) holds until they are nearly there
+            let gliding_far = self.phase == Phase::OrbitDescend && self.class.glide_landing && self.glide_d > 40.0 * self.s;
+            if valid_cnt > 0.0 && !gliding_far {
                 self.ground_z = lerp(self.ground_z, sum_gz / valid_cnt, 0.35);
+            }
+            // How high its feet stand over its lowest one: on roofs when that is more than a storey
+            // (the game's street height can be the roof itself, so the feet are compared instead)
+            self.roof_log_t -= 0.16;
+            let low = legs.iter().map(|&k| self.foot_ground_z[k]).fold(f32::MAX, f32::min);
+            let (mut on_roofs, mut highest) = (0, 0.0f32);
+            for &k in legs {
+                let up = self.foot_ground_z[k] - low;
+                if self.foot_pin_active[k] && up > 4.0 {
+                    on_roofs += 1;
+                    highest = highest.max(up);
+                }
+            }
+            if on_roofs > 0 && self.roof_log_t <= 0.0 && self.phase == Phase::Patrol {
+                self.roof_log_t = 6.0;
+                log::info(&format!("reaper: {} standing on roofs: {on_roofs} planted feet, up to {highest:.0} m above its lowest foot", self.class.tag));
             }
         }
 
         // 2. Foot-anchored 3D IK
         let ik_strength = match self.phase {
             Phase::StaticPreview | Phase::LandedBrace | Phase::Patrol => 1.0,
+            Phase::OrbitDescend if self.class.glide_landing => (1.0 - self.glide_h / (30.0 * self.s)).clamp(0.0, 1.0),
             Phase::OrbitDescend => {
                 let rem = (self.world_pos[2] - target_ground_z).max(0.0);
                 (1.0 - rem / (30.0 * self.s)).clamp(0.0, 1.0)
@@ -1892,12 +2375,32 @@ impl Controller {
         if ik_strength > 0.01 {
             let mut foot_dz = [0.0f32; 5];
             let mut foot_pin_dxy = [[0.0f32; 2]; 5];
-            let allow_pin = self.phase == Phase::Patrol;
             let cos_y = self.world_yaw.cos();
             let sin_y = self.world_yaw.sin();
+            let gliding = self.class.glide_landing && matches!(self.phase, Phase::OrbitDescend | Phase::LandedBrace);
+            // A gliding lander's front feet are down once it has derotated after its hind feet touched
+            let front_down = self.phase == Phase::LandedBrace && self.phase_t >= GLIDE_DEROT_S;
 
+            // A gliding lander lands pitched up to 12 degrees: allow for how far that pitch alone moves
+            // each foot up or down, or its hind feet are pushed into the ground (only then, so patrol
+            // on slopes is as before)
             for &k in legs {
                 foot_dz[k] = self.foot_ground_z[k] + cfg.hover_clearance_m - self.world_pos[2];
+                if gliding {
+                    let t = tips_local[k];
+                    foot_dz[k] -= ReaperRig::reaper_local_to_world([0.0; 3], 0.0, self.world_pitch_roll, t)[2] - t[2];
+                }
+                // The gliding lander's feet that haven't touched down yet are only lifted out of anything
+                // they would go into, never pulled down to the ground: pulled down, they skated along
+                // the ground before it landed (seen in game 2026-12-22). Its hind feet touch first,
+                // then its front feet once it has derotated.
+                let hind = self.glide_tips[k][1] < self.glide_pivot[1];
+                let touched = self.phase == Phase::LandedBrace && (hind || front_down);
+                if gliding && !touched {
+                    foot_dz[k] = foot_dz[k].max(0.0);
+                }
+                // Pinned in patrol, and while a gliding lander's touched-down feet take its momentum
+                let allow_pin = self.phase == Phase::Patrol || (gliding && touched);
 
                 let fw = ReaperRig::reaper_local_to_world(
                     self.world_pos,
@@ -1905,26 +2408,59 @@ impl Controller {
                     self.world_pitch_roll,
                     tips_local[k],
                 );
-                let is_planted = allow_pin && tips_local[k][2] < 0.675 * self.s;
+                let is_planted = allow_pin && tips_local[k][2] < self.class.planted_z_320 * self.s;
                 if is_planted {
                     if !self.foot_pin_active[k] {
                         self.foot_pin_xy[k] = [fw[0], fw[1]];
                         self.foot_pin_active[k] = true;
+                        self.foot_step_p[k] = -1.0;
                     }
                     self.foot_pin_weight[k] = lerp(self.foot_pin_weight[k], 1.0, (dt * 10.0).min(1.0));
                 } else {
                     self.foot_pin_active[k] = false;
+                    self.foot_step_p[k] = -1.0;
                     self.foot_pin_weight[k] = lerp(self.foot_pin_weight[k], 0.0, (dt * 5.0).min(1.0));
+                }
+
+                let slack = self.class.pin_slack_320 * self.s;
+                // Catch-up step: a planted foot twisted or left far behind its spot lifts and swings
+                // back under the body (CATCHUP_LEAD past the spot), so a turn is walked, not spun
+                if self.class.catchup_steps && self.foot_pin_active[k] && self.phase == Phase::Patrol {
+                    let lag = (self.foot_pin_xy[k][0] - fw[0]).hypot(self.foot_pin_xy[k][1] - fw[1]);
+                    if self.foot_step_p[k] < 0.0 && lag > CATCHUP_START * slack && self.may_start_step(k, legs) {
+                        self.foot_step_p[k] = 0.0;
+                        self.foot_step_from[k] = self.foot_pin_xy[k];
+                        self.catchup_count += 1;
+                    }
+                    if self.foot_step_p[k] >= 0.0 {
+                        self.foot_step_p[k] = (self.foot_step_p[k] + dt / CATCHUP_STEP_S).min(1.0);
+                        let p = self.foot_step_p[k];
+                        let from = self.foot_step_from[k];
+                        let to = [fw[0] + (fw[0] - from[0]) * CATCHUP_LEAD, fw[1] + (fw[1] - from[1]) * CATCHUP_LEAD];
+                        let e = smoothstep(p);
+                        self.foot_pin_xy[k] = [lerp(from[0], to[0], e), lerp(from[1], to[1], e)];
+                        foot_dz[k] += CATCHUP_LIFT_320 * self.s * (std::f32::consts::PI * p).sin();
+                        if p >= 1.0 {
+                            self.foot_step_p[k] = -1.0;
+                            if self.stomp_audio_cd <= 0.0 {
+                                self.stomp_audio_cd = 0.9;
+                                emit_audio(self.host, "stomp", fw, 200.0, 1400.0, cfg.audio_volume * 0.5);
+                            }
+                        }
+                    }
                 }
 
                 if self.foot_pin_weight[k] > 0.01 {
                     let wdx = self.foot_pin_xy[k][0] - fw[0];
                     let wdy = self.foot_pin_xy[k][1] - fw[1];
                     let d2 = wdx * wdx + wdy * wdy;
-                    if d2 > (14.0 * self.s) * (14.0 * self.s) {
+                    if d2 > slack * slack {
                         let d = d2.sqrt();
-                        self.foot_pin_xy[k][0] = fw[0] + wdx * (14.0 * self.s / d);
-                        self.foot_pin_xy[k][1] = fw[1] + wdy * (14.0 * self.s / d);
+                        self.foot_pin_xy[k][0] = fw[0] + wdx * (slack / d);
+                        self.foot_pin_xy[k][1] = fw[1] + wdy * (slack / d);
+                        if self.foot_step_p[k] < 0.0 {
+                            self.drag_t += dt;
+                        }
                     }
                     let fdx = self.foot_pin_xy[k][0] - fw[0];
                     let fdy = self.foot_pin_xy[k][1] - fw[1];
@@ -1933,15 +2469,36 @@ impl Controller {
                     foot_pin_dxy[k] = [ldx * self.foot_pin_weight[k], ldy * self.foot_pin_weight[k]];
                 }
             }
-            anim::apply_foot_3d_ik(&mut pose, foot_dz, foot_pin_dxy, ik_strength, self.s, legs);
+            // Room to lift a foot onto the highest roof it walks on (15 x scale at least, as before)
+            let max_lift = (self.class.step_on_320 - 3.0).max(15.0) * self.s;
+            let max_reach = self.class.ik_reach_320 * self.s;
+            bank.apply_foot_3d_ik(&mut pose, foot_dz, foot_pin_dxy, ik_strength, self.s, max_lift, max_reach, legs);
         } else {
             self.foot_pin_active = [false; 5];
             self.foot_pin_weight = [0.0; 5];
+            self.foot_step_p = [-1.0; 5];
+        }
+        // How its feet coped with its turning, every 30 s of patrol (catch-up steps taken, and how long
+        // any foot was dragged at its slack)
+        if self.class.catchup_steps && self.phase == Phase::Patrol {
+            self.step_log_t -= dt;
+            if self.step_log_t <= 0.0 {
+                self.step_log_t = 30.0;
+                log::info(&format!(
+                    "reaper: {} feet: {} catch-up steps, dragged {:.1} foot-s in the last 30 s",
+                    self.class.tag, self.catchup_count, self.drag_t
+                ));
+                self.catchup_count = 0;
+                self.drag_t = 0.0;
+            }
         }
 
         // 3. Turn the projector barrels, then place the body parts, barrels and projector cores
         self.update_proj_aim(dt, &pose);
-        let eyes_visible = self.guns.iter().any(|g| g.glow() > 0.05);
+        // The self-lit projector cores (three white-pink balls showing whenever any projector had any
+        // glow) are kept hidden: the user disliked them, 2026-12-22. The overlay draws ME3's charge-up
+        // (a pulsing red glow and electric crackle) in their place.
+        let eyes_visible = false;
         self.rig.apply_anim_pose(
             self.host,
             self.world_pos,
@@ -1955,6 +2512,9 @@ impl Controller {
         let muzzles = self.rig.projector_world_positions(self.world_pos, self.world_yaw, self.world_pitch_roll, &pose, &self.proj_aim);
         let can_fire = matches!(self.phase, Phase::Patrol | Phase::StaticPreview | Phase::LandedBrace);
         self.update_leg_caps(&pose);
+        if cfg.buildings && self.phase == Phase::Patrol {
+            self.smash_buildings(dt, ped_pos, &cfg);
+        }
         self.update_guns(dt, muzzles, ped, ped_pos, can_fire, &cfg);
         // Self-lit 3D rods (emissive shader); the 2D overlay adds glow around them
         let mut firing = [false; MAX_GUNS];
@@ -1963,7 +2523,8 @@ impl Controller {
             firing[i] = cfg.beam_3d && g.state == GunState::Firing;
             hits[i] = g.hit;
         }
-        self.rig.apply_beams(self.host, firing, &muzzles, &hits, self.clock_t);
+        let cam = natives::get_gameplay_cam_coord(self.host).unwrap_or(self.world_pos);
+        self.rig.apply_beams(self.host, firing, &muzzles, &hits, cam, self.clock_t);
 
         let mut fx = self.build_visual_fx(muzzles, &pose, dt);
         fx.rods_3d = cfg.beam_3d;
@@ -1976,11 +2537,11 @@ impl Controller {
             match g.state {
                 GunState::Firing => {
                     beam_label = "FIRING BEAM";
-                    beam_progress = beam_progress.max((g.t / FIRE_S).clamp(0.0, 1.0));
+                    beam_progress = beam_progress.max((g.t / g.fire_s).clamp(0.0, 1.0));
                 }
                 GunState::Charging if beam_label.is_empty() => {
                     beam_label = "Charging Projector";
-                    beam_progress = beam_progress.max((g.t / CHARGE_S).clamp(0.0, 1.0));
+                    beam_progress = beam_progress.max((g.t / g.charge_s).clamp(0.0, 1.0));
                 }
                 _ => {}
             }
@@ -2116,6 +2677,7 @@ pub unsafe extern "C" fn on_key(
     for (class, vk) in [
         (crate::model::SOVEREIGN, cfg.hotkey_vk),
         (crate::model::HARBINGER, cfg.hotkey_harbinger_vk),
+        (crate::model::DESTROYER, cfg.hotkey_destroyer_vk),
     ] {
         if vk > 0 && vk_code == vk as u32 {
             let cmd = if snaps[class].phase == Phase::Inactive { Command::SpawnPatrol } else { Command::Despawn };

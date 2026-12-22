@@ -75,6 +75,14 @@ pub unsafe extern "C" fn on_ui(_user: *mut c_void) {
         if unsafe { cb(ctx, cstr("Show Threat Banner HUD").as_ptr(), &mut sh) } != 0 {
             cfg.show_hud = sh != 0; changed = true;
         }
+        let mut bd = if cfg.buildings { 1 } else { 0 };
+        if unsafe { cb(ctx, cstr("Smash And Avoid Buildings").as_ptr(), &mut bd) } != 0 {
+            cfg.buildings = bd != 0; changed = true;
+        }
+        let mut sb = if cfg.solid_body { 1 } else { 0 };
+        if unsafe { cb(ctx, cstr("Solid Body (next spawn)").as_ptr(), &mut sb) } != 0 {
+            cfg.solid_body = sb != 0; changed = true;
+        }
     }
 
     if let Some(sf) = b.slider_float {
@@ -164,6 +172,36 @@ unsafe fn draw_gaussian_orb(
     }
 }
 
+/// The glow outside the self-lit rods, after ME3's beam (Reaper_Beam_Attack): a wispy deep red glow
+/// about 1.9x the rod's width (BeamMAT02, 300 vs the body's 160, HDR (2, 0.05, 0.02)) and a faint
+/// aura about 5x its width (ReaperBeam_Secondary, 800 wide) that swells outward and fades in, over
+/// and over, as ME3's staggered secondary emitters do (lives 1, 0.7, 0.5 s, growing 1.5x).
+unsafe fn draw_beam_glow_me3(d: &ViseDrawApiV1, ax: f32, ay: f32, bx: f32, by: f32, rod_px: f32, clock_t: f32, seed: f32) {
+    let Some(line) = d.draw_line else { return };
+    // Close to the camera the rod is wide on screen: keep the glow from becoming a red slab
+    let near = ((rod_px - 10.0) / 40.0).clamp(0.0, 1.0);
+    let fade = 1.0 - 0.6 * near;
+
+    // Aura: two staggered swells
+    for (period, offset) in [(0.7f32, 0.0f32), (1.0, 0.37)] {
+        let t = ((clock_t + offset + seed * 0.21) / period).fract();
+        let grow = 1.0 + 0.5 * t;
+        let ramp = t * t * (3.0 - 2.0 * t) * (1.0 - t * t * t * t);
+        let w = (rod_px * 5.0 * grow).clamp(6.0, 260.0);
+        for i in 0..3usize {
+            let f = (i + 1) as f32 / 3.0;
+            unsafe { line(d.ctx, ax, ay, bx, by, 1.0, 0.03, 0.02, 0.022 * ramp * fade, w * f) };
+        }
+    }
+    // Wispy glow
+    const GLOW: usize = 5;
+    for i in 0..GLOW {
+        let f = i as f32 / (GLOW - 1) as f32; // 0 = widest
+        let w = (rod_px * (1.9 - 0.8 * f)).clamp(3.0, 140.0);
+        unsafe { line(d.ctx, ax, ay, bx, by, 1.0, 0.035 + 0.05 * f, 0.02 + 0.03 * f, (0.045 + 0.03 * f) * fade, w) };
+    }
+}
+
 /// Draws ONE continuous razor-straight Destroyer-style beam with 14 silky Gaussian passes
 /// (ZERO stair-step joints, ZERO hard edges): wide atmospheric crimson aura -> rose-red -> blinding white-pink core.
 unsafe fn draw_destroyer_beam(
@@ -176,6 +214,8 @@ unsafe fn draw_destroyer_beam(
     firing: bool,
     rods_3d: bool,
     scale: f32,
+    beam_r_m: f32,
+    clock_t: f32,
 ) {
     if !s.beam_visible { return; }
     let Some(line) = d.draw_line else { return };
@@ -223,6 +263,12 @@ unsafe fn draw_destroyer_beam(
         let (ax, ay) = (x0 + (x1 - x0) * ua, y0 + (y1 - y0) * ua);
         let (bx, by) = (x0 + (x1 - x0) * ub, y0 + (y1 - y0) * ub);
         let inv = inv0 + (inv1 - inv0) * (u0 + u1) * 0.5;
+        if rods_3d {
+            // The rods draw the body and core (ME3's texture); the overlay adds its glow and aura
+            let rod_px = (2.0 * beam_r_m * inv * h * 0.95).clamp(1.5, 80.0);
+            unsafe { draw_beam_glow_me3(d, ax, ay, bx, by, rod_px, clock_t, scale) };
+            continue;
+        }
         // With the 3D rods (r 0.7 m x S) the glow is sized to the rod and kept tighter
         let core_m = if rods_3d { 1.0 } else { 1.35 };
         let core_px = (core_m * scale * inv * h * 0.95 * shimmer).clamp(2.2, 44.0);
@@ -325,6 +371,133 @@ unsafe fn draw_eye_flare(d: &ViseDrawApiV1, e: &EyeGlow2D, w: f32, h: f32, scale
     }
 }
 
+/// The flash where a beam leaves the muzzle, as in ME3's finale (Harbinger firing at the beam to
+/// the Citadel): a wide orange bloom round a white-hot centre, a long tapering horizontal streak and
+/// a faint four-point star. Sizes follow the muzzle's distance but keep a minimum on screen, so the
+/// flash still reads from far off; the streak dims with distance like the eyes' flare.
+unsafe fn draw_muzzle_flare(d: &ViseDrawApiV1, cx: f32, cy: f32, dist_m: f32, scale: f32, inten: f32) {
+    let (Some(line), Some(rect)) = (d.draw_line, d.draw_rect) else { return };
+    let (w, h) = (d.viewport_width, d.viewport_height);
+    let inten = inten.clamp(0.0, 1.0);
+    if inten <= 0.01 { return; }
+    let ppm = h * 0.95 / dist_m.max(30.0);
+    let ui = h / 1440.0;
+    let far = 1.0 / (1.0 + dist_m / (1500.0 * scale));
+
+    let r_out = (11.0 * scale * ppm).clamp(22.0 * ui, 300.0 * ui);
+    let r_hot = (3.6 * scale * ppm).clamp(7.0 * ui, 110.0 * ui);
+    let r_core = (1.3 * scale * ppm).clamp(3.0 * ui, 40.0 * ui);
+
+    // Wide orange haze, densest near the middle
+    const HAZE: usize = 10;
+    for i in 0..HAZE {
+        let t = i as f32 / (HAZE - 1) as f32;
+        let rad = r_hot + (r_out - r_hot) * (1.0 - t).powf(1.6);
+        let a = (0.025 + 0.06 * t) * inten;
+        unsafe { rect(d.ctx, cx - rad, cy - rad, rad * 2.0, rad * 2.0, 1.0, 0.36 + 0.14 * t, 0.16 + 0.06 * t, a, rad) };
+    }
+    // Hot orange body fading to white
+    const HOT: usize = 8;
+    for i in 0..HOT {
+        let t = i as f32 / (HOT - 1) as f32;
+        let rad = r_core + (r_hot - r_core) * (1.0 - t).powf(1.4);
+        let a = (0.06 + 0.22 * t * t) * inten;
+        unsafe { rect(d.ctx, cx - rad, cy - rad, rad * 2.0, rad * 2.0, 1.0, 0.50 + 0.30 * t, 0.22 + 0.40 * t, a, rad) };
+    }
+    let rc = r_core * 0.8;
+    unsafe { rect(d.ctx, cx - rc, cy - rc, rc * 2.0, rc * 2.0, 1.0, 0.95, 0.86, 0.95 * inten, rc) };
+
+    // Long horizontal streak: many faint passes, each shorter, thicker and whiter than the last
+    let half = (31.0 * scale * ppm).clamp(w * 0.09, w * 0.26);
+    let thick = (0.9 * scale * ppm).clamp(2.0 * ui, 8.0 * ui);
+    const PASSES: usize = 16;
+    for i in 0..PASSES {
+        let t = i as f32 / PASSES as f32;
+        let hw = half * (1.0 - t.sqrt());
+        let a = (0.03 + 0.12 * t) * inten * (0.4 + 0.6 * far);
+        let th = thick * (0.45 + 0.75 * t);
+        unsafe { line(d.ctx, cx - hw, cy, cx + hw, cy, 1.0, 0.60 + 0.30 * t, 0.32 + 0.45 * t, a, th) };
+    }
+
+    // Faint four-point star on the diagonals
+    let arm = (4.8 * scale * ppm).clamp(10.0 * ui, 90.0 * ui);
+    for (dx, dy) in [(1.0f32, 1.0f32), (1.0, -1.0)] {
+        let (ex, ey) = (arm * dx * 0.7071, arm * dy * 0.7071);
+        unsafe {
+            line(d.ctx, cx - ex, cy - ey, cx + ex, cy + ey, 1.0, 0.55, 0.30, 0.10 * inten, 2.5 * ui);
+            line(d.ctx, cx - ex * 0.6, cy - ey * 0.6, cx + ex * 0.6, cy + ey * 0.6, 1.0, 0.80, 0.60, 0.25 * inten, 1.2 * ui);
+        }
+    }
+}
+
+fn hash01(x: u32) -> f32 {
+    let mut h = x.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297A_2D39);
+    h ^= h >> 15;
+    (h & 0x00FF_FFFF) as f32 / 16_777_215.0
+}
+
+/// A projector charging, after ME3's `Reaper_Beam_Attack_Charge`: the `Dot_Math` glow (a deep red
+/// bloom that pulses, no white disc) and `Reaper_Electric` sprites (red electric crackle around the
+/// muzzle, more and longer as the charge builds, fading in late). `glow` sizes the bloom (also the
+/// afterburn once a beam stops); `crackle` (0..1 through the charge) drives the electricity.
+/// Replaces the self-lit white-pink core balls, 2026-12-22.
+unsafe fn draw_charge_me3(d: &ViseDrawApiV1, cx: f32, cy: f32, dist_m: f32, scale: f32, glow: f32, crackle: f32, clock_t: f32, seed: u32) {
+    let (Some(line), Some(rect)) = (d.draw_line, d.draw_rect) else { return };
+    let h = d.viewport_height;
+    let glow = glow.clamp(0.0, 1.0);
+    let crackle = crackle.clamp(0.0, 1.0);
+    if glow <= 0.01 && crackle <= 0.01 { return; }
+    let ppm = h * 0.95 / dist_m.max(30.0);
+    let ui = h / 1440.0;
+    let phase = hash01(seed.wrapping_mul(7919)) * 6.283;
+
+    // Dot_Math: a red bloom that swells with the charge and pulses about 1.6 times a second
+    let pulse = 0.78 + 0.22 * (clock_t * 10.0 + phase).sin();
+    let r_out = (5.5 * scale * ppm * (0.55 + 0.45 * glow)).clamp(9.0 * ui, 220.0 * ui);
+    const RINGS: usize = 9;
+    for i in 0..RINGS {
+        let t = i as f32 / (RINGS - 1) as f32;
+        let rad = r_out * (1.0 - 0.86 * t);
+        let a = (0.018 + 0.05 * t) * glow * pulse;
+        unsafe { rect(d.ctx, cx - rad, cy - rad, rad * 2.0, rad * 2.0, 1.0, 0.08 + 0.30 * t * t, 0.05 + 0.14 * t * t, a, rad) };
+    }
+    let rc = r_out * 0.11;
+    unsafe { rect(d.ctx, cx - rc, cy - rc, rc * 2.0, rc * 2.0, 1.0, 0.55, 0.38, 0.55 * glow * glow * pulse, rc) };
+
+    // Reaper_Electric: jagged red arcs out from the muzzle, re-rolled 14 times a second
+    if crackle <= 0.05 { return; }
+    let fade = crackle.powf(1.5);
+    let frame = (clock_t * 14.0) as u32;
+    let n = 2 + (6.0 * crackle) as u32;
+    for i in 0..n {
+        let k = seed.wrapping_mul(1_000_003) ^ frame.wrapping_mul(131) ^ i.wrapping_mul(7_919);
+        if hash01(k ^ 0xA5A5) < 0.3 { continue; } // flicker
+        let ang = hash01(k) * 6.283;
+        let (dx, dy) = (ang.cos(), ang.sin());
+        let (px, py) = (-dy, dx);
+        let len = ((4.5 + 3.5 * hash01(k ^ 0x51)) * scale * ppm * (0.6 + 0.8 * crackle)).clamp(8.0 * ui, 240.0 * ui);
+        let r0 = len * 0.12;
+        const SEGS: u32 = 5;
+        let mut prev = (cx + dx * r0, cy + dy * r0);
+        for j in 1..=SEGS {
+            let f = j as f32 / SEGS as f32;
+            let jit = if j == SEGS { 0.0 } else { (hash01(k ^ (j * 0x1F3)) - 0.5) * 0.36 * len };
+            let along = r0 + (len - r0) * f;
+            let p = (cx + dx * along + px * jit, cy + dy * along + py * jit);
+            let a = fade * (1.0 - 0.6 * f);
+            unsafe {
+                line(d.ctx, prev.0, prev.1, p.0, p.1, 1.0, 0.07, 0.04, 0.28 * a, 3.2 * ui);
+                line(d.ctx, prev.0, prev.1, p.0, p.1, 1.0, 0.45, 0.32, 0.60 * a, 1.2 * ui);
+            }
+            prev = p;
+        }
+    }
+}
+
 unsafe fn draw_visual_fx(d: &ViseDrawApiV1, fx: &VisualFxData) {
     let w = d.viewport_width;
     let h = d.viewport_height;
@@ -349,7 +522,7 @@ unsafe fn draw_visual_fx(d: &ViseDrawApiV1, fx: &VisualFxData) {
     for s in &fx.beams {
         if s.firing || s.prelock > 0.01 {
             if fx.rods_3d && !fx.glow_2d && s.firing { continue; }
-            unsafe { draw_destroyer_beam(d, s, w, h, shimmer, s.prelock, s.firing, fx.rods_3d, fx.scale) };
+            unsafe { draw_destroyer_beam(d, s, w, h, shimmer, s.prelock, s.firing, fx.rods_3d, fx.scale, fx.beam_r_m, fx.clock_t) };
             // Further visible stretches of the same beam (e.g. after it passes behind a leg)
             for seg in s.extra.iter().take(s.extra_count) {
                 let mut part = *s;
@@ -360,7 +533,7 @@ unsafe fn draw_visual_fx(d: &ViseDrawApiV1, fx: &VisualFxData) {
                 part.start_inv_d = seg.inv_a;
                 part.end_inv_d = seg.inv_b;
                 part.avg_dist_m = seg.avg_dist_m;
-                unsafe { draw_destroyer_beam(d, &part, w, h, shimmer, s.prelock, s.firing, fx.rods_3d, fx.scale) };
+                unsafe { draw_destroyer_beam(d, &part, w, h, shimmer, s.prelock, s.firing, fx.rods_3d, fx.scale, fx.beam_r_m, fx.clock_t) };
             }
         }
         if s.firing && s.hit_visible && !in_minimap(s.hit_sx, s.hit_sy) {
@@ -370,8 +543,18 @@ unsafe fn draw_visual_fx(d: &ViseDrawApiV1, fx: &VisualFxData) {
     }
 
     // 3. Projector orbs (each with its own glow) + a short ME3 horizontal anamorphic streak
-    for s in &fx.beams {
+    for (k, s) in fx.beams.iter().enumerate() {
         if s.glow <= 0.01 || !s.proj_visible || in_minimap(s.proj_sx, s.proj_sy) { continue; }
+        if s.firing && fx.muzzle_flare {
+            let flicker = 0.93 + 0.07 * shimmer;
+            unsafe { draw_muzzle_flare(d, s.proj_sx * w, s.proj_sy * h, s.proj_dist_m, fx.scale, s.glow * flicker) };
+            continue;
+        }
+        if !s.firing {
+            // Charging (or the afterburn once a beam stops): ME3's charge glow and crackle
+            unsafe { draw_charge_me3(d, s.proj_sx * w, s.proj_sy * h, s.proj_dist_m, fx.scale, s.glow, s.charge, fx.clock_t, k as u32 + 1) };
+            continue;
+        }
         let world_r = fx.scale * if s.firing { 2.2 } else { 1.0 + 1.6 * s.glow };
         let r_px = ((world_r / s.proj_dist_m.max(12.0)) * h * 0.95 * shimmer).clamp(3.0, 40.0);
         unsafe { draw_gaussian_orb(d, s.proj_sx * w, s.proj_sy * h, r_px, s.glow, s.firing) };

@@ -27,11 +27,16 @@ import sys
 
 from PIL import Image, ImageEnhance
 
+import collision_boxes
+
 DEFAULT_VISE_DIR = r"G:\Game Modding\_tools\VISE"
 PSK_PATH = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Cat002_080Reapers\SkeletalMesh3\SovereignA_MDL.psk"
 HARBINGER_PSK_PATH = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_End001_900Facility\SkeletalMesh3\HarbingerA_MDL.psk"
 PSA_PATH = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Cat002_080Reapers\AnimSet\BioAnimSetData_0.psa"
 TEX_DIR = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Cat002_080Reapers\Texture2D"
+# ME3's Reaper beam textures (setup_reaper.py extract_me3_beam_textures): body/core noise and the dark smoke
+BEAM_NOISE_PNG = r"G:\Game Modding\_me3_reaper_extract\umodel_out\SFXGame\Texture2D\fx_Fractal_05.png"
+BEAM_SMOKE_PNG = r"G:\Game Modding\_me3_reaper_extract\umodel_out\Startup\Texture2D\Inky_Tile.png"
 DONOR_DR = r"G:\Game Modding\_tools\donor\Prop_Am_Camera_Action_01a.#dr"
 DONOR_TYP = r"G:\Game Modding\_tools\donor\am_electronics.#typ"
 EMISSIVE_DONOR_DR = r"G:\Game Modding\_tools\donor\le_led_diode_02_red.#dr"
@@ -112,6 +117,9 @@ _SRC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 CLASS_PROFILES = {
     "sovereign": {"prefix": "reaper_sov", "height": TARGET_HEIGHT_M, "gen_rs": "parts_gen.rs", "meta": "reaper_rig_meta.json"},
     "harbinger": {"prefix": "reaper_har", "height": 960.0, "gen_rs": "parts_har.rs", "meta": "reaper_har_meta.json"},
+    # ME3 codex size; its own skeleton, animations and textures (tools/build_destroyer.py)
+    "destroyer": {"prefix": "reaper_des", "height": 160.0, "gen_rs": "parts_des.rs", "meta": "reaper_des_meta.json",
+                  "anims": "reaper_des_anims.bin"},
 }
 
 # Harbinger's beam muzzles and eyes in its raw mesh space (UE3 cm), from where BioWare placed the
@@ -294,14 +302,16 @@ def eval_psa_fk(psa_data, ko, bn_cnt, abone_map, bones, frame_idx):
 
 # ---- Real Mass Effect 3 + Molten Metal .dgtex texture preparation --------------------------------
 
-def prepare_me3_diffuse_png(prefix: str, size: int, out_png: pathlib.Path) -> pathlib.Path:
+def prepare_me3_diffuse_png(prefix: str, size: int, out_png: pathlib.Path, tex_dir: str | None = None,
+                            lights: bool = True) -> pathlib.Path:
     """Prepare Sovereign's genuine 4K ME3 diffuse texture for RAGE9:
       - Preserves every BioWare armor seam, panel rivet, scorch mark, and copper hydraulic detail.
       - Gently lifts dark shadows so warship plating stays legible during night storm weather.
       - Composites Sovereign's Spec.B blue-violet emissive carapace light mask directly onto diffuse.
     """
-    diff = Image.open(os.path.join(TEX_DIR, f"{prefix}_Diff.png")).convert("RGB").resize((size, size), Image.LANCZOS)
-    spec = Image.open(os.path.join(TEX_DIR, f"{prefix}_Spec.png")).convert("RGB").resize((size, size), Image.LANCZOS)
+    tex_dir = tex_dir or TEX_DIR
+    diff = Image.open(os.path.join(tex_dir, f"{prefix}_Diff.png")).convert("RGB").resize((size, size), Image.LANCZOS)
+    spec = Image.open(os.path.join(tex_dir, f"{prefix}_Spec.png")).convert("RGB").resize((size, size), Image.LANCZOS)
 
     # Gentle shadow lift & panel contrast boost (gamma 0.86 + 1.12 contrast)
     lut = [min(255, int(round(((i / 255.0) ** 0.86) * 255.0))) for i in range(256)]
@@ -313,7 +323,8 @@ def prepare_me3_diffuse_png(prefix: str, size: int, out_png: pathlib.Path) -> pa
     dr, dg, db = diff.split()
     _, _, em = spec.split()
     em_px = em.tobytes()
-    if max(em_px) > 10:
+    # The Destroyer's materials set no emissive colour (Emissive_color 0,0,0), so no lights there
+    if lights and max(em_px) > 10:
         r_b = bytearray(dr.tobytes())
         g_b = bytearray(dg.tobytes())
         b_b = bytearray(db.tobytes())
@@ -334,9 +345,9 @@ def prepare_me3_diffuse_png(prefix: str, size: int, out_png: pathlib.Path) -> pa
     return out_png
 
 
-def prepare_me3_normal_png(prefix: str, size: int, out_png: pathlib.Path) -> pathlib.Path:
+def prepare_me3_normal_png(prefix: str, size: int, out_png: pathlib.Path, tex_dir: str | None = None) -> pathlib.Path:
     """Prepare Sovereign's genuine tangent-space ME3 normal map."""
-    norm = Image.open(os.path.join(TEX_DIR, f"{prefix}_Norm.png")).convert("RGB").resize((size, size), Image.LANCZOS)
+    norm = Image.open(os.path.join(tex_dir or TEX_DIR, f"{prefix}_Norm.png")).convert("RGB").resize((size, size), Image.LANCZOS)
     out_png.parent.mkdir(parents=True, exist_ok=True)
     norm.save(out_png)
     return out_png
@@ -391,7 +402,65 @@ def generate_beam_red_png(size: int, out_png: pathlib.Path) -> pathlib.Path:
     return out_png
 
 
-def build_dgtex_suite(out_dgtex_dir: pathlib.Path, work_png_dir: pathlib.Path) -> dict:
+def generate_beam_me3_png(size: int, out_png: pathlib.Path) -> pathlib.Path:
+    """The beam rods' texture, baked from ME3's own beam (BioVFX_Crt_OCU.Particles.Reaper_Beam_Attack).
+
+    ME3 draws its beam as stacked camera-facing strips: a red noise body (Rpr_Beam_01, 160 wide,
+    HDR (10, 0.1, 0.1)), a narrower hot core (100 wide, (5, 1, 1) x 5) and dark inky smoke through
+    the middle (Rpr_Beam_dark, 120 wide, translucent black), with glow and aura strips outside them.
+    The rod is a cylinder that the plugin turns about its own axis so u = 0 always faces the camera,
+    so this bakes the body, core and smoke across u as they'd be seen across the beam's width:
+    u = 0 is its middle, u = 0.25 and 0.75 its edges (the back half is never seen). v runs along the
+    beam; ME3's noise is stretched along it into streaks by the rod's UVs. The glow and aura outside
+    the rod are drawn by the overlay. Falls back to the old flat crimson if the ME3 textures are
+    missing."""
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    # Next to the other umodel exports (--tex-dir is umodel_out/<package>/Texture2D)
+    root = pathlib.Path(TEX_DIR).parents[1]
+    noise_png = root / "SFXGame" / "Texture2D" / "fx_Fractal_05.png"
+    smoke_png = root / "Startup" / "Texture2D" / "Inky_Tile.png"
+    if not (noise_png.is_file() and smoke_png.is_file()):
+        noise_png, smoke_png = pathlib.Path(BEAM_NOISE_PNG), pathlib.Path(BEAM_SMOKE_PNG)
+    if not (noise_png.is_file() and smoke_png.is_file()):
+        print(f"  [WARN] ME3 beam textures missing ({noise_png}); beam rods stay flat crimson")
+        return generate_beam_red_png(size, out_png)
+    noise = Image.open(noise_png).convert("L").resize((size, size))
+    smoke = Image.open(smoke_png).convert("L").resize((size, size))
+    # A second noise sample, shifted, for the core so it doesn't simply follow the body
+    core_noise = noise.transpose(Image.Transpose.FLIP_LEFT_RIGHT).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+    nd, cd, sd = noise.load(), core_noise.load(), smoke.load()
+    # Per column: x = how far across the beam's width this column is seen (0 middle, 1 edge)
+    xs = []
+    for i in range(size):
+        phi = 2.0 * math.pi * ((i + 0.5) / size)
+        x = abs(math.sin(phi)) if math.cos(phi) > 0 else 1.0
+        xs.append(x)
+    def prof(x, half, power):
+        if x >= half:
+            return 0.0
+        return math.cos(x / half * math.pi * 0.5) ** power
+    img = Image.new("RGB", (size, size))
+    px = img.load()
+    for i in range(size):
+        x = xs[i]
+        p_body = 0.25 + 0.75 * prof(x, 1.0, 1.4)   # the rod is the body's width: keep its rim lit
+        p_core = prof(x, 0.625, 2.2)
+        p_dark = prof(x, 0.75, 1.2)
+        for j in range(size):
+            n = nd[i, j] / 255.0
+            c = cd[i, j] / 255.0
+            # HDR sum of ME3's body and core layers (gains as in the study's rebuild)
+            r = 10.0 * 0.35 * n * p_body + 5.0 * 2.0 * c * p_core
+            g = 0.1 * 0.35 * n * p_body + 1.0 * 2.0 * c * p_core
+            b = 0.1 * 0.35 * n * p_body + 1.0 * 2.0 * c * p_core
+            k = 1.0 - 0.65 * (sd[i, j] / 255.0) * p_dark      # dark smoke through the core
+            # Tonemap, then scale down: the emissive shader multiplies this by 628 and blooms it
+            px[i, j] = tuple(int(255 * 0.82 * (1.0 - math.exp(-v * k))) for v in (r, g, b))
+    img.save(out_png)
+    return out_png
+
+
+def build_dgtex_suite(out_dgtex_dir: pathlib.Path, work_png_dir: pathlib.Path, destroyer_tex: str | None = None) -> dict:
     """Encode the 7 custom textures into VISE 0.9.0 DGTX v2 (.dgtex) files for ttdb_props_1_3.ttpf.
     Returns dict mapping logical slot name -> (final_tex_name, key64, name_hash32).
     """
@@ -406,6 +475,7 @@ def build_dgtex_suite(out_dgtex_dir: pathlib.Path, work_png_dir: pathlib.Path) -
     legs_norm_png = prepare_me3_normal_png("SovereignA_Legs", 1024, work_png_dir / "reaper_legs_norm.png")
     molten_png = generate_molten_metal_png(1024, work_png_dir / "reaper_molten_diff.png")
     beam_png = generate_beam_red_png(1024, work_png_dir / "reaper_beam_red.png")
+    beam_me3_png = generate_beam_me3_png(1024, work_png_dir / "reaper_beam_me3.png")
 
     har_eye_png = generate_harbinger_eye_png(1024, work_png_dir / "reaper_har_eye.png")
 
@@ -416,8 +486,19 @@ def build_dgtex_suite(out_dgtex_dir: pathlib.Path, work_png_dir: pathlib.Path) -
         ("legs_norm",   "reaper_sov_legs_norm",   legs_norm_png, TPL_NORM_1K, True),
         ("molten_diff", "reaper_sov_molten_diff", molten_png,    TPL_DIFF_1K, False),
         ("beam_red",    "reaper_sov_beam_red",    beam_png,      TPL_DIFF_1K, False),
+        ("beam_me3",    "reaper_beam_me3",        beam_me3_png,  TPL_DIFF_1K, False),
         ("har_eye",     "reaper_har_eye_amber",   har_eye_png,   TPL_DIFF_1K, False),
     ]
+    if destroyer_tex:
+        # The Destroyer's own (from its texture folder). Texture keys come from the names, so
+        # adding these leaves the others unchanged.
+        for g, prefix in (("shell", "Shell"), ("head", "Head"), ("leg", "Leg"), ("foot", "Foot")):
+            d = prepare_me3_diffuse_png(f"RPR_BOS_{prefix}", 2048, work_png_dir / f"reaper_des_{g}_diff.png",
+                                        tex_dir=destroyer_tex, lights=False)
+            n = prepare_me3_normal_png(f"RPR_BOS_{prefix}", 1024, work_png_dir / f"reaper_des_{g}_norm.png",
+                                       tex_dir=destroyer_tex)
+            specs.append((f"des_{g}_diff", f"reaper_des_{g}_diff", d, TPL_DIFF_2K, False))
+            specs.append((f"des_{g}_norm", f"reaper_des_{g}_norm", n, TPL_NORM_1K, True))
 
     result = {}
     used_keys = set()
@@ -586,6 +667,17 @@ def inflate_all_drawable_bounds(zdr_bytes: bytes, sym_extent: float) -> bytes:
     return bytes(zdr_bytes[:rsc8.HEADER_SIZE]) + bytes(r.sys) + bytes(r.gfx)
 
 
+def make_solid(zdr_bytes: bytes, mesh_obj, name: str) -> bytes:
+    """Replaces the donor's collision shapes with 16 boxes fitted to the mesh."""
+    _, _, sf, _ = struct.unpack_from("<4I", zdr_bytes, 0)
+    r = vzdr.Resource(zdr_bytes[rsc8.HEADER_SIZE:], sf & rsc8.SYSTEM_SIZE_MASK)
+    ph = r.sp(0xC8)
+    assert ph is not None, f"{name}: the donor has no collision composite"
+    boxes = collision_boxes.fit_boxes([tuple(p) for p in mesh_obj.pos], [tuple(t) for t in mesh_obj.tris])
+    collision_boxes.write_boxes(r.sys, ph, r.sp, boxes)
+    return bytes(zdr_bytes[:rsc8.HEADER_SIZE]) + bytes(r.sys) + bytes(r.gfx)
+
+
 def patch_archetype_bounds(typ_bytes: bytes, model_name: str, sym_extent: float, lod_dist: float, hd_dist: float) -> bytes:
     m = map_types.Meta(typ_bytes)
     _, ptrs = map_types._archetypes(m)
@@ -632,6 +724,7 @@ def export_mesh_to_rage(mesh_obj, name: str, out_stream_dir: str, donor_dr: byte
         slot_map[0x1E77BF4C] = (norm_tex["key"], norm_tex["name_hash"])  # BumpTex
     zdr_bytes = zdr_slots.patch_slots(zdr_bytes, slot_map)
     zdr_bytes = inflate_all_drawable_bounds(zdr_bytes, sym_extent)
+    zdr_bytes = make_solid(zdr_bytes, mesh_obj, name)
     _hdr = struct.unpack_from("<4I", zdr_bytes, 0)
     check_resource_pointers(zdr_bytes[16:], _hdr[2], _hdr[3], name)
 
@@ -809,28 +902,33 @@ def export_emissive_mesh_to_rage(mesh_obj, name: str, out_stream_dir: str,
 
 
 def make_molten_beam_mesh(length: float = 80.0, radius: float = 1.05):
-    """Razor-straight, clean self-lit HDR molten-tinted crimson laser lance (no floating spaghetti strands!).
-    Paired with GTA VI's 628-nit emissive shader for native DX12 HDR bloom in daylight and night.
+    """A straight self-lit rod for the beam: 16 sides, 4 rings, the length along +Y, centred.
+
+    u runs round the rod (0 at local +X, which the plugin keeps facing the camera), v along it.
+    The texture (`generate_beam_me3_png`) repeats every 30 radii along the rod, which stretches
+    ME3's noise into long streaks as in its beam. A seam column of vertices at u = 1 keeps the last
+    strip from sampling the whole texture backwards.
     """
     half = length * 0.5
     m = vmesh.Mesh()
     rings = 4
     segs = 16
+    v_span = length / (30.0 * radius)
     for ri in range(rings + 1):
         t = ri / rings
         y = -half + t * length
         r = radius
-        for s in range(segs):
+        for s in range(segs + 1):
             a = math.tau * s / segs
             nx, nz = math.cos(a), math.sin(a)
-            m.vert((r * nx, y, r * nz), (nx, 0.0, nz), (s / segs, t * 1.5))
+            m.vert((r * nx, y, r * nz), (nx, 0.0, nz), (s / segs, t * v_span))
+    row = segs + 1
     for ri in range(rings):
         for s in range(segs):
-            s1 = (s + 1) % segs
-            a0 = ri * segs + s
-            a1 = ri * segs + s1
-            b0 = (ri + 1) * segs + s
-            b1 = (ri + 1) * segs + s1
+            a0 = ri * row + s
+            a1 = ri * row + s + 1
+            b0 = (ri + 1) * row + s
+            b1 = (ri + 1) * row + s + 1
             m.tris.extend([(a0, b0, b1), (a0, b1, a1)])
     return m
 
@@ -1034,7 +1132,7 @@ def fit_capsules(verts, k: int = CAPSULES_PER_LEG_PART, pct: float = CAPSULE_RAD
 
 
 def write_parts_gen_rs(path: str, cls: str, height_m: float, parts: list, core: tuple, beam: tuple, capsules: list,
-                       guns: list, eyes: list):
+                       guns: list, eyes: list, beam_seg_len_m: float = BEAM_SEG_LEN_M):
     """Writes src/parts_gen.rs (Sovereign) or src/parts_har.rs (Harbinger): the parts this build
     produced, in spawn order, its guns and its leg capsules, for the Rust rig (types: src/model.rs)."""
     def vec(v, d):
@@ -1053,7 +1151,7 @@ def write_parts_gen_rs(path: str, cls: str, height_m: float, parts: list, core: 
         f"    core_hash: 0x{core[1]:016X},",
         f'    beam_name: "{beam[0]}",',
         f"    beam_hash: 0x{beam[1]:016X},",
-        f"    beam_seg_len_m: {BEAM_SEG_LEN_M:.1f},",
+        f"    beam_seg_len_m: {beam_seg_len_m:.1f},",
         "    body_parts: &BODY_PARTS,",
         "    guns: &GUNS,",
         "    leg_capsules: &LEG_CAPSULES,",
@@ -1109,17 +1207,26 @@ def main():
     ap.add_argument("--emissive-donor", default=EMISSIVE_DONOR_DR,
                     help="Path to extracted le_led_diode_02_red.#dr (self-lit shader for the beams and projector cores)")
     ap.add_argument("--stock-pool", default=STOCK_POOL_1_3, help="Path to GTA VI data/ttdb/props/ttdb_props_1_3.ttpf")
-    ap.add_argument("--height", type=float, default=None, help="Height in metres (default: Sovereign 640, Harbinger 960)")
+    ap.add_argument("--height", type=float, default=None, help="Height in metres (default: Sovereign 640, Harbinger 960, Destroyer 160)")
     ap.add_argument("--out", default=r"G:\Game Modding\_me3_reaper_extract\rage9_stream")
     ap.add_argument("--dgtex-out", default=r"G:\Game Modding\_me3_reaper_extract\dgtex_out")
     ap.add_argument("--meta", default=None)
     ap.add_argument("--anims", default=os.path.join(repo_root, "src", "reaper_anims.bin"))
+    ap.add_argument("--destroyer-dir", default=None,
+                    help="Destroyer only: umodel output folder holding BioD_Gth002_999Reaper and BioD_Kro002_875Reaper")
     args = ap.parse_args()
 
     profile = CLASS_PROFILES[args.cls]
     harbinger = args.cls == "harbinger"
     args.height = args.height or profile["height"]
     args.meta = args.meta or os.path.join(repo_root, profile["meta"])
+    if args.cls == "destroyer":
+        DONOR_DR, DONOR_TYP, EMISSIVE_DONOR_DR = args.donor_dr, args.donor_typ, args.emissive_donor
+        STOCK_POOL_1_3 = args.stock_pool
+        load_vise_modules(args.vise_dir)
+        import build_destroyer
+        build_destroyer.build(args, sys.modules[__name__], profile)
+        return
     PSK_PATH = args.psk or (HARBINGER_PSK_PATH if harbinger else PSK_PATH)
     PSA_PATH = args.psa
     TEX_DIR = args.tex_dir
@@ -1481,7 +1588,7 @@ def main():
     beam_mesh = make_molten_beam_mesh(length=BEAM_SEG_LEN_M, radius=0.7 * (args.height / 320.0))
     meta["parts"][beam_name] = export_emissive_mesh_to_rage(
         beam_mesh, beam_name, args.out, emissive_dr, donor_typ,
-        emissive_tex=dgtex_map["beam_red"],
+        emissive_tex=dgtex_map["beam_me3"],
     )
     meta["beam_segment_length_m"] = BEAM_SEG_LEN_M
 

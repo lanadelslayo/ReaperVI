@@ -1,0 +1,1494 @@
+{
+  "height_m": 160.0,
+  "scale": 0.009522220072423926,
+  "base_walk_vel_mps": 15.556,
+  "parts": {
+    "reaper_des_shell_body": {
+      "name": "reaper_des_shell_body",
+      "mm3_64": "0x2D5951D2E4E96DB9",
+      "verts": 4316,
+      "tris": 4218,
+      "lo": [
+        -7.03,
+        -39.19,
+        -18.19
+      ],
+      "hi": [
+        7.03,
+        7.76,
+        23.57
+      ],
+      "sym_extent": 110.0,
+      "slot": "body",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_body": {
+      "name": "reaper_des_head_body",
+      "mm3_64": "0x44E5A630A3712664",
+      "verts": 501,
+      "tris": 400,
+      "lo": [
+        -4.49,
+        -24.61,
+        -1.42
+      ],
+      "hi": [
+        4.17,
+        -0.96,
+        9.76
+      ],
+      "sym_extent": 110.0,
+      "slot": "body",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_shell_head": {
+      "name": "reaper_des_shell_head",
+      "mm3_64": "0x7A6CCDE685139488",
+      "verts": 9271,
+      "tris": 9212,
+      "lo": [
+        -33.06,
+        -53.01,
+        -17.58
+      ],
+      "hi": [
+        33.06,
+        11.68,
+        110.71
+      ],
+      "sym_extent": 182.7,
+      "slot": "head",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_head": {
+      "name": "reaper_des_head_head",
+      "mm3_64": "0x3DCD089B5B2E3FED",
+      "verts": 2760,
+      "tris": 2223,
+      "lo": [
+        -9.95,
+        -31.7,
+        -16.38
+      ],
+      "hi": [
+        9.95,
+        5.63,
+        32.66
+      ],
+      "sym_extent": 110.0,
+      "slot": "head",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_projector_glow": {
+      "name": "reaper_des_projector_glow",
+      "mm3_64": "0x54168533366F0BAA",
+      "verts": 1512,
+      "tris": 1008,
+      "lo": [
+        -3.0,
+        -2.17,
+        -2.07
+      ],
+      "hi": [
+        2.89,
+        1.89,
+        2.33
+      ],
+      "sym_extent": 110.0,
+      "emissive": true
+    },
+    "reaper_des_head_fl_hip": {
+      "name": "reaper_des_head_fl_hip",
+      "mm3_64": "0x72C61C503674EBDD",
+      "verts": 557,
+      "tris": 584,
+      "lo": [
+        -12.49,
+        -3.94,
+        -13.12
+      ],
+      "hi": [
+        4.03,
+        6.01,
+        4.03
+      ],
+      "sym_extent": 110.0,
+      "slot": "fl_hip",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_leg_fl_hip": {
+      "name": "reaper_des_leg_fl_hip",
+      "mm3_64": "0x5C11C7B05E5AA552",
+      "verts": 2073,
+      "tris": 1862,
+      "lo": [
+        -11.82,
+        -2.17,
+        -10.93
+      ],
+      "hi": [
+        -0.04,
+        5.74,
+        4.5
+      ],
+      "sym_extent": 110.0,
+      "slot": "fl_hip",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_fl_up": {
+      "name": "reaper_des_head_fl_up",
+      "mm3_64": "0x4B555AF30254976B",
+      "verts": 245,
+      "tris": 288,
+      "lo": [
+        -3.26,
+        -2.75,
+        -3.11
+      ],
+      "hi": [
+        2.95,
+        1.98,
+        3.15
+      ],
+      "sym_extent": 110.0,
+      "slot": "fl_up",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_leg_fl_up": {
+      "name": "reaper_des_leg_fl_up",
+      "mm3_64": "0x65ACC7A93C67215A",
+      "verts": 805,
+      "tris": 748,
+      "lo": [
+        -13.1,
+        -1.34,
+        -1.08
+      ],
+      "hi": [
+        -0.16,
+        7.14,
+        22.64
+      ],
+      "sym_extent": 110.0,
+      "slot": "fl_up",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_fl_lo": {
+      "name": "reaper_des_head_fl_lo",
+      "mm3_64": "0x64F74EB1347FE96F",
+      "verts": 1026,
+      "tris": 992,
+      "lo": [
+        -23.14,
+        -3.27,
+        -44.04
+      ],
+      "hi": [
+        3.08,
+        14.49,
+        3.22
+      ],
+      "sym_extent": 110.0,
+      "slot": "fl_lo",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_leg_fl_lo": {
+      "name": "reaper_des_leg_fl_lo",
+      "mm3_64": "0xCDF9F1B2B91977D4",
+      "verts": 5483,
+      "tris": 4942,
+      "lo": [
+        -20.91,
+        -6.15,
+        -38.66
+      ],
+      "hi": [
+        2.21,
+        12.98,
+        8.4
+      ],
+      "sym_extent": 110.0,
+      "slot": "fl_lo",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_foot_fl_lo": {
+      "name": "reaper_des_foot_fl_lo",
+      "mm3_64": "0x427DA1C61A3178E8",
+      "verts": 11649,
+      "tris": 10652,
+      "lo": [
+        -25.03,
+        -1.38,
+        -46.88
+      ],
+      "hi": [
+        -13.4,
+        16.94,
+        -29.67
+      ],
+      "sym_extent": 110.0,
+      "slot": "fl_lo",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_fr_hip": {
+      "name": "reaper_des_head_fr_hip",
+      "mm3_64": "0x3772C5CE6D24CA79",
+      "verts": 673,
+      "tris": 656,
+      "lo": [
+        -4.02,
+        -3.94,
+        -12.89
+      ],
+      "hi": [
+        12.69,
+        5.98,
+        4.05
+      ],
+      "sym_extent": 110.0,
+      "slot": "fr_hip",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_leg_fr_hip": {
+      "name": "reaper_des_leg_fr_hip",
+      "mm3_64": "0xA6882335BF3AF740",
+      "verts": 2074,
+      "tris": 1862,
+      "lo": [
+        0.01,
+        -2.17,
+        -10.72
+      ],
+      "hi": [
+        12.03,
+        5.72,
+        4.55
+      ],
+      "sym_extent": 110.0,
+      "slot": "fr_hip",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_fr_up": {
+      "name": "reaper_des_head_fr_up",
+      "mm3_64": "0x4CF941632CC6C72E",
+      "verts": 245,
+      "tris": 288,
+      "lo": [
+        -2.93,
+        -2.75,
+        -3.1
+      ],
+      "hi": [
+        3.28,
+        1.97,
+        3.14
+      ],
+      "sym_extent": 110.0,
+      "slot": "fr_up",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_leg_fr_up": {
+      "name": "reaper_des_leg_fr_up",
+      "mm3_64": "0xC7D4E597EC460141",
+      "verts": 808,
+      "tris": 748,
+      "lo": [
+        0.22,
+        -1.35,
+        -1.1
+      ],
+      "hi": [
+        13.27,
+        7.1,
+        22.54
+      ],
+      "sym_extent": 110.0,
+      "slot": "fr_up",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_fr_lo": {
+      "name": "reaper_des_head_fr_lo",
+      "mm3_64": "0x3D26F01426E81040",
+      "verts": 1018,
+      "tris": 992,
+      "lo": [
+        -3.06,
+        -3.28,
+        -43.96
+      ],
+      "hi": [
+        22.42,
+        13.74,
+        3.21
+      ],
+      "sym_extent": 110.0,
+      "slot": "fr_lo",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_leg_fr_lo": {
+      "name": "reaper_des_leg_fr_lo",
+      "mm3_64": "0xB97E3420F6C154CE",
+      "verts": 5500,
+      "tris": 4942,
+      "lo": [
+        -2.18,
+        -6.16,
+        -38.81
+      ],
+      "hi": [
+        20.64,
+        12.99,
+        8.39
+      ],
+      "sym_extent": 110.0,
+      "slot": "fr_lo",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_foot_fr_lo": {
+      "name": "reaper_des_foot_fr_lo",
+      "mm3_64": "0x5B10B4905E21C7F9",
+      "verts": 11553,
+      "tris": 10652,
+      "lo": [
+        12.48,
+        -1.13,
+        -47.03
+      ],
+      "hi": [
+        23.62,
+        15.93,
+        -29.8
+      ],
+      "sym_extent": 110.0,
+      "slot": "fr_lo",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_bl_hip": {
+      "name": "reaper_des_head_bl_hip",
+      "mm3_64": "0xE2FA254E576053BB",
+      "verts": 673,
+      "tris": 656,
+      "lo": [
+        -10.24,
+        -7.92,
+        -14.37
+      ],
+      "hi": [
+        3.94,
+        3.96,
+        4.01
+      ],
+      "sym_extent": 110.0,
+      "slot": "bl_hip",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_leg_bl_hip": {
+      "name": "reaper_des_leg_bl_hip",
+      "mm3_64": "0xF52CE4DD1979B99E",
+      "verts": 2073,
+      "tris": 1862,
+      "lo": [
+        -9.54,
+        -7.32,
+        -12.17
+      ],
+      "hi": [
+        0.39,
+        1.46,
+        4.26
+      ],
+      "sym_extent": 110.0,
+      "slot": "bl_hip",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_bl_up": {
+      "name": "reaper_des_head_bl_up",
+      "mm3_64": "0x02F8B79F27F04A65",
+      "verts": 245,
+      "tris": 288,
+      "lo": [
+        -2.69,
+        -2.95,
+        -3.06
+      ],
+      "hi": [
+        3.22,
+        2.33,
+        3.11
+      ],
+      "sym_extent": 110.0,
+      "slot": "bl_up",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_leg_bl_up": {
+      "name": "reaper_des_leg_bl_up",
+      "mm3_64": "0x2DB09553CAF306C1",
+      "verts": 810,
+      "tris": 748,
+      "lo": [
+        -12.32,
+        -11.01,
+        -1.32
+      ],
+      "hi": [
+        0.4,
+        0.18,
+        21.65
+      ],
+      "sym_extent": 110.0,
+      "slot": "bl_up",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_bl_lo": {
+      "name": "reaper_des_head_bl_lo",
+      "mm3_64": "0xAC4B8089898777F2",
+      "verts": 1107,
+      "tris": 1064,
+      "lo": [
+        -20.14,
+        -17.39,
+        -43.83
+      ],
+      "hi": [
+        3.22,
+        2.93,
+        3.22
+      ],
+      "sym_extent": 110.0,
+      "slot": "bl_lo",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_leg_bl_lo": {
+      "name": "reaper_des_leg_bl_lo",
+      "mm3_64": "0x67EF49FF3B85E552",
+      "verts": 5492,
+      "tris": 4942,
+      "lo": [
+        -19.45,
+        -15.45,
+        -38.65
+      ],
+      "hi": [
+        2.91,
+        3.48,
+        8.4
+      ],
+      "sym_extent": 110.0,
+      "slot": "bl_lo",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_foot_bl_lo": {
+      "name": "reaper_des_foot_bl_lo",
+      "mm3_64": "0xECC6B27DEA584EDC",
+      "verts": 11618,
+      "tris": 10652,
+      "lo": [
+        -21.69,
+        -19.35,
+        -46.92
+      ],
+      "hi": [
+        -8.77,
+        -3.78,
+        -29.64
+      ],
+      "sym_extent": 110.0,
+      "slot": "bl_lo",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_br_hip": {
+      "name": "reaper_des_head_br_hip",
+      "mm3_64": "0xC896E2F07A96A942",
+      "verts": 575,
+      "tris": 584,
+      "lo": [
+        -3.9,
+        -8.04,
+        -14.0
+      ],
+      "hi": [
+        10.6,
+        3.95,
+        3.99
+      ],
+      "sym_extent": 110.0,
+      "slot": "br_hip",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_leg_br_hip": {
+      "name": "reaper_des_leg_br_hip",
+      "mm3_64": "0x732BF4364D9DC4A1",
+      "verts": 2072,
+      "tris": 1862,
+      "lo": [
+        -0.29,
+        -7.47,
+        -11.8
+      ],
+      "hi": [
+        9.91,
+        1.43,
+        4.32
+      ],
+      "sym_extent": 110.0,
+      "slot": "br_hip",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_br_up": {
+      "name": "reaper_des_head_br_up",
+      "mm3_64": "0x3C214EC5641497F0",
+      "verts": 245,
+      "tris": 288,
+      "lo": [
+        -3.2,
+        -2.95,
+        -3.06
+      ],
+      "hi": [
+        2.72,
+        2.32,
+        3.13
+      ],
+      "sym_extent": 110.0,
+      "slot": "br_up",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_leg_br_up": {
+      "name": "reaper_des_leg_br_up",
+      "mm3_64": "0x421B6673EAA29661",
+      "verts": 806,
+      "tris": 748,
+      "lo": [
+        -0.34,
+        -11.08,
+        -1.35
+      ],
+      "hi": [
+        12.53,
+        0.16,
+        21.49
+      ],
+      "sym_extent": 110.0,
+      "slot": "br_up",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_br_lo": {
+      "name": "reaper_des_head_br_lo",
+      "mm3_64": "0x190B69EA5B3FC569",
+      "verts": 1107,
+      "tris": 1064,
+      "lo": [
+        -3.19,
+        -17.17,
+        -44.09
+      ],
+      "hi": [
+        19.55,
+        2.93,
+        3.23
+      ],
+      "sym_extent": 110.0,
+      "slot": "br_lo",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_leg_br_lo": {
+      "name": "reaper_des_leg_br_lo",
+      "mm3_64": "0x767B13F81C9FECC2",
+      "verts": 5510,
+      "tris": 4942,
+      "lo": [
+        -2.89,
+        -15.28,
+        -38.94
+      ],
+      "hi": [
+        17.93,
+        3.48,
+        8.4
+      ],
+      "sym_extent": 110.0,
+      "slot": "br_lo",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_foot_br_lo": {
+      "name": "reaper_des_foot_br_lo",
+      "mm3_64": "0xFEA673B6D47A2895",
+      "verts": 11607,
+      "tris": 10652,
+      "lo": [
+        8.28,
+        -19.1,
+        -47.16
+      ],
+      "hi": [
+        21.03,
+        -3.59,
+        -29.92
+      ],
+      "sym_extent": 110.0,
+      "slot": "br_lo",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_shell_plate_tl": {
+      "name": "reaper_des_shell_plate_tl",
+      "mm3_64": "0xFB36790307C31101",
+      "verts": 473,
+      "tris": 560,
+      "lo": [
+        -8.76,
+        -12.66,
+        -4.68
+      ],
+      "hi": [
+        7.83,
+        6.58,
+        8.42
+      ],
+      "sym_extent": 110.0,
+      "slot": "plate_tl",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_shell_plate_tr": {
+      "name": "reaper_des_shell_plate_tr",
+      "mm3_64": "0xF775328C72D25017",
+      "verts": 473,
+      "tris": 560,
+      "lo": [
+        -7.83,
+        -12.66,
+        -4.68
+      ],
+      "hi": [
+        8.76,
+        6.58,
+        8.42
+      ],
+      "sym_extent": 110.0,
+      "slot": "plate_tr",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_plate_bl_sh": {
+      "name": "reaper_des_head_plate_bl_sh",
+      "mm3_64": "0xB5802D1F46C02E78",
+      "verts": 91,
+      "tris": 80,
+      "lo": [
+        -3.18,
+        -3.16,
+        -1.41
+      ],
+      "hi": [
+        -2.35,
+        -1.41,
+        -0.52
+      ],
+      "sym_extent": 110.0,
+      "slot": "plate_bl_sh",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_leg_plate_bl_sh": {
+      "name": "reaper_des_leg_plate_bl_sh",
+      "mm3_64": "0x531FB68E0C51A38A",
+      "verts": 547,
+      "tris": 496,
+      "lo": [
+        -3.14,
+        -2.42,
+        -1.29
+      ],
+      "hi": [
+        1.08,
+        1.1,
+        0.86
+      ],
+      "sym_extent": 110.0,
+      "slot": "plate_bl_sh",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_plate_bl_el": {
+      "name": "reaper_des_head_plate_bl_el",
+      "mm3_64": "0xA0B19CBDAE6319FA",
+      "verts": 91,
+      "tris": 80,
+      "lo": [
+        0.68,
+        2.81,
+        -0.17
+      ],
+      "hi": [
+        2.33,
+        3.8,
+        0.81
+      ],
+      "sym_extent": 110.0,
+      "slot": "plate_bl_el",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_leg_plate_bl_el": {
+      "name": "reaper_des_leg_plate_bl_el",
+      "mm3_64": "0xFC7563419761B3EB",
+      "verts": 841,
+      "tris": 788,
+      "lo": [
+        -1.05,
+        -0.99,
+        -0.73
+      ],
+      "hi": [
+        2.37,
+        4.91,
+        1.02
+      ],
+      "sym_extent": 110.0,
+      "slot": "plate_bl_el",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_shell_plate_bl_tip": {
+      "name": "reaper_des_shell_plate_bl_tip",
+      "mm3_64": "0xC5E7F66D0FFAA87B",
+      "verts": 536,
+      "tris": 640,
+      "lo": [
+        -8.04,
+        -5.69,
+        -5.85
+      ],
+      "hi": [
+        5.3,
+        5.91,
+        7.11
+      ],
+      "sym_extent": 110.0,
+      "slot": "plate_bl_tip",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_plate_br_sh": {
+      "name": "reaper_des_head_plate_br_sh",
+      "mm3_64": "0x7E8D72EC11FC67CC",
+      "verts": 91,
+      "tris": 80,
+      "lo": [
+        2.35,
+        -3.16,
+        -1.41
+      ],
+      "hi": [
+        3.18,
+        -1.41,
+        -0.52
+      ],
+      "sym_extent": 110.0,
+      "slot": "plate_br_sh",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_leg_plate_br_sh": {
+      "name": "reaper_des_leg_plate_br_sh",
+      "mm3_64": "0x67507C670BBDAB11",
+      "verts": 547,
+      "tris": 496,
+      "lo": [
+        -1.08,
+        -2.42,
+        -1.29
+      ],
+      "hi": [
+        3.14,
+        1.1,
+        0.86
+      ],
+      "sym_extent": 110.0,
+      "slot": "plate_br_sh",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_plate_br_el": {
+      "name": "reaper_des_head_plate_br_el",
+      "mm3_64": "0xC3837AC3438389FF",
+      "verts": 91,
+      "tris": 80,
+      "lo": [
+        -2.33,
+        2.81,
+        -0.17
+      ],
+      "hi": [
+        -0.68,
+        3.8,
+        0.81
+      ],
+      "sym_extent": 110.0,
+      "slot": "plate_br_el",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_leg_plate_br_el": {
+      "name": "reaper_des_leg_plate_br_el",
+      "mm3_64": "0xB1F15A64E1CC1F02",
+      "verts": 841,
+      "tris": 788,
+      "lo": [
+        -2.37,
+        -0.99,
+        -0.73
+      ],
+      "hi": [
+        1.05,
+        4.91,
+        1.02
+      ],
+      "sym_extent": 110.0,
+      "slot": "plate_br_el",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_shell_plate_br_tip": {
+      "name": "reaper_des_shell_plate_br_tip",
+      "mm3_64": "0xABF433EF6D39E322",
+      "verts": 536,
+      "tris": 640,
+      "lo": [
+        -5.3,
+        -5.69,
+        -5.85
+      ],
+      "hi": [
+        8.04,
+        5.91,
+        7.11
+      ],
+      "sym_extent": 110.0,
+      "slot": "plate_br_tip",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_mouth": {
+      "name": "reaper_des_head_mouth",
+      "mm3_64": "0xEC1E685946A345F3",
+      "verts": 2077,
+      "tris": 1998,
+      "lo": [
+        -5.33,
+        -4.61,
+        -10.09
+      ],
+      "hi": [
+        5.33,
+        7.81,
+        6.33
+      ],
+      "sym_extent": 110.0,
+      "slot": "mouth",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_claw_c_base": {
+      "name": "reaper_des_head_claw_c_base",
+      "mm3_64": "0x405033F181C46D0A",
+      "verts": 849,
+      "tris": 840,
+      "lo": [
+        -1.34,
+        -3.6,
+        -4.52
+      ],
+      "hi": [
+        1.34,
+        1.36,
+        1.36
+      ],
+      "sym_extent": 110.0,
+      "slot": "claw_c_base",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_claw_c_elbow": {
+      "name": "reaper_des_head_claw_c_elbow",
+      "mm3_64": "0x4FF6FC7707599530",
+      "verts": 863,
+      "tris": 892,
+      "lo": [
+        -1.08,
+        -4.34,
+        -4.1
+      ],
+      "hi": [
+        1.08,
+        1.19,
+        1.15
+      ],
+      "sym_extent": 110.0,
+      "slot": "claw_c_elbow",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_claw_c_tip": {
+      "name": "reaper_des_head_claw_c_tip",
+      "mm3_64": "0x6EE1B65BBCBD4539",
+      "verts": 1213,
+      "tris": 1142,
+      "lo": [
+        -2.85,
+        -3.68,
+        -10.5
+      ],
+      "hi": [
+        2.85,
+        9.64,
+        2.87
+      ],
+      "sym_extent": 110.0,
+      "slot": "claw_c_tip",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_claw_tl_base": {
+      "name": "reaper_des_head_claw_tl_base",
+      "mm3_64": "0xC97C5ECDAB516DF6",
+      "verts": 798,
+      "tris": 756,
+      "lo": [
+        -2.61,
+        -5.94,
+        -2.74
+      ],
+      "hi": [
+        1.43,
+        2.14,
+        1.44
+      ],
+      "sym_extent": 110.0,
+      "slot": "claw_tl_base",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_claw_tl_elbow": {
+      "name": "reaper_des_head_claw_tl_elbow",
+      "mm3_64": "0x17C4E8728B9E8B68",
+      "verts": 908,
+      "tris": 938,
+      "lo": [
+        -4.94,
+        -1.49,
+        -4.0
+      ],
+      "hi": [
+        1.26,
+        4.55,
+        1.24
+      ],
+      "sym_extent": 110.0,
+      "slot": "claw_tl_elbow",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_claw_tl_tip": {
+      "name": "reaper_des_head_claw_tl_tip",
+      "mm3_64": "0x96BD8EDFD570DE5E",
+      "verts": 1732,
+      "tris": 1742,
+      "lo": [
+        -4.13,
+        -5.93,
+        -4.09
+      ],
+      "hi": [
+        1.1,
+        9.3,
+        1.28
+      ],
+      "sym_extent": 110.0,
+      "slot": "claw_tl_tip",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_claw_tr_base": {
+      "name": "reaper_des_head_claw_tr_base",
+      "mm3_64": "0xB473696908703485",
+      "verts": 798,
+      "tris": 756,
+      "lo": [
+        -1.43,
+        -5.94,
+        -2.74
+      ],
+      "hi": [
+        2.61,
+        2.14,
+        1.44
+      ],
+      "sym_extent": 110.0,
+      "slot": "claw_tr_base",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_claw_tr_elbow": {
+      "name": "reaper_des_head_claw_tr_elbow",
+      "mm3_64": "0x125FAD02F1C2DF58",
+      "verts": 908,
+      "tris": 938,
+      "lo": [
+        -1.26,
+        -1.49,
+        -4.0
+      ],
+      "hi": [
+        4.94,
+        4.55,
+        1.24
+      ],
+      "sym_extent": 110.0,
+      "slot": "claw_tr_elbow",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_claw_tr_tip": {
+      "name": "reaper_des_head_claw_tr_tip",
+      "mm3_64": "0x1A0D72F78FB12146",
+      "verts": 1732,
+      "tris": 1742,
+      "lo": [
+        -1.1,
+        -5.93,
+        -4.09
+      ],
+      "hi": [
+        4.13,
+        9.3,
+        1.28
+      ],
+      "sym_extent": 110.0,
+      "slot": "claw_tr_tip",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_claw_bl_base": {
+      "name": "reaper_des_head_claw_bl_base",
+      "mm3_64": "0x36304EDAC501EB43",
+      "verts": 796,
+      "tris": 756,
+      "lo": [
+        -2.45,
+        -3.94,
+        -2.6
+      ],
+      "hi": [
+        1.04,
+        1.71,
+        1.02
+      ],
+      "sym_extent": 110.0,
+      "slot": "claw_bl_base",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_claw_bl_elbow": {
+      "name": "reaper_des_head_claw_bl_elbow",
+      "mm3_64": "0xB47D0A8C679344AD",
+      "verts": 911,
+      "tris": 938,
+      "lo": [
+        -2.02,
+        -1.06,
+        -3.32
+      ],
+      "hi": [
+        0.83,
+        3.93,
+        0.96
+      ],
+      "sym_extent": 110.0,
+      "slot": "claw_bl_elbow",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_claw_bl_tip": {
+      "name": "reaper_des_head_claw_bl_tip",
+      "mm3_64": "0x488F9738C6A1FB4C",
+      "verts": 1732,
+      "tris": 1742,
+      "lo": [
+        -2.93,
+        -4.24,
+        -2.94
+      ],
+      "hi": [
+        1.4,
+        6.66,
+        0.8
+      ],
+      "sym_extent": 110.0,
+      "slot": "claw_bl_tip",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_claw_br_base": {
+      "name": "reaper_des_head_claw_br_base",
+      "mm3_64": "0xC54B428EA0AFFB90",
+      "verts": 796,
+      "tris": 756,
+      "lo": [
+        -1.04,
+        -3.94,
+        -2.6
+      ],
+      "hi": [
+        2.45,
+        1.71,
+        1.02
+      ],
+      "sym_extent": 110.0,
+      "slot": "claw_br_base",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_claw_br_elbow": {
+      "name": "reaper_des_head_claw_br_elbow",
+      "mm3_64": "0x6D9BFC3069E4C3D3",
+      "verts": 911,
+      "tris": 938,
+      "lo": [
+        -0.83,
+        -1.06,
+        -3.32
+      ],
+      "hi": [
+        2.02,
+        3.93,
+        0.96
+      ],
+      "sym_extent": 110.0,
+      "slot": "claw_br_elbow",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_head_claw_br_tip": {
+      "name": "reaper_des_head_claw_br_tip",
+      "mm3_64": "0x311C7EA2B95E793B",
+      "verts": 1732,
+      "tris": 1742,
+      "lo": [
+        -1.4,
+        -4.24,
+        -2.94
+      ],
+      "hi": [
+        2.93,
+        6.66,
+        0.8
+      ],
+      "sym_extent": 110.0,
+      "slot": "claw_br_tip",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_des_core": {
+      "name": "reaper_des_core",
+      "mm3_64": "0xAE6AE4862C29A45E",
+      "verts": 176,
+      "tris": 288,
+      "lo": [
+        -1.48,
+        -1.48,
+        -1.48
+      ],
+      "hi": [
+        1.48,
+        1.48,
+        1.48
+      ],
+      "sym_extent": 110.0,
+      "emissive": true
+    },
+    "reaper_des_beam": {
+      "name": "reaper_des_beam",
+      "mm3_64": "0xB54F624FE036A6E3",
+      "verts": 85,
+      "tris": 128,
+      "lo": [
+        -0.56,
+        -10.0,
+        -0.56
+      ],
+      "hi": [
+        0.56,
+        10.0,
+        0.56
+      ],
+      "sym_extent": 110.0,
+      "emissive": true
+    }
+  },
+  "gun_on_head_m": [
+    0.058,
+    6.297,
+    -5.385
+  ],
+  "beam_segment_length_m": 20.0,
+  "leg_chains_320": [
+    [
+      3,
+      4,
+      [
+        -41.301,
+        20.128,
+        -93.859
+      ]
+    ],
+    [
+      3,
+      4,
+      [
+        -41.301,
+        20.128,
+        -93.859
+      ]
+    ],
+    [
+      6,
+      7,
+      [
+        37.791,
+        12.381,
+        -94.068
+      ]
+    ],
+    [
+      9,
+      10,
+      [
+        -29.843,
+        -27.305,
+        -93.845
+      ]
+    ],
+    [
+      12,
+      13,
+      [
+        29.0,
+        -26.203,
+        -94.317
+      ]
+    ]
+  ]
+}

@@ -1,6 +1,7 @@
-//! ReaperVI — Mass Effect 3's Sovereign and Harbinger as patrolling hazards for GTA VI (VISE ABI 1.2..1.7).
+//! ReaperVI — Mass Effect 3's Sovereign, Harbinger and a Destroyer as patrolling hazards for GTA VI (VISE ABI 1.2..1.7).
 
 mod anim;
+mod buildings;
 mod config;
 mod log;
 mod maptypes;
@@ -9,6 +10,7 @@ mod natives;
 mod object_spawn;
 mod parts_gen;
 mod parts_har;
+mod parts_des;
 mod reaper;
 mod rig;
 mod ui;
@@ -95,11 +97,12 @@ pub unsafe extern "C" fn vise_plugin_init(
     let host_ptr = HostPtr(host);
 
     log::info(&format!(
-        "ReaperVI v{} loaded from {} (hotkeys: Sovereign {:#x}, Harbinger {:#x}, patrol_r={:.0}m, beam={})",
+        "ReaperVI v{} loaded from {} (hotkeys: Sovereign {:#x}, Harbinger {:#x}, Destroyer {:#x}, patrol_r={:.0}m, beam={})",
         env!("CARGO_PKG_VERSION"),
         dir.display(),
         cfg.hotkey_vk,
         cfg.hotkey_harbinger_vk,
+        cfg.hotkey_destroyer_vk,
         cfg.patrol_radius_m,
         cfg.beam_enabled
     ));
@@ -136,7 +139,7 @@ pub unsafe extern "C" fn vise_plugin_init(
     }
 
     *slot = Some(Session { host: host_ptr, tick: tick_handle, hud: hud_handle, ui: ui_handle, key: key_handle });
-    host_ptr.log_info("ReaperVI ready (F8 Sovereign, F3 Harbinger, or Insert -> ReaperVI)");
+    host_ptr.log_info("ReaperVI ready (F8 Sovereign, F3 Harbinger, F1 Destroyer, or Insert -> ReaperVI)");
     VISE_OK
 }
 

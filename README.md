@@ -1,19 +1,25 @@
-# ReaperVI — Sovereign and Harbinger for GTA VI (VISE)
+# ReaperVI — Sovereign, Harbinger and a Destroyer for GTA VI (VISE)
 
-A **640 m Sovereign-class Reaper** and the **960 m Harbinger**, separately or together. Each descends on Vice City in single-player PC **GTA VI (`1.0.2.1`)**: it lands, stalks the area, hunts you and the traffic around you, and burns the streets with its red beams. It's a native Rust [VISE](https://github.com/letilav0/VISE) plugin (`ReaperVI.asi`) with **zero base-game file overrides**. It's offline and story mode only.
+A **640 m Sovereign-class Reaper**, the **960 m Harbinger** and a **160 m Destroyer**, separately or together. Each descends on Vice City in single-player PC **GTA VI (`1.0.2.1`)**: it lands, stalks the area, hunts you and the traffic around you, and burns the streets with its red beams. It's a native Rust [VISE](https://github.com/letilav0/VISE) plugin (`ReaperVI.asi`) with **zero base-game file overrides**. It's offline and story mode only.
 
 This repository ships **code only**. Every model, texture and sound is rebuilt on your PC from your own copies of *Mass Effect 3 Legendary Edition* and *GTA VI* by the setup script.
 
 ## Features
+- **Destroyer (`F1`): 160 m (its canon size), 61 body parts, 63 add-on models.**
+  - ME3's destroyer without the cannon on its back, built from its own four meshes, textures and skeleton, with its own BioWare animations (`CB_Idle`, `CB_Walk`, `CB_Fire`, `CB_OpenMouthPose`).
+  - **Gliding landing.** It doesn't drop straight down like the others. It comes in folded up for flight, nose down, on a long shallow glide. It flares nose-up as it brakes, and unfolds its legs (ME3's fold, staggered leg by leg) in the last few seconds. Its hind feet touch down first, like an airliner's main gear. Its nose then comes down onto its front feet with a stomp, a crouch and a flash, and it slides to a stop on its planted feet.
+  - **Walks on its legs.** It walks at 0.4× its canon pace (about 7 m/s), with its planted feet pinned to the ground. It turns in wide arcs. When a planted foot falls too far behind, it lifts and takes a quick catch-up step to its new spot, one foot or one diagonal pair at a time.
+  - **One projector**, behind the four armoured face plates. As it charges (3 s), the plates swing open as in ME3 and bare the glowing emitter, and it slows to a halt. The beam fires straight ahead from the emitter, so the Destroyer turns to face what it shoots. The head lunges forward as the charge completes, the plates close after the burst, and it walks on.
+  - Its head proper, the pod below the plates, has five three-segment claws that move with ME3's idle, walk and fire animations.
 - **Harbinger (`F3`): 960 m, 50 entities, 25 add-on models.**
   - It's built from its own ME3 mesh (`HarbingerA_MDL`), and walks on four legs with Sovereign's animations enlarged.
   - Three beams fire from the front plate, each with its own cone, target and timer.
   - Its six amber eyes glow in any light, with the long horizontal lens streaks they have in ME3.
   - It uses its own laser sounds, and mixes its growls with the horns while it hunts.
-  - Both Reapers can be out at once. They steer around each other.
+  - All three can be out at once. They steer around each other.
 - **Sovereign (`F8`): 640 m, 35 entities, 23 add-on models.**
   - The body has 21 rigid parts: the hull, crest, claws, FrontClav, 12 leg segments and the two projector arms. They're driven by BioWare's own *Mass Effect 3* `SOV_Idle` and `SOV_Walk` animations, plus a descent-and-unfold landing.
-  - Sizes are set at build time (`--height`, `--harbinger-height`). `src/parts_gen.rs` and `src/parts_har.rs` are generated to match.
+  - Sizes are set at build time (`--height`, `--harbinger-height`, `--destroyer-height`). `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs` are generated to match.
 - **Real ME3 textures.** Sovereign's 2K diffuse and 1K normal maps stream at runtime through `vise-textures.asi` (`.dgtex`), with no `.rpf` repacking.
 - **Terrain IK and foot pinning.** Each leg uses a two-bone IK that fits its foot to slopes, and planted feet stay pinned while the others step.
 - **Sovereign's aimable twin projectors.**
@@ -25,6 +31,8 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - ME3's iconic horn sounds once as it lands (a London horn).
   - While it hunts, it plays one of 7 takes from Tuchanka, London and the Earth prologue, chosen at random every 22–34 s.
   - Its range scales with the Reaper, so you hear it across the map. Footstep stomps, servo whine and beam charge/sweep sounds play too, all positioned in 3D through VISE's XAudio2 audio (`scripts/reaper_vi_audio.luau`).
+- **Solid bodies.** Every body part, hull to feet, carries 16 collision boxes fitted to its mesh, so vehicles, aircraft and people can hit it. The Reapers themselves move by script: nothing can push them over.
+- **Buildings.** It scans ahead for buildings too tall to walk on and walks round them, choosing the clear heading nearest its goal. If it is boxed in, it slows down while it turns out. Its feet plant on lower roofs: up to 36 m for Sovereign, 54 m for Harbinger and 35 m (about 11 storeys) for the Destroyer, whose hips stand only 27–35 m up. A swinging foot rises before it reaches the wall. Legs that still go into a building set off a blast, a crash and camera shake.
 - **Storm weather and lightning** as it arrives (optional).
 - **Zero base-game overrides.** Models load from `plugins/ReaperVI_assets/`, textures from `mods/textures/reaper_vi/` and audio from `scripts/reaper_vi_audio/`.
 
@@ -44,15 +52,15 @@ python setup_reaper.py
 It does the whole job, start to finish:
 
 1. Installs Pillow. Downloads the open-source tools: VISE, OpenRAGE, UE Viewer (`umodel`) and `vgmstream-cli`.
-2. Extracts Sovereign's mesh, animations and 4K textures from ME3 LE (`BioD_Cat002_080Reapers.pcc`), and Harbinger's mesh (`BioD_End001_900Facility.pcc`).
+2. Extracts Sovereign's mesh, animations and 4K textures from ME3 LE (`BioD_Cat002_080Reapers.pcc`), Harbinger's mesh (`BioD_End001_900Facility.pcc`), and the Destroyer's meshes and textures (`BioD_Gth002_999Reaper.pcc`) and animations (`BioD_Kro002_875Reaper.pcc`).
 3. Extracts and decodes the Reaper audio from ME3 LE: the landing horn, 7 hunting horns, stomp, beam charge/sweep, servos, and Harbinger's laser and growls.
 4. Extracts 3 stock GTA VI files with OpenRAGE:
    - `Prop_Am_Camera_Action_01a.#dr` and `am_electronics.#typ`, the model and archetype templates for the body parts.
    - `le_led_diode_02_red.#dr`, the self-lit shader for the beams and projector cores.
 5. Converts everything:
-   - 48 `.zdr` + 48 `.ztyp` props (Sovereign 23 of each, Harbinger 25)
-   - 7 `.dgtex` textures
-   - `src/reaper_anims.bin`, `src/parts_gen.rs` and `src/parts_har.rs`
+   - 111 `.zdr` + 111 `.ztyp` props (Sovereign 23 of each, Harbinger 25, Destroyer 63)
+   - 16 `.dgtex` textures
+   - `src/reaper_anims.bin`, `src/reaper_des_anims.bin`, `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs`
 6. Compiles `ReaperVI.asi`.
 7. Installs into `vodka-win64`, sets up the `vise-textures` pool junction, and checks the result.
 
@@ -71,6 +79,7 @@ Other flags:
 |---|---|
 | `--height <m>` | Sovereign's height in metres (default 640) |
 | `--harbinger-height <m>` | Harbinger's height in metres (default 960) |
+| `--destroyer-height <m>` | The Destroyer's height in metres (default 160, canon) |
 | `--uninstall` | Removes every ReaperVI file |
 | `--skip-build` | Assets only, no compile |
 | `--skip-audio` | Skips the audio extraction |
@@ -96,9 +105,9 @@ Other flags:
      --donor-dr <...> --donor-typ <...> --emissive-donor <...> --stock-pool <GTA VI>\data\ttdb\props\ttdb_props_1_3.ttpf `
      --height 640 --out <dir> --dgtex-out <dir>
    ```
-   Run it again with `--class harbinger --psk <HarbingerA_MDL.psk> --height 960` and the same output folders.
+   Run it again with `--class harbinger --psk <HarbingerA_MDL.psk> --height 960` and the same output folders, then with `--class destroyer --height 160 --destroyer-dir <umodel output folder>` (it reads `BioD_Gth002_999Reaper\SkeletalMesh3\RPR_BOS_*_NKDa_MDL.psk`, `...\Texture2D\RPR_BOS_*` and `BioD_Kro002_875Reaper\AnimSet\BioAnimSetData_5.psa` there).
 
-   This step also writes `src/parts_gen.rs`, `src/parts_har.rs` and `src/reaper_anims.bin`, which the plugin compiles against. Rebuild the plugin after it.
+   This step also writes `src/parts_gen.rs`, `src/parts_har.rs`, `src/parts_des.rs`, `src/reaper_anims.bin` and `src/reaper_des_anims.bin`, which the plugin compiles against. Rebuild the plugin after it.
 5. **Build `ReaperVI.asi`** (use a Visual Studio x64 Developer Prompt if linking fails):
    ```powershell
    cargo build --release --offline
@@ -110,16 +119,18 @@ Other flags:
    - `scripts/reaper_vi_audio.luau` goes to `scripts/`, and the 22 `.wav` clips to `scripts/reaper_vi_audio/`.
 
 ## Controls and configuration
-- **`F8`** spawns or despawns Sovereign, and **`F3`** Harbinger. Change them with `hotkey_vk` and `hotkey_harbinger_vk` in `plugins/ReaperVI.ini`.
+- **`F8`** spawns or despawns Sovereign, **`F3`** Harbinger and **`F1`** the Destroyer. Change them with `hotkey_vk`, `hotkey_harbinger_vk` and `hotkey_destroyer_vk` in `plugins/ReaperVI.ini`.
 - **VISE menu**, for each Reaper: spawn (patrol or static), despawn, fire a beam, sound the horn.
 - **`plugins/ReaperVI.ini`** is created on first launch. Its keys:
 
 | Key | What it sets |
 |---|---|
-| `hotkey_vk`, `hotkey_harbinger_vk` | Spawn/despawn keys for Sovereign and Harbinger |
+| `hotkey_vk`, `hotkey_harbinger_vk`, `hotkey_destroyer_vk` | Spawn/despawn keys for Sovereign, Harbinger and the Destroyer |
 | `patrol_radius_m`, `patrol_speed_mps`, `follow_player_district` | Where and how fast it roams |
 | `beam_enabled`, `beam_interval_s`, `target_player` | Firing |
 | `beam_3d`, `beam_2d_glow` | Self-lit rods, and the glow drawn around them |
+| `solid_body` | Solid body parts (read when it spawns) |
+| `buildings` | Steering round tall buildings, feet on lower roofs, building impacts |
 | `storm_weather` | Storm and lightning as it arrives |
 | `audio_volume` | Volume of all its sounds |
 | `show_blip`, `show_hud` | Map blip and on-screen info |
@@ -138,7 +149,7 @@ It removes:
 
 ## Credits and disclosure
 - Built on [VISE](https://github.com/letilav0/VISE) (prop and texture streaming, `vise-textures.asi`, Luau, XAudio2 audio) and [OpenRAGE](https://github.com/Two-Play/openrage). Assets are extracted with [UE Viewer](https://www.gildor.org/en/projects/umodel) and [vgmstream](https://github.com/vgmstream/vgmstream).
-- *Mass Effect*, Sovereign and Harbinger are trademarks of Electronic Arts / BioWare. *Grand Theft Auto VI* is a trademark of Rockstar Games.
+- *Mass Effect*, Sovereign, Harbinger and the Reaper destroyer are trademarks of Electronic Arts / BioWare. *Grand Theft Auto VI* is a trademark of Rockstar Games.
   - No proprietary game assets are distributed in this repository.
   - Files the setup script builds come from your own game installs. Don't redistribute them.
 - Developed with AI coding assistance (Antigravity / universal-modder, Claude Code).
