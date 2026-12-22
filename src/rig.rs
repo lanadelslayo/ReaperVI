@@ -59,6 +59,9 @@ pub struct ReaperRig {
     beam_segs: usize,
     logged_missing_models: bool,
     logged_models_ready: bool,
+    /// Body parts stay hidden until the whole rig is up (`reveal`), so it doesn't appear piece by
+    /// piece (very visible at 2 km, 110-150 parts; 2026-12-22).
+    revealed: bool,
 }
 
 impl ReaperRig {
@@ -72,6 +75,7 @@ impl ReaperRig {
             beam_segs,
             logged_missing_models: false,
             logged_models_ready: false,
+            revealed: false,
         }
     }
 
@@ -198,12 +202,10 @@ impl ReaperRig {
                                     natives::set_entity_load_collision(host, h, true);
                                 }
                             }
-                            natives::set_entity_lod_dist(host, h, 8000);
-                            if i >= self.model.body_parts.len() {
-                                natives::set_entity_visible(host, h, false);
-                            } else {
-                                natives::set_entity_visible(host, h, true);
-                            }
+                            // Drawn from 8 km, or 5 heights for a Reaper over 1.6 km tall
+                            natives::set_entity_lod_dist(host, h, (5.0 * self.model.height_m).max(8000.0) as i32);
+                            let body = i < self.model.body_parts.len();
+                            natives::set_entity_visible(host, h, body && self.revealed);
                             self.slots[i].handle = h;
                             self.slots[i].state = SlotState::Ready;
                             log::info(&format!("rig: spawned part[{i}] {} handle={:#x}:{:#x}", spec.name, h[0], h[1]));
@@ -247,6 +249,18 @@ impl ReaperRig {
         object_spawn::collect_abandoned(host);
         self.logged_missing_models = false;
         self.logged_models_ready = false;
+        self.revealed = false;
+    }
+
+    /// Shows every body part at once, and any that spawn later as they come.
+    pub fn reveal(&mut self, host: HostPtr) {
+        self.revealed = true;
+        for i in 0..self.model.body_parts.len() {
+            let h = self.slots[i].handle;
+            if self.slots[i].state == SlotState::Ready && handle_valid(h) {
+                natives::set_entity_visible(host, h, true);
+            }
+        }
     }
 
     /// Every projector's muzzle (beam origin) in world coordinates, from the animated pose.

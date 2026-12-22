@@ -7,7 +7,7 @@
 //!   vehicle, else the closest ped, else open ground. Destroyer-style white-pink core + Gaussian
 //!   crimson aura + LOS-tested occlusion.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::buildings::{self, Buildings};
@@ -337,8 +337,44 @@ struct Controller {
 
 /// One controller per entry of `CLASSES`, in the same order (empty until `init`).
 static CTRL: OnceLock<Mutex<Vec<Controller>>> = OnceLock::new();
-/// The storm is on because of us. Shared: it stays until the last Reaper leaves.
+/// The storm is on (frozen) because of us. Shared: it is held while any Reaper is still coming
+/// down, and released once all of them have landed or left: it then clears at a natural pace and the
+/// weather is handed back to the game (`weather.rs`), so the game's weather runs as normal from then
+/// on (user, 2026-12-22).
 static STORM_ON: AtomicBool = AtomicBool::new(false);
+/// One bit per class (its index in `CLASSES`) for each Reaper spawned under the storm that hasn't
+/// landed yet.
+static STORM_LANDING: AtomicU32 = AtomicU32::new(0);
+
+/// The bit of `class` in `STORM_LANDING`.
+fn storm_bit(class: &ReaperClass) -> u32 {
+    1 << CLASSES.iter().position(|c| c.tag == class.tag).unwrap_or(31)
+}
+
+/// Asks the Luau script to hold down the storm's haze (fog, rain fog, aerosol haze; see
+/// `scripts/reaper_vi_audio.luau`), or with `fade_s` to fade the hold out over that long.
+fn emit_haze(host: HostPtr, cfg: &Config, fade_s: Option<f32>) {
+    let payload = match fade_s {
+        None => format!(
+            r#"{{"cmd":"fog_hold","density":{:.6},"rain_keep":{:.3},"aerosol_max":{:.3}}}"#,
+            cfg.storm_fog_density, cfg.storm_rain_fog_keep, cfg.storm_aerosol_max
+        ),
+        Some(s) => format!(r#"{{"cmd":"fog_release","fade_s":{s:.1}}}"#),
+    };
+    host.emit_event("reaper_vi:audio", &payload);
+}
+
+/// `class` has landed or left: once no Reaper is still coming down, release the storm. It clears
+/// over `storm_clear_s` (the haze hold fades out with it) before the weather is the game's again.
+fn storm_landed(host: HostPtr, class: &ReaperClass) {
+    let left = STORM_LANDING.fetch_and(!storm_bit(class), Ordering::Relaxed) & !storm_bit(class);
+    if left == 0 && STORM_ON.swap(false, Ordering::Relaxed) {
+        let cfg = config::current();
+        crate::weather::release(host, cfg.storm_clear_s);
+        emit_haze(host, &cfg, Some(cfg.storm_clear_s.max(8.0)));
+        log::info(&format!("reaper: {} down, the storm clears and the weather goes back to the game", class.tag));
+    }
+}
 
 fn slot() -> &'static Mutex<Vec<Controller>> {
     CTRL.get_or_init(|| Mutex::new(Vec::new()))
@@ -449,6 +485,9 @@ pub fn shutdown() {
         for i in 0..g.len() {
             g[i].other = other_of(&g, i);
             g[i].despawn_now();
+        }
+        if let Some(c) = g.first() {
+            crate::weather::shutdown(c.host);
         }
         g.clear();
     }
@@ -695,11 +734,10 @@ impl Controller {
             natives::remove_blip(self.host, self.blip);
             self.blip = 0;
         }
-        // The storm and the sounds are shared: leave them while the other Reaper is out
+        // The storm is released once no Reaper is still coming down; the sounds are shared, so they
+        // stay while the other Reaper is out
+        storm_landed(self.host, self.class);
         if self.other.is_none() {
-            if STORM_ON.swap(false, Ordering::Relaxed) {
-                natives::set_storm_weather(self.host, false);
-            }
             stop_all_audio(self.host);
         }
         self.phase = Phase::Inactive;
@@ -805,19 +843,31 @@ impl Controller {
 
     fn start_spawn(&mut self, ped_pos: [f32; 3], ped_hdg: f32, cfg: &Config, static_mode: bool) {
         self.despawn_now();
-        // Straight ahead of the player, unless the other Reaper is standing there
-        let spot = |off: f32| {
+        // Straight ahead of the player, unless the other Reaper is standing there. 300 m out at 320 m
+        // tall, but no further than `spawn_dist_max_m`, so a 2 km Reaper doesn't land 1.9 km off, lost
+        // in its own storm (user, 2026-12-22); further out only if the other Reaper leaves no room.
+        let far = 300.0 * self.s;
+        let near = if cfg.spawn_dist_max_m > 0.0 { far.min(cfg.spawn_dist_max_m) } else { far };
+        let spot = |off: f32, d: f32| {
             let h = ped_hdg + off;
-            [ped_pos[0] - h.sin() * 300.0 * self.s, ped_pos[1] + h.cos() * 300.0 * self.s, ped_pos[2]]
+            [ped_pos[0] - h.sin() * d, ped_pos[1] + h.cos() * d, ped_pos[2]]
         };
-        let mut at = spot(0.0);
+        let mut at = spot(0.0, near);
         if let Some((op, os)) = self.other {
+            // Each way round in turn, the nearest spot at least `near` out that keeps clear of it;
+            // the first that is no more than a tenth past `far` (the spots further out keep clear)
             let clear = CLEARANCE_320 * (self.s + os);
-            for off in [0.7f32, -0.7, 1.4, -1.4, 2.4] {
-                if Self::horiz_dist(at, op) >= clear {
+            let (ox, oy) = (op[0] - ped_pos[0], op[1] - ped_pos[1]);
+            for off in [0.0f32, 0.7, -0.7, 1.4, -1.4, 2.4] {
+                let h = ped_hdg + off;
+                // |d * dir - o| < clear for d between the roots of d^2 - 2 b d + c
+                let b = -h.sin() * ox + h.cos() * oy;
+                let disc = b * b - (ox * ox + oy * oy - clear * clear);
+                let d = if disc > 0.0 && near > b - disc.sqrt() && near < b + disc.sqrt() { b + disc.sqrt() } else { near };
+                at = spot(off, d);
+                if d <= far * 1.1 {
                     break;
                 }
-                at = spot(off);
             }
         }
         let (gx, gy) = (at[0], at[1]);
@@ -888,9 +938,11 @@ impl Controller {
         self.plates_open = 0.0;
 
         if cfg.storm_weather && !static_mode {
-            natives::set_storm_weather(self.host, true);
+            crate::weather::begin(self.host);
             natives::force_lightning_flash(self.host);
             STORM_ON.store(true, Ordering::Relaxed);
+            STORM_LANDING.fetch_or(storm_bit(self.class), Ordering::Relaxed);
+            emit_haze(self.host, cfg, None);
         }
         if cfg.show_blip {
             self.blip = natives::create_reaper_blip(self.host, self.world_pos);
@@ -958,10 +1010,12 @@ impl Controller {
             return false;
         }
         let d = dist3(origin, target).max(1.0);
+        // Past the armour the beam leaves through (Sovereign's eyes sit behind its shoulder plating)
+        let port = self.class.beam_port_320 * self.s;
         let start = [
-            origin[0] + (target[0] - origin[0]) * 4.0 * self.s / d,
-            origin[1] + (target[1] - origin[1]) * 4.0 * self.s / d,
-            origin[2] + (target[2] - origin[2]) * 4.0 * self.s / d,
+            origin[0] + (target[0] - origin[0]) * port / d,
+            origin[1] + (target[1] - origin[1]) * port / d,
+            origin[2] + (target[2] - origin[2]) * port / d,
         ];
         for k in 0..self.leg_caps.len() {
             // The fitted capsules wrap the whole leg (92nd-percentile radius, armour included), which
@@ -2044,7 +2098,10 @@ impl Controller {
             Phase::Spawning => {
                 let bank = (self.class.anims)();
                 pose = if self.want_static { bank.sample_idle(0.0, self.s) } else { bank.sample_landing(self.s) };
-                if hull_ready && (self.rig.all_ready() || self.phase_t > 8.0) {
+                // Up to 8 s, or 0.1 s a part for the big rigs (124 parts at 2 km)
+                let wait_s = (0.1 * self.rig.part_count() as f32).max(8.0);
+                if hull_ready && (self.rig.all_ready() || self.phase_t > wait_s) {
+                    self.rig.reveal(self.host);
                     if self.want_static {
                         self.phase = Phase::StaticPreview;
                     } else {
@@ -2160,6 +2217,7 @@ impl Controller {
                     self.phase_t = 0.0;
                     self.walk_blend = 0.0;
                     log::info("reaper: entering foot-pinned step-turning BioWare SOV_Walk patrol");
+                    storm_landed(self.host, self.class);
                 }
             }
             Phase::Patrol => {
@@ -2224,8 +2282,8 @@ impl Controller {
                     let ty = self.hunt_pos[1] - self.world_pos[1];
                     let d = (tx * tx + ty * ty).sqrt().max(1.0);
                     let bearing = (-tx).atan2(ty);
-                    // Sovereign's cones sit 6..33 deg either side of the heading (its front-centre leg
-                    // covers straight ahead), so it keeps the target ~19.5 deg off the bow from 450 m in.
+                    // Each class keeps the target `hunt_offset` off the bow from 450 m in, inside the cone
+                    // on that side (Sovereign's: 2 deg across to 26 out on the left, 4 across to 24 out on the right).
                     let offset = if d > 450.0 * self.s {
                         0.0
                     } else if d < self.class.swing_aside_320 * self.s {
@@ -2657,6 +2715,9 @@ pub unsafe extern "C" fn on_tick(_user: *mut std::ffi::c_void, dt_seconds: f64) 
     for i in 0..guard.len() {
         guard[i].other = other_of(&guard, i);
         guard[i].tick(dt_seconds);
+    }
+    if let Some(c) = guard.first() {
+        crate::weather::tick(c.host, dt_seconds as f32);
     }
 }
 

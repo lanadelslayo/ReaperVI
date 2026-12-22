@@ -43,7 +43,7 @@ import urllib.request
 import zipfile
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent
-USER_AGENT = "ReaperVI-Setup/0.5 (+https://github.com/lanadelslayo/ReaperVI)"
+USER_AGENT = "ReaperVI-Setup/0.6 (+https://github.com/lanadelslayo/ReaperVI)"
 
 FALLBACK_OPENRAGE_URL = (
     "https://github.com/Two-Play/openRAGE/releases/download/v0.9.0/openrage-v0.9.0-windows-x86_64.zip"

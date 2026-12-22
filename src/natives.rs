@@ -79,6 +79,9 @@ pub mod hash {
 
     pub const SET_CURR_WEATHER_STATE: u64 = 0x5E21_92A2_05C1_C357;
     pub const SET_WEATHER_TYPE_FROZEN: u64 = 0x247E_EB50_28B5_3208;
+    pub const GET_CURR_WEATHER_STATE: u64 = 0xCBD0_EB0D_F539_864D;
+    pub const IS_WEATHER_TYPE_FROZEN: u64 = 0x538F_38AD_956F_1774;
+    pub const GET_FORCED_WEATHER: u64 = 0x0A2C_87B3_22A9_F541;
     pub const FORCE_LIGHTNING_FLASH: u64 = 0xAEF0_5F7F_C962_4A4D;
     pub const FORCE_LIGHTNING_STRIKE_AT_COORDS: u64 = 0x2E86_A683_986B_CAC8;
 
@@ -639,20 +642,54 @@ pub fn get_gameplay_cam_rot(host: HostPtr) -> Option<[f32; 3]> {
     None
 }
 
-pub fn set_storm_weather(host: HostPtr, enable: bool) {
-    if enable {
-        let w = joaat32("am_thunder_storm");
-        let mut c = ViseNativeCtxV1::new();
-        c.push_u32(w);
-        c.push_u32(w);
-        c.push_f32(1.0);
-        c.push_bool(true);
-        let _ = host.call_native(hash::SET_CURR_WEATHER_STATE, &mut c);
-    } else {
-        let mut c = ViseNativeCtxV1::new();
-        c.push_bool(false);
-        let _ = host.call_native(hash::SET_WEATHER_TYPE_FROZEN, &mut c);
+/// Verified GTA VI 1.0.2.1 `MISC::SET_CURR_WEATHER_STATE` (`u32,u32,f32,b->`): shows weather `prev`
+/// blended `interp` (0..1) of the way into `next`. `freeze` stops the game's weather cycle moving it on
+/// (written straight to its freeze flag).
+pub fn set_weather_state(host: HostPtr, prev: u32, next: u32, interp: f32, freeze: bool) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u32(prev);
+    c.push_u32(next);
+    c.push_f32(interp.clamp(0.0, 1.0));
+    c.push_bool(freeze);
+    let _ = host.call_native(hash::SET_CURR_WEATHER_STATE, &mut c);
+}
+
+/// Verified `MISC::_SET_WEATHER_TYPE_FROZEN` (`b->`).
+pub fn set_weather_frozen(host: HostPtr, frozen: bool) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_bool(frozen);
+    let _ = host.call_native(hash::SET_WEATHER_TYPE_FROZEN, &mut c);
+}
+
+/// Verified `MISC::_IS_WEATHER_TYPE_FROZEN` (`->b`, the flag `_SET_WEATHER_TYPE_FROZEN` writes).
+pub fn is_weather_frozen(host: HostPtr) -> Option<bool> {
+    let mut c = ViseNativeCtxV1::new();
+    host.call_native(hash::IS_WEATHER_TYPE_FROZEN, &mut c).then(|| c.ret_bool())
+}
+
+/// Verified `MISC::GET_CURR_WEATHER_STATE` (`u64,u64,u64->`: Hash*, Hash*, float*): the weather on
+/// show, `(prev, next, interp)`.
+pub fn get_weather_state(host: HostPtr) -> Option<(u32, u32, f32)> {
+    let (mut prev, mut next, mut interp) = (0u64, 0u64, 0u64);
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u64((&mut prev as *mut u64) as usize as u64);
+    c.push_u64((&mut next as *mut u64) as usize as u64);
+    c.push_u64((&mut interp as *mut u64) as usize as u64);
+    if !host.call_native(hash::GET_CURR_WEATHER_STATE, &mut c) {
+        return None;
     }
+    let f = f32::from_bits(interp as u32);
+    (prev as u32 != 0 && f.is_finite()).then(|| (prev as u32, next as u32, f.clamp(0.0, 1.0)))
+}
+
+/// Verified `MISC::_GET_FORCED_WEATHER` (`u64,u64->`: Hash*, Hash*): the weather a script has
+/// persisted (0 for none) and the target of an over-time change (0 for none).
+pub fn get_forced_weather(host: HostPtr) -> Option<(u32, u32)> {
+    let (mut persist, mut overtime) = (0u64, 0u64);
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u64((&mut persist as *mut u64) as usize as u64);
+    c.push_u64((&mut overtime as *mut u64) as usize as u64);
+    host.call_native(hash::GET_FORCED_WEATHER, &mut c).then(|| (persist as u32, overtime as u32))
 }
 
 pub fn force_lightning_flash(host: HostPtr) {

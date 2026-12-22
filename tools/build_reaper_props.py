@@ -111,6 +111,11 @@ CREST_ORIGIN_Z_ON_ROOT = 120.0  # local +Z origin offset of reaper_sov_crest rel
 # VISE drawable_write stores cluster centres on a 1/16 m grid in 12 bits: +-128 m from the model origin.
 # Any part reaching further than this from its origin is split into sub-parts with their own origins.
 CLUSTER_SAFE_M = 118.0
+# Archetype draw and HD-texture distances. They grow with the Reaper (set in main from --height): at
+# 2 km it starts its descent 4-5.6 km from the player, past the old fixed 4,500 m HD distance, and
+# drew untextured (white) until it was low (2026-12-22). 640 m, 960 m and 160 m builds keep 8,000 / 4,500.
+LOD_DIST_M = 8000.0
+HD_TEX_DIST_M = 4500.0
 _SRC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
 
 # Per-class build settings. Part names below are Sovereign's; other classes swap in their prefix.
@@ -699,7 +704,7 @@ def patch_archetype_bounds(typ_bytes: bytes, model_name: str, sym_extent: float,
 
 
 def export_mesh_to_rage(mesh_obj, name: str, out_stream_dir: str, donor_dr: bytes, donor_typ: bytes,
-                        diff_tex: dict, norm_tex: dict | None = None, lod_dist: float = 8000.0):
+                        diff_tex: dict, norm_tex: dict | None = None, lod_dist: float | None = None):
     body_sh = body_shader(donor_dr, DEFAULT_DR_FLAGS[0])
     lo, hi = mesh_obj.bounds()
     max_ext = max(max(abs(lo[k]), abs(hi[k])) for k in range(3))
@@ -729,7 +734,7 @@ def export_mesh_to_rage(mesh_obj, name: str, out_stream_dir: str, donor_dr: byte
     check_resource_pointers(zdr_bytes[16:], _hdr[2], _hdr[3], name)
 
     typ_sys = map_types.make(donor_typ, DEFAULT_MODEL, name)
-    typ_sys = patch_archetype_bounds(typ_sys, name, sym_extent, lod_dist=lod_dist, hd_dist=4500.0)
+    typ_sys = patch_archetype_bounds(typ_sys, name, sym_extent, lod_dist=lod_dist or LOD_DIST_M, hd_dist=HD_TEX_DIST_M)
     ztyp_bytes = map_types.resource(typ_sys, DEFAULT_TYP_FLAGS[0], DEFAULT_TYP_FLAGS[1])
 
     addon_dir = os.path.join(out_stream_dir, "addon")
@@ -833,7 +838,7 @@ def set_emissive_multiplier(zdr_bytes: bytes, sys_flags: int, value: float) -> b
 
 def export_emissive_mesh_to_rage(mesh_obj, name: str, out_stream_dir: str,
                                  emissive_donor_dr: bytes, donor_typ: bytes,
-                                 emissive_tex: dict, lod_dist: float = 8000.0,
+                                 emissive_tex: dict, lod_dist: float | None = None,
                                  emissive_mult: float | None = None):
     """Export a self-lit prop on le_led_diode_02_red.#dr's emissive shader 0xb755d549: scene
     lighting and weather don't darken it, and its HDR output blooms. `emissive_donor_dr` must
@@ -882,7 +887,7 @@ def export_emissive_mesh_to_rage(mesh_obj, name: str, out_stream_dir: str,
     check_resource_pointers(zdr_bytes[16:], _hdr[2], _hdr[3], name)
 
     typ_sys = map_types.make(donor_typ, DEFAULT_MODEL, name)
-    typ_sys = patch_archetype_bounds(typ_sys, name, sym_extent, lod_dist=lod_dist, hd_dist=4500.0)
+    typ_sys = patch_archetype_bounds(typ_sys, name, sym_extent, lod_dist=lod_dist or LOD_DIST_M, hd_dist=HD_TEX_DIST_M)
     ztyp_bytes = map_types.resource(typ_sys, DEFAULT_TYP_FLAGS[0], DEFAULT_TYP_FLAGS[1])
 
     addon_dir = os.path.join(out_stream_dir, "addon")
@@ -1061,24 +1066,14 @@ def bake_bioware_animations(bones, rwp, rwr, bone_idx, scale: float, height_m: f
     return wp_idle0, wr_idle0, ref_x_cm, avg_vel
 
 
-# Projector barrels on FrontClav (FrontClav-local RAGE metres at 320 m; scaled with --height).
-# Measured from the mesh (2026-12-20): behind t = 0 along the axis the clavicle body is 4-8 m in
-# radius; from t ~ 0.5 the barrel runs ~7 m at r 1.1-1.75 m to its muzzle ring. Faces wholly in
-# the barrel become their own aimable parts, pivoted on the axis at the cut.
-BARREL_ROOT_320 = (7.11, -6.58, -14.61)     # x is mirrored per side (L = -x)
-BARREL_TOWARD_320 = (7.47, -3.01, -19.97)   # a point further along the axis
-BARREL_CUT_T_320 = 0.6
-BARREL_MAX_T_320 = 9.0
-BARREL_MAX_R_320 = 2.6
-# Each side's FrontClav island is a jointed arm: a mount on the body, a hinge disc on its outboard
-# side, then a collar, lower arm and the barrel. The aimable part is everything from the collar
-# down (rendered and checked 2026-12-20): FrontClav-local z below ARM_CUT_Z, and either inboard of
-# ARM_DISC_X (|x|) or below the disc (z below ARM_DISC_BOTTOM_Z). Only the piece joined to the
-# barrel tip is kept. Values at 320 m.
-ARM_CUT_Z_320 = -9.3
-ARM_DISC_X_320 = 8.3
-ARM_DISC_BOTTOM_Z_320 = -12.5
-ARM_MIN_X_320 = 2.0   # keeps the centre island out
+# Sovereign's beams start at the round ports on its two underside projector arms: on each arm's
+# outboard side, beside the barrel with the lit holes, a 4.2 m-wide tube points forward and down along
+# the barrel's line. The user picked them out in game (2026-12-22). They are flat 16-sided faces in the
+# FrontClav mesh: centre (10.58, -3.50, -11.14), radius 2.12, normal (0.138, 0.616, -0.776),
+# FrontClav-local RAGE metres at 320 m (x mirrored per side, L = -x; scratch `sovsock\disc.py`).
+# Each muzzle sits 0.1 m out along the normal. Before: ME3's eye sockets (the same day), and before
+# that the barrel tips.
+SOVEREIGN_PORT_320 = (10.594, -3.438, -11.218)
 
 LEG_PARTS = {
     "reaper_sov_fc_up", "reaper_sov_fc_lo", "reaper_sov_fl_up", "reaper_sov_fl_lo",
@@ -1193,7 +1188,7 @@ def write_parts_gen_rs(path: str, cls: str, height_m: float, parts: list, core: 
 
 
 def main():
-    global PSK_PATH, PSA_PATH, TEX_DIR, DONOR_DR, DONOR_TYP, STOCK_POOL_1_3, EMISSIVE_DONOR_DR
+    global PSK_PATH, PSA_PATH, TEX_DIR, DONOR_DR, DONOR_TYP, STOCK_POOL_1_3, EMISSIVE_DONOR_DR, LOD_DIST_M, HD_TEX_DIST_M
 
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ap = argparse.ArgumentParser(description="Build one Reaper class's RAGE9 props, the .dgtex textures, and its Rust part table (Sovereign also writes the shared animations)")
@@ -1219,6 +1214,8 @@ def main():
     profile = CLASS_PROFILES[args.cls]
     harbinger = args.cls == "harbinger"
     args.height = args.height or profile["height"]
+    LOD_DIST_M = max(8000.0, 5.0 * args.height)
+    HD_TEX_DIST_M = max(4500.0, 4.5 * args.height)
     args.meta = args.meta or os.path.join(repo_root, profile["meta"])
     if args.cls == "destroyer":
         DONOR_DR, DONOR_TYP, EMISSIVE_DONOR_DR = args.donor_dr, args.donor_typ, args.emissive_donor
@@ -1357,9 +1354,6 @@ def main():
         else:
             pose_of_part[part_name] = next_pose
             next_pose += 1
-    # The aimable barrels ride FrontClav's pose bone (no pose index of their own)
-    pose_of_part["reaper_sov_proj_l"] = pose_of_part["reaper_sov_fc_clav"]
-    pose_of_part["reaper_sov_proj_r"] = pose_of_part["reaper_sov_fc_clav"]
 
     def split_for_clusters(tris_rec, origin, depth=0):
         """Splits a part whose vertices reach beyond CLUSTER_SAFE_M from `origin` along its longest
@@ -1368,7 +1362,7 @@ def main():
         lo = [min(q[k] for q in pts_) for k in range(3)]
         hi = [max(q[k] for q in pts_) for k in range(3)]
         reach = max(max(abs(lo[k] - origin[k]), abs(hi[k] - origin[k])) for k in range(3))
-        if reach <= CLUSTER_SAFE_M or depth >= 3 or len(tris_rec) < 2:
+        if reach <= CLUSTER_SAFE_M or depth >= 8 or len(tris_rec) < 2:
             return [(tris_rec, origin)]
         ax = max(range(3), key=lambda k: hi[k] - lo[k])
         mid = (lo[ax] + hi[ax]) * 0.5
@@ -1385,86 +1379,41 @@ def main():
             out.extend(split_for_clusters(h, centre, depth + 1))
         return out
 
-    def split_projector_barrels(tris_rec, hscale, out):
-        """Moves each projector arm (collar, lower arm and barrel; see ARM_*) out of FrontClav into
-        its own part, reaper_sov_proj_l / _r, with origin = pivot at the top of the collar. Fills
-        `out` with each side's pivot, the barrel's unit axis and the muzzle (barrel tip + 0.5 m x
-        scale) in the bone frame."""
-        keep = []
-        barrels = {"L": [], "R": []}
-        geo = {}
-        for side, sg in (("L", -1.0), ("R", 1.0)):
-            root = (sg * BARREL_ROOT_320[0] * hscale, BARREL_ROOT_320[1] * hscale, BARREL_ROOT_320[2] * hscale)
-            tow = (sg * BARREL_TOWARD_320[0] * hscale, BARREL_TOWARD_320[1] * hscale, BARREL_TOWARD_320[2] * hscale)
-            ax = [tow[k] - root[k] for k in range(3)]
-            l = math.sqrt(sum(x * x for x in ax))
-            geo[side] = (root, [x / l for x in ax])
+    def tris_reach(tris_rec, origin):
+        pts_ = [v[0] for t in tris_rec for v in t]
+        return max(abs(q[k] - origin[k]) for q in pts_ for k in range(3))
 
-        def in_barrel(p, side):
-            root, ax = geo[side]
-            d = [p[k] - root[k] for k in range(3)]
-            t = sum(d[k] * ax[k] for k in range(3))
-            r = math.sqrt(max(0.0, sum(x * x for x in d) - t * t))
-            return (BARREL_CUT_T_320 * hscale <= t <= BARREL_MAX_T_320 * hscale
-                    and r <= BARREL_MAX_R_320 * hscale), t
-
-        def in_arm(p, side):
-            x = p[0] if side == "R" else -p[0]
-            return (x > ARM_MIN_X_320 * hscale and p[2] < ARM_CUT_Z_320 * hscale
-                    and (x < ARM_DISC_X_320 * hscale or p[2] < ARM_DISC_BOTTOM_Z_320 * hscale))
-
-        cand = {"L": [], "R": []}
-        for i, rec in enumerate(tris_rec):
-            for side in "LR":
-                if all(in_arm(v[0], side) for v in rec):
-                    cand[side].append(i)
-                    break
-        taken = set()
-        for side in "LR":
-            # keep only the piece joined (through shared mesh points) to the barrel tip
-            par = {}
-
-            def find(x):
-                while par.setdefault(x, x) != x:
-                    par[x] = par[par[x]]
-                    x = par[x]
-                return x
-
-            for i in cand[side]:
-                ks = [v[2][0] for v in tris_rec[i]]
-                for k in ks[1:]:
-                    par[find(k)] = find(ks[0])
-            tip = min(cand[side], key=lambda i: min(v[0][2] for v in tris_rec[i]))
-            comp = find(tris_rec[tip][0][2][0])
-            for i in cand[side]:
-                if find(tris_rec[i][0][2][0]) == comp:
-                    barrels[side].append(tris_rec[i])
-                    taken.add(i)
-        keep = [rec for i, rec in enumerate(tris_rec) if i not in taken]
-        result = [("reaper_sov_fc_clav", keep, (0.0, 0.0, 0.0))]
-        for side in "LR":
-            root, ax = geo[side]
-            tmax = max(in_barrel(v[0], side)[1] for rec in barrels[side] for v in rec if in_barrel(v[0], side)[0])
-            # pivot: centre of the collar's top (the arm's points within 0.6 m x scale of its top)
-            arm_pts = [v[0] for rec in barrels[side] for v in rec]
-            ztop = max(p[2] for p in arm_pts)
-            top = [p for p in arm_pts if p[2] > ztop - 0.6 * hscale]
-            pivot = tuple(round(sum(p[k] for p in top) / len(top), 3) for k in range(3))
-            muzzle = [root[k] + ax[k] * (tmax + 0.5 * hscale) for k in range(3)]
-            name = f"reaper_sov_proj_{side.lower()}"
-            out[side] = {"pivot": list(pivot), "axis": ax, "muzzle": muzzle, "index": None}
-            gen_projectors_index_of[name] = side
-            reach = math.sqrt(sum((muzzle[k] - pivot[k]) ** 2 for k in range(3)))
-            print(f"  [{name}] {len(barrels[side])} tris from fc_clav, pivot {[round(c, 2) for c in pivot]}, muzzle {reach:.1f} m from pivot")
-            result.append((name, barrels[side], pivot))
-        return result
-
-    gen_projectors_index_of = {}
+    def subdivide_long(tris_rec, max_edge):
+        """Splits every triangle with an edge longer than `max_edge` into four at its edge midpoints
+        (repeatedly), so a part made of a few huge triangles (Sovereign's crest at 2 km) can still be
+        split for the cluster limit. Midpoints are keyed by their edge, so neighbours stay welded."""
+        def mid(a, b):
+            ka, kb = sorted((a[2], b[2]), key=repr)
+            pos = tuple((a[0][k] + b[0][k]) * 0.5 for k in range(3))
+            uv = ((a[1][0] + b[1][0]) * 0.5, (a[1][1] + b[1][1]) * 0.5)
+            return (pos, uv, ("mid", ka, kb))
+        def edge(a, b):
+            return math.dist(a[0], b[0])
+        out, todo = [], list(tris_rec)
+        while todo:
+            t = todo.pop()
+            if max(edge(t[0], t[1]), edge(t[1], t[2]), edge(t[2], t[0])) <= max_edge:
+                out.append(t)
+                continue
+            m01, m12, m20 = mid(t[0], t[1]), mid(t[1], t[2]), mid(t[2], t[0])
+            todo += [[t[0], m01, m20], [m01, t[1], m12], [m20, m12, t[2]], [m01, m12, m20]]
+        return out
 
     def export_body_part(part_name, drive_bone, tris_rec, part_origin, tex_group):
         """Exports one rigid body part (split for the cluster limit if needed) and records it
         for parts_gen.rs; leg parts also get their fitted capsules."""
         subs = split_for_clusters(tris_rec, tuple(part_origin))
+        if any(tris_reach(st, so) > CLUSTER_SAFE_M + 6.0 for st, so in subs):
+            # Triangles too big to split between sub-parts: subdivide them, then split again
+            n0 = len(tris_rec)
+            tris_rec = subdivide_long(tris_rec, CLUSTER_SAFE_M * 0.5)
+            print(f"  [{part_name}] has triangles too big to split: {n0} -> {len(tris_rec)} triangles")
+            subs = split_for_clusters(tris_rec, tuple(part_origin))
         if len(subs) > 1:
             print(f"  [{part_name}] reaches past {CLUSTER_SAFE_M:.0f} m from its origin: split into {len(subs)} sub-parts")
         for si, (sub_tris, origin) in enumerate(subs):
@@ -1490,8 +1439,6 @@ def main():
             info["origin_on_bone_m"] = [round(c, 3) for c in origin]
             meta["parts"][sub_name] = info
             gen_parts.append((sub_name, mm3_64(sub_name), pose_of_part[part_name], origin))
-            if part_name in gen_projectors_index_of:
-                gen_projectors[gen_projectors_index_of[part_name]]["index"] = len(gen_parts) - 1
             if part_name in LEG_PARTS and len(subs) > 1 and si == 0:
                 # Split leg: fit the capsules to the whole part, in the bone frame
                 whole = list({key: vr for rec in tris_rec for vr, _, key in rec}.values())
@@ -1519,34 +1466,16 @@ def main():
                 rec.append((ue3_to_rage_vec(d_ue3), (u, v), (pidx, round(u, 4), round(v, 4))))
             tris_rec.append(rec)
 
-        export_list = [(part_name, tris_rec, tuple(origin_off_rage))]
-        if part_name == "reaper_sov_fc_clav":
-            export_list = split_projector_barrels(tris_rec, hscale, gen_projectors)
-
-        for part_name, tris_rec, part_origin in export_list:
-            export_body_part(part_name, drive_bone, tris_rec, part_origin, tex_group)
+        export_body_part(part_name, drive_bone, tris_rec, tuple(origin_off_rage), tex_group)
 
     if not harbinger:
-        # Twin molten-metal projector cores seated inside the TWO underside front-leg projectors on FrontClav!
-        fc_cm = rwp[bone_idx["FrontClav"]]
-        fc_o_rage = ue3_to_rage_vec((fc_cm[0] * scale, fc_cm[1] * scale, fc_cm[2] * scale))
-        # Exact centers of the two lower symmetrical FrontClav projector barrels directly underside FrontArm01:
-        # rest pose: (±7.38, 26.87, 51.14) at 320 m -> FrontClav-local: (±7.38, -4.23, -18.37)
-        fc_bi = bone_idx["FrontClav"]
-        fc_l_pts, fc_r_pts = [], []
-        for pidx, (_, bi) in best_w.items():
-            if bi != fc_bi:
-                continue
-            vr = ue3_to_rage_vec(((pts[pidx][0] - fc_cm[0]) * scale, (pts[pidx][1] - fc_cm[1]) * scale, (pts[pidx][2] - fc_cm[2]) * scale))
-            if vr[2] < -14.0 * (args.height / 320.0):
-                if vr[0] < -3.0 * (args.height / 320.0):
-                    fc_l_pts.append(vr)
-                elif vr[0] > 3.0 * (args.height / 320.0):
-                    fc_r_pts.append(vr)
-        proj_l = [round(sum(p[k] for p in fc_l_pts) / len(fc_l_pts), 3) for k in range(3)]
-        proj_r = [round(sum(p[k] for p in fc_r_pts) / len(fc_r_pts), 3) for k in range(3)]
-        meta["projectors_local_on_fc_clav_m"] = {"left": proj_l, "right": proj_r}
-        print(f"\nTwin FrontClav underside projectors (FrontClav-local): L={proj_l}, R={proj_r} (fc_origin={[round(x,2) for x in fc_o_rage]})")
+        # Two fixed muzzles at the arm ports, riding FrontClav (its bind-aligned frame, as its parts)
+        px, py, pz = SOVEREIGN_PORT_320
+        for key, sx in (("L", -1.0), ("R", 1.0)):
+            m = (round(sx * px * hscale, 3), round(py * hscale, 3), round(pz * hscale, 3))
+            gen_projectors[key] = {"pivot": m, "axis": (0.0, 1.0, 0.0), "muzzle": m, "index": None}
+        meta["guns_on_fc_clav_m"] = {k: list(g["muzzle"]) for k, g in gen_projectors.items()}
+        print(f"\nSovereign's guns at the arm ports (FrontClav-local): {meta['guns_on_fc_clav_m']}")
 
     if harbinger:
         # Three fixed muzzles on the front plate, riding Root: [left, middle, right]

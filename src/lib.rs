@@ -15,6 +15,7 @@ mod reaper;
 mod rig;
 mod ui;
 mod vise_abi;
+mod weather;
 
 use std::ffi::c_void;
 use std::path::PathBuf;

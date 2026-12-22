@@ -17,13 +17,14 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - Its six amber eyes glow in any light, with the long horizontal lens streaks they have in ME3.
   - It uses its own laser sounds, and mixes its growls with the horns while it hunts.
   - All three can be out at once. They steer around each other.
-- **Sovereign (`F8`): 640 m, 35 entities, 23 add-on models.**
-  - The body has 21 rigid parts: the hull, crest, claws, FrontClav, 12 leg segments and the two projector arms. They're driven by BioWare's own *Mass Effect 3* `SOV_Idle` and `SOV_Walk` animations, plus a descent-and-unfold landing.
+- **Sovereign (`F8`): 640 m, 33 entities, 21 add-on models.**
+  - The body has 19 rigid parts: the hull, crest, claws, FrontClav (which carries the two projector arms) and 12 leg segments. They're driven by BioWare's own *Mass Effect 3* `SOV_Idle` and `SOV_Walk` animations, plus a descent-and-unfold landing.
   - Sizes are set at build time (`--height`, `--harbinger-height`, `--destroyer-height`). `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs` are generated to match.
+  - Canon size works too: `--height 2000 --harbinger-height 2000` (ME3's own meshes are 2 km tall). Each then splits into about 75 parts, and is drawn and textured from up to 10 km away.
 - **Real ME3 textures.** Sovereign's 2K diffuse and 1K normal maps stream at runtime through `vise-textures.asi` (`.dgtex`), with no `.rpf` repacking.
 - **Terrain IK and foot pinning.** Each leg uses a two-bone IK that fits its foot to slopes, and planted feet stay pinned while the others step.
-- **Sovereign's aimable twin projectors.**
-  - Each underside projector arm (collar, arm and barrel) is its own part. It turns about its collar, up to 45°, to point its barrel at what it's firing at.
+- **Sovereign's twin beams.**
+  - They fire from the round ports on the two underside projector arms (each beside the barrel with the lit holes, pointing forward and down along it). The left one covers from 2° across the bow to 26° out; the right one from 4° across to 24° out, fitted to where its own legs leave it a clear shot.
   - The beams are **self-lit 3D rods**, on a stock GTA VI emissive shader, so they stay red in any weather or time of day. A soft 2D glow is drawn around them.
   - The rods are hidden behind the Reaper's own legs: the leg collision comes from capsules fitted to the leg meshes (48 for Sovereign, 40 for Harbinger). When a beam hits, you get explosions, fire and camera shake.
 - **Hunting.** It picks targets near you (you, vehicles, pedestrians), commits to each for 20–35 s, and charges and fires each projector on its own timer.
@@ -34,6 +35,9 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
 - **Solid bodies.** Every body part, hull to feet, carries 16 collision boxes fitted to its mesh, so vehicles, aircraft and people can hit it. The Reapers themselves move by script: nothing can push them over.
 - **Buildings.** It scans ahead for buildings too tall to walk on and walks round them, choosing the clear heading nearest its goal. If it is boxed in, it slows down while it turns out. Its feet plant on lower roofs: up to 36 m for Sovereign, 54 m for Harbinger and 35 m (about 11 storeys) for the Destroyer, whose hips stand only 27–35 m up. A swinging foot rises before it reaches the wall. Legs that still go into a building set off a blast, a crash and camera shake.
 - **Storm weather and lightning** as it arrives (optional).
+  - While the storm is in, its rain fog and far haze are held down, so you can see the Reaper from a long way off.
+  - Once every Reaper has landed, the storm clears over two minutes. It blends back into the weather the game had before, and the game's own weather then carries on from there.
+  - A Reaper spawned with its hotkey lands straight ahead of you, at most 1,100 m away, so a canon-size one isn't lost in its own storm.
 - **Zero base-game overrides.** Models load from `plugins/ReaperVI_assets/`, textures from `mods/textures/reaper_vi/` and audio from `scripts/reaper_vi_audio/`.
 
 ## Requirements
@@ -132,6 +136,9 @@ Other flags:
 | `solid_body` | Solid body parts (read when it spawns) |
 | `buildings` | Steering round tall buildings, feet on lower roofs, building impacts |
 | `storm_weather` | Storm and lightning as it arrives |
+| `storm_rain_fog_keep`, `storm_aerosol_max`, `storm_fog_density` | How much rain fog is kept (0.15), the most far haze (1.0) and the most fog (0.0006) while the storm is in |
+| `storm_clear_s` | How long the storm takes to clear once they have landed (120 s; 0 for at once) |
+| `spawn_dist_max_m` | The furthest a hotkey-spawned Reaper lands from you (1,100 m; 0 for no limit) |
 | `audio_volume` | Volume of all its sounds |
 | `show_blip`, `show_hud` | Map blip and on-screen info |
 | `hover_clearance_m` | Static-preview height |

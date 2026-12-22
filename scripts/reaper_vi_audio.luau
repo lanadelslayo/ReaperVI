@@ -38,6 +38,91 @@ local function pick_clip(name: string): string?
     return string.format("reaper_vi_audio/%s_%d.wav", r.file, i)
 end
 
+-- Storm haze hold: while ReaperVI's storm is in, the timecycle values that hide distant things in it
+-- are held down (VISE::_SET_TIMECYCLE_VAR_OVERRIDE, each tick from the game's own value), so the
+-- Reapers can be seen from kilometres away. In ReaperVI's storm (AM_Thunder_Storm: the
+-- CLOUDSCAPE_MIXED_HEAVY timecycle with the W_MOD_atmos_Hipr and W_MOD_precip_60_rain modifiers) the
+-- fog density is already 0; the murk is the rain's fog (local_atmosphere_rain_fog_intensity and
+-- local_atmosphere_rain_height_fog_intensity) and the heavy aerosol haze
+-- (sky_scattering_aerosol_density_scale, up to 3.7 in the storm against about 1 in clear weather).
+-- "fog_hold" gives the strengths; "fog_release" (sent once the storm starts to clear) fades the hold
+-- out over `fade_s` alongside the clearing storm, then clears the overrides.
+type HoldVar = { name: string, var: number, key: string, mode: string, missing: boolean, set: boolean }
+local function hold_var(label: string, var_name: string, key: string, mode: string): HoldVar
+    return { name = label, var = vise.joaat(var_name), key = key, mode = mode, missing = false, set = false }
+end
+local HOLD: { HoldVar } = {
+    hold_var("rain fog", "local_atmosphere_rain_fog_intensity", "rain_keep", "scale"),
+    hold_var("rain height fog", "local_atmosphere_rain_height_fog_intensity", "rain_keep", "scale"),
+    hold_var("aerosol haze", "sky_scattering_aerosol_density_scale", "aerosol_max", "cap"),
+    hold_var("fog", "local_atmosphere_fog_density", "density", "cap"),
+}
+local hold_params: { [string]: number }? = nil
+local hold_t = 0.0 -- seconds since the hold began
+local hold_log_at = 0.5 -- next time the values are logged (0.5, 10 and 30 s in)
+local fade_t = 0.0
+local fade_s = 0.0 -- > 0 while fading out
+
+local function fog_clear()
+    for _, h in ipairs(HOLD) do
+        if h.set then
+            pcall(vise.native.call, "VISE::_CLEAR_TIMECYCLE_VAR_OVERRIDE", "u32->b", h.var)
+        end
+        h.set = false
+    end
+    hold_params = nil
+    fade_s = 0.0
+end
+
+local function smoothstep(x: number): number
+    local t = math.clamp(x, 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+end
+
+local function fog_tick(dt: number)
+    local params = hold_params
+    if params == nil or not vise.native.available() then
+        return
+    end
+    hold_t += dt
+    local w = 1.0
+    if fade_s > 0.0 then
+        fade_t += dt
+        w = 1.0 - smoothstep(fade_t / fade_s)
+        if fade_t >= fade_s then
+            fog_clear()
+            vise.log("reaper_vi_audio: storm haze given back to the game")
+            return
+        end
+    end
+    local report: { string }? = nil
+    if hold_t >= hold_log_at then
+        report = {}
+        hold_log_at = if hold_log_at < 1.0 then 10.0 elseif hold_log_at < 11.0 then 30.0 else math.huge
+    end
+    for _, h in ipairs(HOLD) do
+        local v = params[h.key]
+        if v ~= nil and not h.missing then
+            local ok, game = pcall(vise.native.call, "VISE::_GET_TIMECYCLE_VAR", "u32->f32", h.var)
+            if not ok or type(game) ~= "number" or game ~= game then
+                h.missing = true
+                vise.log("reaper_vi_audio: no " .. h.name .. " to hold (" .. tostring(game) .. ")")
+            else
+                local target = if h.mode == "cap" then math.min(game, v) else game * v
+                local out = game + (target - game) * w
+                local set_ok = pcall(vise.native.call, "VISE::_SET_TIMECYCLE_VAR_OVERRIDE", "u32,f32->b", h.var, out)
+                h.set = h.set or set_ok
+                if report ~= nil then
+                    table.insert(report, string.format("%s %.5g -> %.5g", h.name, game, out))
+                end
+            end
+        end
+    end
+    if report ~= nil then
+        vise.log(string.format("reaper_vi_audio: storm haze %.0f s in: %s", hold_t, table.concat(report, ", ")))
+    end
+end
+
 local active_ids: { number } = {}
 local listener_pos: { number }? = nil
 local fail_logs = 0
@@ -67,6 +152,40 @@ end
 
 vise.events.on("reaper_vi:audio", function(payload: any)
     if type(payload) ~= "table" then
+        return
+    end
+    if payload.cmd == "fog_hold" then
+        local params: { [string]: number } = {}
+        local d = tonumber(payload.density)
+        if d ~= nil and d > 0 then
+            params.density = d
+        end
+        local k = tonumber(payload.rain_keep)
+        if k ~= nil and k >= 0 and k < 1 then
+            params.rain_keep = k
+        end
+        local a = tonumber(payload.aerosol_max)
+        if a ~= nil and a > 0 then
+            params.aerosol_max = a
+        end
+        if next(params) ~= nil then
+            if hold_params == nil or fade_s > 0.0 then
+                hold_t = 0.0
+                hold_log_at = 0.5
+            end
+            hold_params = params
+            fade_s = 0.0
+            vise.log(string.format("reaper_vi_audio: storm haze held (rain fog x%s, aerosol haze <= %s, fog <= %s)",
+                tostring(params.rain_keep or "-"), tostring(params.aerosol_max or "-"), tostring(params.density or "-")))
+        end
+        return
+    end
+    if payload.cmd == "fog_release" then
+        if hold_params ~= nil and fade_s <= 0.0 then
+            fade_s = math.max(tonumber(payload.fade_s) or 8.0, 0.5)
+            fade_t = 0.0
+            vise.log(string.format("reaper_vi_audio: storm haze fading out over %.0f s", fade_s))
+        end
         return
     end
     if payload.cmd == "stop_all" then
@@ -120,14 +239,16 @@ vise.events.on("reaper_vi:audio", function(payload: any)
     end
 end)
 
-vise.on_tick(function(_dt: number)
+vise.on_tick(function(dt: number)
     if #active_ids > 0 then
         update_listener()
     end
+    fog_tick(dt)
 end)
 
 vise.on_unload(function(_reason: string)
     stop_all()
+    fog_clear()
 end)
 
 vise.log("reaper_vi_audio: spatial XAudio2 bridge ready")

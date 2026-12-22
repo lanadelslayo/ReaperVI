@@ -1149,3 +1149,247 @@
   - Contents: the v0.5.0 asi; the installed 222 props (111 `.zdr` + 111 `.ztyp`), 16 `.dgtex`, the audio script and 22 wavs; and `README_INSTALL.txt`.
   - It is a personal copy that contains ME3-derived assets, so it must not be shared.
 - **Git:** committed to `main` and pushed to `origin` (code, tools and notes only; the assets, `.bin` banks and backups are git-ignored).
+
+## 2026-12-22 — Test: Sovereign and Harbinger at canon size (2 km)
+- **User:** "Can we get harbinger and sovereign to work at their canon size?" It is a test.
+- **Canon size:** ME3's own meshes are 2,001 m (Sovereign) and 1,999 m (Harbinger), matching the codex's 2 km for Sovereign. No separate figure exists for Harbinger, so both were built at 2,000 m. Sovereign's scale against the 320 m constants is 6.25 (it was 2.0); Harbinger's is 6.25 (it was 3.0).
+- **`tools/build_reaper_props.py` (kept in the repo):**
+  - `split_for_clusters` may now split 8 levels deep (it was 3).
+  - New fallback: if a sub-part still reaches more than `CLUSTER_SAFE_M` + 6 m from its origin after splitting, `subdivide_long` cuts every triangle with an edge over 59 m into four at its edge midpoints. Midpoints are keyed by edge, so neighbours stay welded. Then the part is split again.
+  - Needed because Sovereign's crest has a few triangles about 270 m across at 2 km, and splitting keeps triangles whole. `reaper_sov_crest_e` failed the 126 m assert at 133.5 m. With the fallback the crest goes 656 → 2,660 triangles and splits into 12 sub-parts.
+  - **Check:** the 640 m Sovereign and 960 m Harbinger were rebuilt with the new builder in the scratchpad. All 96 props are byte-identical to the installed ones, and so are `parts_gen.rs`, `parts_har.rs` and `reaper_anims.bin`.
+- **The 2 km test build (session scratchpad `canon\`, not in the repo):**
+  - Sovereign has 74 body parts (was 21): hull 20 sub-parts, crest 12, claws 11, legs 2–4 each. Harbinger has 73 (was 23). Largest part reach 117.2 m.
+  - 151 `.zdr` + 151 `.ztyp` (Sovereign 76, Harbinger 75 each). The textures are unchanged.
+  - The plugin needs no code change: every size-dependent constant scales by `height_m / 320` from the generated tables, and the beam rod count follows the range.
+  - At 2 km:
+    - spawn: 1,875 m ahead of the player, from 3,250 m up
+    - ranges: Sovereign 813–2,375 m
+    - roofs it can plant a foot on: up to 112 m
+    - beams: 16 rods of 220 m per projector (3,500 m)
+  - The repo's `src/parts_gen.rs`, `src/parts_har.rs` and `reaper_anims.bin` stay at 640 m / 960 m.
+  - **asi:** 810,496 B, SHA-256 `71aa131e816c19f4…`, 0 warnings, tests 4/4 (+1 ignored).
+- **Installed** 20:41 (game closed):
+  - removed the 96 installed `reaper_sov_*` / `reaper_har_*` props
+  - copied in the 302 new ones (all compared equal) and the test asi
+  - `ReaperVI_assets` now holds 428 files (126 of them the Destroyer's, unchanged)
+- **Backup:** `backup\pre-canon-20261222\` (asi `3dea668f…`, its log, and the 96 props at 640/960 m in `ReaperVI_assets\`).
+- **Rollback** (game closed):
+  1. Delete `plugins\ReaperVI_assets\reaper_sov_*` and `reaper_har_*`.
+  2. Copy the backup's `ReaperVI_assets\*` back.
+  3. Install the repo's v0.5.0 build (`target\release\reaper_vi.dll`, `14ea6dde…`) or the backed-up asi.
+- **Not verified in game yet.** Watch for:
+  - whether all parts spawn, and the spawn time
+  - culling or LOD pop of the parts at 2 km
+  - map collision under feet 600+ m from the player
+  - frame time
+  - beam reach
+
+## 2026-12-22 — 2 km test: no piece-by-piece spawn, no white descent
+- **User (session 20:42–20:44, log in `backup\canon-test1-20261222\ReaperVI.log`):** "they work surprisingly well but when they spawn in it looks like they're spawning piece by piece before descending. Then while descending they look white until they get near the ground".
+  - The log shows the rigs came up complete before the descent: Sovereign 108/108 parts, Harbinger 124/124, the Destroyer 76/76. No warnings.
+- **Piece by piece:**
+  - **Cause:** `rig.rs` made each body part visible as soon as it spawned, and the Spawning phase already poses them. With 110–150 parts at 2 km, it builds up visibly.
+  - **Fix:**
+    - New `ReaperRig::revealed` and `reveal()`. Body parts spawn hidden. `reveal()` shows them all at once when the Spawning phase ends (`reaper.rs`); a part that spawns later shows straight away. `despawn` resets it.
+    - The Spawning timeout is now 0.1 s per part, at least 8 s (12.4 s for Harbinger at 2 km).
+  - This applies to all classes and sizes.
+- **White while descending:**
+  - **Cause (most likely):** the archetypes' `hdTextureDist` was fixed at 4,500 m. At 2 km the descent starts 3,250 m up and 1,875 m away, so the parts are 4–5.6 km from the player and drew without their textures until it was low.
+  - **Fix:**
+    - `tools/build_reaper_props.py`: new `LOD_DIST_M` = max(8,000, 5 × height) and `HD_TEX_DIST_M` = max(4,500, 4.5 × height), set in `main` from `--height`. At 2 km they are 10,000 / 9,000 m (checked in `reaper_sov_hull.ztyp`). At 640 m, 960 m and 160 m they stay 8,000 / 4,500, so those builds don't change.
+    - `rig.rs`: `SET_ENTITY_LOD_DIST` is now max(8,000, 5 × height) (10,000 at 2 km).
+- **Build:** the repo build (640/960 tables) has 0 warnings. The 2 km test asi is 811,520 B, SHA-256 `9f467c2bce2bacf8…`, tests 4/4 (+1 ignored).
+- **Installed** 20:49 (game closed): the test asi and the 151 rebuilt `.ztyp` (the `.zdr` were byte-identical). Backup of the first 2 km test: `backup\canon-test1-20261222\` (asi `71aa131e…`, log, its 302 props). The 640/960 originals are still in `backup\pre-canon-20261222\`.
+- **Not verified in game yet.**
+
+## 2026-12-22 — Storm fog held down during the descent; weather released once they land
+- **User:** "With the storms enabled I've noticed now that you can't actually see the reaper until it's a fair bit closer to you". Screenshots: in clear weather both 2 km Reapers read well from freecam and on foot. In the storm, Harbinger was landing 1,876 m away and only its eye flares (an overlay) showed; the body was lost in the murk. Then: "make sure any weather changes are released for the game to change like normal after the reapers have landed".
+- **Cause:** the storm's fog.
+  - The weather timecycles in `common.rpf/data/timecycle/` (extracted with `openrage.exe` to scratch `tc\`) give `local_atmosphere_fog_density` (per metre, averaged over the day) as:
+
+    | Weather file | Fog density |
+    |---|---|
+    | `W_SUNNY` | 0.00034 |
+    | `W_THUNDER` | 0.00094 |
+    | `W_HURRICANE` | 0.00139 |
+    | `W_THUNDERSTORM` | 0.0065 |
+
+  - At the storm's 0.0065, nothing 1–2 km away shows. The plugin sets `am_thunder_storm`. It is not yet confirmed which file that weather uses; the script logs the live value.
+- **Fix:**
+  - **Fog hold (`scripts/reaper_vi_audio.luau`):** the plugin sends `fog_hold` (density) when it starts the storm. Each tick the script reads the game's value (`VISE::_GET_TIMECYCLE_VAR`) and holds `local_atmosphere_fog_density` at no more than that density (`VISE::_SET_TIMECYCLE_VAR_OVERRIDE`; VISE 0.9.7 logs these natives as ready). On `fog_release` it fades back to the game's value over 8 s, then clears the override. It also clears it on unload. Logs: `storm fog X, held at Y until the Reapers land` and `fog given back to the game`.
+  - **`src/config.rs`:** new `storm_fog_density`, default 0.0006 (0 = leave the fog alone; clamped 0–0.01).
+  - **Weather release (`src/reaper.rs`):**
+    - New `STORM_LANDING`: one bit per class spawned under the storm that hasn't landed yet.
+    - `storm_landed()` clears the class's bit when it enters Patrol, or when it despawns. Once no bit is left, and the storm is ours (`STORM_ON`), it unfreezes the weather (`SET_WEATHER_TYPE_FROZEN` false), sends `fog_release` and logs `weather released to the game`.
+    - The game's own weather then runs as normal. Before this, the storm stayed frozen until the last Reaper was despawned.
+    - A Reaper spawned later brings the storm and the fog hold back until it has landed.
+- **Checks:** `validate-luau-scripts.py` OK (0 errors, 0 warnings). Repo build 0 warnings, tests 4/4 (+1 ignored).
+- **Installed** 21:03 (game closed):
+  - the 2 km test asi with these changes: 813,056 B, SHA-256 `935ecf8b7a8dfe04…`
+  - `scripts\reaper_vi_audio.luau` (`530db40ea15a4a4b…`)
+  - Backup: `backup\pre-fog-20261222\` (asi `9f467c2b…`, its log, the old script).
+- **Not verified in game yet.**
+
+## 2026-12-22 — Study: where Sovereign's beam really starts (no changes to the mod)
+- **User** (ME1 Citadel still, looking up at Sovereign firing): "where is the beam coming from on the model of the reaper? I'm thinking I may have steered you to the wrong thing for where the beam projectors are".
+- **ME3's data:** `SovereignA_MDL` (`BioD_Cat002_080Reapers.pcc`) has exactly two `SkeletalMeshSocket`s, both on `FrontClav` (read with scratch `me3vfx\pcc.py`):
+  - `Socket_LeftEye` at (6600, −3900, 6200) cm
+  - `Socket_RightEye` at (−6600, −3900, 6200) cm
+  - The beam's charge sound is ME3's `reaper_eye_on`, so the "eyes" are very likely the beam emitters.
+- **On the model** (scratch `sovsock\sock.py`; renders `sov_sockets_{front,side,below}.png`):
+  - At 320 m scale in FrontClav's frame, the sockets are at (±10.56, −11.61, −1.60). That is in the underside of the hull, just above and outboard of the two round-faced barrels, where the barrel mounts meet the hull beside the front-centre leg's base. The nearest surface vertex is 1.9 m away.
+  - Our beams start at the barrel tips, (±7.50, −2.75, −20.40): about 19 m lower and 9 m further forward (×2 at 640 m, ×6.25 at 2 km).
+  - In the user's still, the beam leaves from a glowing point next to, and above, a round barrel face with lit holes. That fits the sockets, not the barrel tip.
+- **Pending:** the user's decision on moving the beam origin to the sockets, and what the aiming arms then do.
+
+## 2026-12-22 — Sovereign fires from ME3's eye sockets; projector arms back in fc_clav; new firing cones
+- **User:** "move them, make sure to recalculate the valid firing angles and such as well, and as for what was previously thought to be the laser projectors, put them back to how they were before."
+- **`tools/build_reaper_props.py`:**
+  - New `SOVEREIGN_EYE_SOCKETS_CM` (ME3's `Socket_LeftEye` / `Socket_RightEye` on FrontClav, ±6600, −3900, 6200 cm).
+  - Sovereign's two guns are now fixed muzzles there (`part: None`, like Harbinger's), turned by FrontClav's bind rotation into its part frame. They sit at (±10.56, −11.61, −1.60) × height/320: (±21.11, −23.21, −3.19) at 640 m and (±65.98, −72.54, −9.97) at 2 km.
+  - **Removed** `split_projector_barrels`, the `BARREL_*` / `ARM_*` constants and the `reaper_sov_proj_l/r` pose entries. The arms are part of `reaper_sov_fc_clav` again and move rigidly with it, as before 2026-12-20. Sovereign has 19 body parts at 640 m (was 21) and 73 at 2 km (was 74).
+  - The stale "twin FrontClav underside projectors" centroid block is replaced by `guns_on_fc_clav_m` in the metadata.
+  - Pre-change copy: scratch `sovsock\build_reaper_props.pre-sockets.py`.
+- **Firing angles:**
+  - **Mesh rays** (scratch `sovsock\arcs_anim.py`): the whole Sovereign mesh skinned rigidly to SOV_Idle frames 0/60/120/180 and SOV_Walk frames 0/12/24/36/250/500/800/1100/1350. Rays run from each socket to ground targets 130/255/380 m out (320 m scale), at yaws −90…+90° in 10° steps.
+    - Every ray is blocked within the first 2–14 m. The sockets sit about 2 m inside the side legs' shoulder plating (`LeftClav`/`RigthClav`, `LeftArm01`/`RightArm01`) and the hull, which they fire through (ME3 hides this under the glow).
+    - Past 16 m, each eye is clear on every frame from about 10° across the bow to 30° out on its own side. Further across, the front-centre leg (`FrontClav`, `FrontArm01`) blocks. Further out (40–70°), the side leg does.
+  - **Leg capsules at runtime** (a temporary `cargo test`, removed after): 4 idle + 12 walk poses, 3 ranges, with the beam test from 16 m out.
+
+    | Eye | Clear (0/48 blocked) | Blocked mid-stride |
+    |---|---|---|
+    | L | 10° across to 30° out | — |
+    | R | 5° across to 5° out | 1/48 at 10–15° out, 3/48 at 20°, 6/48 at 25°, 8/48 at 30° (its front leg) |
+
+  - **`src/model.rs` (Sovereign):** `cone_bias` [0.34, −0.34] → [0.21, −0.14] with the same ±0.24 half-width:
+    - L covers 2° across to 26° out
+    - R covers 6° across to 22° out
+
+    `hunt_offset` 0.34 → 0.17.
+  - **New `ReaperClass::beam_port_320`:** where the leg test along a beam starts (it was a fixed 4 m × scale). Sovereign 16 (through its shoulder plating), Harbinger and the Destroyer 4 (unchanged).
+  - **`src/reaper.rs`:** `beam_blocked` uses it; the hunt comment is updated.
+- **`README.md`:** "Sovereign's aimable twin projectors" is now "Sovereign's twin beams", describing the sockets and cones.
+- **Build:** the repo (640 m tables) has 0 warnings, tests 4/4 (+1 ignored), `reaper_vi.dll` SHA-256 `5ead15dc837b671c…`. The 640 m props were built to scratch `sov640\` (not installed).
+- **Installed** 21:37 (game closed), the 2 km test:
+  - asi 813,056 B, `e270404ddb81d349…`
+  - all `reaper_sov_*` replaced (75 `.zdr` + 75 `.ztyp`; the two `proj` parts are gone)
+  - Backup: `backup\pre-eyes-20261222\` (asi `935ecf8b…`, log, the 152 previous `reaper_sov_*`).
+- **Not verified in game yet.** To check:
+  - the beams leave from where the side legs meet the hull
+  - the arms move with fc_clav and no longer turn
+  - how often a shot stands down for a leg (the log's `stands down` lines)
+
+## 2026-12-22 — Sovereign's beams move again: to the round ports on the projector arms
+- **User** (in-game freecam screenshot of the underside, one round ring circled): "nah they're at the wrong points, i thinik it's this thing circled in red that the beams should come from".
+- **What the ring is:** each underside projector arm has a 4.2 m-wide tube on its outboard side, beside the barrel with the lit holes and pointing the same way (forward and down). Its face is a flat 16-sided disc in the FrontClav mesh (scratch `sovsock\disc.py`, `close_*.png`):
+  - centre (±10.58, −3.50, −11.14), radius 2.12
+  - normal (±0.138, 0.616, −0.776)
+  - a back face 1.7 m behind it
+  - FrontClav-local RAGE metres at 320 m
+  - For comparison, the barrel's muzzle cap is at (±7.45, −2.81, −20.15), r 1.69.
+- **`tools/build_reaper_props.py`:** `SOVEREIGN_EYE_SOCKETS_CM` is replaced by `SOVEREIGN_PORT_320 = (10.594, −3.438, −11.218)` (the disc centre, 0.1 m out along its normal; x mirrored for L). The guns stay fixed (`part: None`) on FrontClav: (±21.188, −6.876, −22.436) at 640 m and (±66.212, −21.488, −70.112) at 2 km. The arms stay merged in fc_clav. The meshes are unchanged: the 2 km rebuild's 150 `reaper_sov_*` files are byte-identical to the installed ones.
+- **Firing angles:**
+  - **Mesh rays** (`sovsock\arcs_disc.py`, 1 m out): SOV_Idle 0/120, SOV_Walk 0/250/800. Each port is clear on every frame from straight ahead to 20° out on its own side. At walk frame 800, long shots from 30° out are blocked. Shots across the bow are blocked from about 10–20° across.
+  - **Leg capsules** (a temporary `cargo test`, removed after): 4 idle + 12 walk poses × 3 ranges.
+    - L: clear from 10° across to 25° out (1/48 at 30°).
+    - R: clear from 15° across to 20° out (3/48 at 25°, 5/48 at 30°).
+  - **`src/model.rs` (Sovereign):** `cone_bias` [0.21, −0.14] → [0.21, −0.17], with the ±0.24 half-width:
+    - L: 2° across to 26° out
+    - R: 4° across to 24° out
+
+    `hunt_offset` 0.17 → 0.19. `beam_port_320` 16 → 4, since the ports are on the surface.
+  - `src/reaper.rs`: the hunt comment is updated. `README.md`: the twin-beams bullet now describes the ports.
+- **Build:** the repo (640 m) has 0 warnings, tests 4/4 (+1 ignored), `reaper_vi.dll` 806,400 B, SHA-256 `9b870990e906b81e…`.
+- **Installed** 21:54 (game closed): the 2 km test asi, 813,056 B, `a84f31971fbcd4c5…`. The props are unchanged. Backup: `backup\pre-ports-20261222\` (asi `e270404d…`, log).
+- **Not verified in game yet.**
+
+## 2026-12-22 — The storm clears at a natural pace; its haze held down; forced spawns land closer
+- **User:** "Now when it lands, it's still so far away that you can't see it until the weather clears. That won't be such an issue if we add a random invasion mechanic or such but for forced spawning it's quite annoying, and on top of that when the weather is released it just snaps back to clear weather. The game should change from the storm at a natural pace."
+- **What the 21:57 session showed:**
+  - `plugins\ReaperVI.log`: the 2 km Sovereign landed 2,517 m from the player (300 m × 6.25 = 1,875 m ahead, plus its height), with `weather released to the game` at the same moment.
+  - `vise.log`: `storm fog 0.00000, held at 0.00060` — the fog hold held nothing.
+  - Kerosene remembers `time_weather.Weather = 3|Clear, Cool` and runs its `weather fix`.
+- **Why the fog hold did nothing** (`common.rpf/data/levels/americas/WEATHER.XML` and `data/timecycle/`, extracted with `openrage.exe` to scratch `tc\`):
+  - `AM_Thunder_Storm` is not `W_THUNDERSTORM`. It is the `CLOUDSCAPE_MIXED_HEAVY` timecycle with the modifiers `W_MOD_atmos_Hipr`, `W_MOD_precip_60_rain`, `W_MOD_humidity_VeryHigh`, `W_MOD_wind_strongGusty`, `W_MOD_misc_thunderLightningMid` and others (`TC_mods_weather_modifcations.xml`).
+  - `W_MOD_atmos_Hipr` sets `local_atmosphere_fog_density` to 0, so the storm has no fog to hold.
+  - Its murk is:
+    - the rain's fog: `W_MOD_precip_60_rain` sets `local_atmosphere_rain_fog_intensity` 0.5, `local_atmosphere_rain_height_fog_intensity` 100 and `..._falloff` 0.3; the cloudscape bases are 1 / 50 / 1
+    - the far aerosol haze: `sky_scattering_aerosol_density_scale` is up to 3.68 by hour in `CLOUDSCAPE_MIXED_HEAVY`, against about 0.1–1 in `CLOUDSCAPE_CLEAR`
+    - the heavy cloud (`cloud_cover` 0.7)
+- **Why it snapped:** `set_storm_weather(false)` only unfroze the weather (`_SET_WEATHER_TYPE_FROZEN` false), so the game put its own weather back in one frame.
+- **Fix:**
+  - **New `src/weather.rs`:**
+    - `begin()` notes the weather on show (`GET_CURR_WEATHER_STATE`), the freeze flag (`_IS_WEATHER_TYPE_FROZEN`) and, for the log, `_GET_FORCED_WEATHER`. It then freezes the storm in, as before (`SET_CURR_WEATHER_STATE(am_thunder_storm ×2, 1.0, true)`).
+    - `release(storm_clear_s)` blends the storm into the noted weather over that long: `SET_CURR_WEATHER_STATE(storm, main, smoothstep(t))` each frame, still frozen.
+    - If the game was part-way between two weathers, it then blends into that mix (30 s per whole blend).
+    - It then restores the noted state and the game's own freeze flag, so the game's weather runs on from there.
+    - It logs what the game shows 1 s and 8 s after the hand-back, and says if the game changed it.
+    - A Reaper spawned while the storm clears brings it straight back. `shutdown()` hands back at once.
+    - `_GET_WEATHER_FORECAST` is not used: VISE's two research notes give it different argument types (cell 4 an `f32*` or an `i32`).
+  - **`src/natives.rs`:**
+    - `set_storm_weather` is replaced by `set_weather_state`, `set_weather_frozen`, `is_weather_frozen`, `get_weather_state` and `get_forced_weather`.
+    - The getters are listed in `natives-verified-1.0.2.1.md`: `GET_CURR_WEATHER_STATE` `0xCBD0EB0DF539864D` (`u64,u64,u64->`), `_IS_WEATHER_TYPE_FROZEN` `0x538F38AD956F1774` (`->b`) and `_GET_FORCED_WEATHER` `0x0A2C87B322A9F541` (`u64,u64->`).
+  - **Haze hold (`scripts/reaper_vi_audio.luau`):** it now holds four values, each tick from the game's own value:
+    - `local_atmosphere_rain_fog_intensity` and `local_atmosphere_rain_height_fog_intensity` × `rain_keep`
+    - `sky_scattering_aerosol_density_scale` ≤ `aerosol_max`
+    - `local_atmosphere_fog_density` ≤ `density`
+
+    `fog_release` now carries `fade_s`. The hold fades out with a smoothstep over the clearing (120 s), so it ends as the storm does. It logs the game's values and the held ones 0.5, 10 and 30 s in (`storm haze N s in: …`), so the next session shows which value does what.
+  - **`src/reaper.rs`:**
+    - `emit_haze` replaces `emit_fog`. `storm_landed` calls `weather::release` and fades the hold over `storm_clear_s`. `on_tick` runs `weather::tick`; `shutdown` runs `weather::shutdown`.
+    - **Forced spawns land at most `spawn_dist_max_m` out** (300 m × scale before; 1,100 m for the 2 km pair, unchanged for 640 m, 960 m and the Destroyer).
+    - With another Reaper out, each way round (0, ±0.7, ±1.4, 2.4 rad) takes the nearest spot at least that far out that keeps `CLEARANCE_320 × (s + s_other)` from it, and uses the first within 1.1 × 300 m × scale. A temporary test (removed) gave:
+      - the second of two 2 km Reapers: 1.4 rad, 2,015 m (it would have been pushed behind the player)
+      - the second of two 640 m Sovereigns: 1.4 rad, 600 m, as before
+  - **`src/config.rs`:** `storm_rain_fog_keep` 0.15, `storm_aerosol_max` 1.0, `storm_clear_s` 120 and `spawn_dist_max_m` 1,100 (ini keys of the same names). README updated.
+- **Checks:** repo build 0 warnings, tests 4/4 (+1 ignored), `reaper_vi.dll` 814,592 B (`625ff49c569d7f2b…`). `validate-luau-scripts.py` OK (0 errors, 0 warnings; it doesn't check Luau syntax).
+- **Installed** 22:18 (game closed):
+  - the 2 km test asi: 820,224 B, `143f666d0f736b33…`
+  - `scripts\reaper_vi_audio.luau`: 10,406 B, `8404793f170ee8d0…`
+  - Backup: `backup\pre-stormclear-20261222\` (asi `a84f3197…`, script `530db40e…`, both logs).
+- **Not verified in game yet.** To check:
+  - the `storm haze` lines (the game's rain fog and haze values)
+  - whether the Reaper shows through the storm as it lands
+  - a two-minute clearing with no jump
+  - the `weather:` lines 1 s and 8 s after the hand-back, to see whether Kerosene's weather fix or the game's cycle changes the weather
+
+## 2026-12-22 — v0.6.0 pushed and zipped (Claude Code)
+- **User,** after testing the storm-clear build: "looking better, anything else can be pickked up tomorrow, in the meantime please, once again, update the repo and make me a zip file".
+- **What the 22:20–22:27 session logged** (`plugins\ReaperVI.log`, `vise.log`):
+  - **Two storm cycles, both handed back cleanly.** The weather before was `5C46EF51 -> 4C4EFB9C at 0.94`, not frozen.
+    - The second cycle cleared in 122.1 s: 120 s, plus a 1.8 s settle from 1.0 to 0.94.
+    - At the hand-back, and 1 s and 8 s after it, the game showed the same `5C46EF51 -> 4C4EFB9C at 0.94`. Neither the game's cycle nor Kerosene's weather fix moved it.
+    - The first cycle took 135.3 s, and its "1 s after" line came 10 s late. Game time most likely stood still for about 13 s (pause menu or a hitch): `tick` only counts the frame times it is given.
+  - The second `storm in` line noted `persisted 8063D721` (Kerosene's "Clear, Cool"). Kerosene's own log shows the user changing the weather from its menu (Scattered Clouds, Sunny, Clear, Cool, Clear).
+  - **Haze hold:** rain fog `0.5 -> 0.075` and rain height fog `100 -> 15` (`W_MOD_precip_60_rain`'s values, as read from the files). Later in the second cycle the values were `1 -> 0.15` and `50 -> 7.5`, the cloudscape bases. The aerosol haze read 1, so its cap of 1 changed nothing at that hour. Fog read 0.
+- **Version:** `Cargo.toml` 0.5.0 → 0.6.0. `setup_reaper.py` `USER_AGENT` 0.5 → 0.6. v0.6.0 carries everything since v0.5.0:
+  - canon-size builds: deeper splitting, long-triangle subdivision, LOD and HD-texture distances that scale with height, and reveal at once
+  - Sovereign's beams from its arm ports, with the arms back in `fc_clav`
+  - the haze hold, the natural storm clearing and the spawn-distance cap
+- **`README.md`:**
+  - Sovereign's bullet still counted the projector arms as separate parts. It now gives 19 rigid parts, 33 entities (19 + 2 guns × (1 eye + 6 rods)) and 21 add-on models.
+  - New line: canon size with `--height 2000 --harbinger-height 2000`.
+- **Builds:** 0 warnings, tests 4/4 (+1 ignored).
+  - Repo (640/960 tables): `reaper_vi.dll` 814,592 B, `22c585d72076e96a…`
+  - 2 km test (scratch `canon\`): 820,224 B, `e3e5ca9f0d9e1975…`. Only the version label differs from the installed `143f666d…`.
+- **Installed** 22:35 (game closed): the 2 km v0.6.0 asi. Backup: `backup\pre-v0.6.0-20261222\ReaperVI.asi` (`143f666d…`).
+- **Asset check before zipping:** every `reaper_*` model name in the 2 km build's tables is installed, and nothing else is. That is 213 stems, each with a `.zdr` and a `.ztyp`: Sovereign 75, Harbinger 75 and the Destroyer 63.
+- **Zip:** `G:\Game Modding\ReaperVI-v0.6.0-installed.zip`, 72,612,438 B, 467 entries, SHA-256 `25fabdbb9eec680f…`, CRC test clean.
+  - Contents:
+    - the 2 km v0.6.0 asi
+    - the 426 installed props, the 16 `.dgtex`, the audio script and the 22 wavs
+    - `README_INSTALL.txt`: install steps, sizes, what's new, and to delete an older `ReaperVI_assets\` first
+  - The zip holds the canon-size (2 km) Sovereign and Harbinger, as installed. The repo's default build is still 640 m / 960 m.
+  - It is a personal copy that contains ME3-derived assets, so it must not be shared.
+- **Git:** committed to `main` and pushed to `origin`. Only code, tools and notes go in; the assets, `.bin` banks and backups are git-ignored.
+- **Pending (next session):**
+  - Is the Reaper easy enough to see while it lands in the storm? If not:
+    - lower `storm_rain_fog_keep`
+    - lower `storm_aerosol_max` below 1 (it changed nothing at 22:20)
+    - the heavy cloud can't be overridden
+  - Still to check in game:
+    - the Destroyer's unfold, halt to fire and 3 s charge
+    - the 2 km beam reach and frame time
+  - Decide whether canon size (2 km) becomes the repo's default, or the mod goes back to 640/960 m. The 640/960 props are in `backup\pre-canon-20261222\`, but they predate the arm ports, so rebuild them.
+  - Possible later feature (the user's idea, not started): random Reaper invasions.
