@@ -99,6 +99,9 @@ pub struct ReaperClass {
     /// Shortest shot, and how close the hunt target may get before it swings aside.
     pub range_min_320: f32,
     pub range_max_320: f32,
+    /// The first stretch of a beam (m at 320 m) that runs through the Reaper's own armour round its
+    /// muzzle; leg tests start past it.
+    pub beam_port_320: f32,
     pub swing_aside_320: f32,
     /// Sovereign's blue lights in its spine (Harbinger shares the look; the Destroyer has none).
     pub spine_lights: bool,
@@ -149,11 +152,19 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         halt_to_fire: false,
         fire_s: 4.8,
         gun_names: &["L", "R"],
-        // ~19.5 deg outward: clears the front-centre leg
-        cone_bias: &[0.34, -0.34],
-        hunt_offset: 0.34,
+        // From the arm ports (2026-12-22), each fires forward and to its own side (+-14 deg round its
+        // bias). Ray tests of the skinned mesh over SOV_Idle and SOV_Walk (scratch `sovsock\arcs_disc.py`)
+        // found each port clear on every frame from straight ahead to 20 deg out on its own side
+        // (mid-stride frames block some long shots from 30 deg out). The leg capsules over 4 idle and
+        // 12 walk poses (48 shots per heading): L clear from 10 deg across to 25 deg out, R from 15 deg
+        // across to 20 deg out (3/48 at 25). So L is 12 deg out (2 across..26 out) and R 10 deg out
+        // (4 across..24 out). (0.34 each for the old barrel tips; 0.21 / -0.14 for ME3's eye sockets.)
+        cone_bias: &[0.21, -0.17],
+        hunt_offset: 0.19,
         range_min_320: 130.0,
         range_max_320: 380.0,
+        // The ports are on the arms' surface (16 for the eye sockets, behind the shoulder plating)
+        beam_port_320: 4.0,
         swing_aside_320: 170.0,
         spine_lights: true,
         glide_landing: false,
@@ -186,6 +197,7 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         hunt_offset: 0.0,
         range_min_320: 65.0,
         range_max_320: 380.0,
+        beam_port_320: 4.0,
         swing_aside_320: 80.0,
         spine_lights: true,
         glide_landing: false,
@@ -233,6 +245,7 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         hunt_offset: 0.0,
         range_min_320: 70.0,
         range_max_320: 720.0,
+        beam_port_320: 4.0,
         swing_aside_320: 90.0,
         spine_lights: false,
         glide_landing: true,

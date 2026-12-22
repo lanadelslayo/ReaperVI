@@ -15,6 +15,22 @@ pub struct Config {
     pub beam_enabled: bool,
     pub target_player: bool,
     pub storm_weather: bool,
+    /// While the storm is in, the timecycle's `local_atmosphere_fog_density` (per metre) is held at
+    /// most this (ReaperVI's storm has none of its own; clear sky's is about 0.00034). 0 leaves it.
+    pub storm_fog_density: f32,
+    /// While the storm is in, the share of the rain's fog that is kept (the murk that hid the
+    /// Reapers in it): `local_atmosphere_rain_fog_intensity` and `..._rain_height_fog_intensity`
+    /// are multiplied by this. 1 leaves them alone.
+    pub storm_rain_fog_keep: f32,
+    /// While the storm is in, `sky_scattering_aerosol_density_scale` (the far haze: about 1 in clear
+    /// weather, up to 3.7 in the storm) is held at most this. 0 leaves it alone.
+    pub storm_aerosol_max: f32,
+    /// Once every Reaper has landed, the storm clears over this many seconds before the weather is
+    /// the game's again (the haze hold fades out with it). 0 hands it back at once.
+    pub storm_clear_s: f32,
+    /// A Reaper spawned with its hotkey lands 300 m ahead at 320 m tall (scaled with its size), but
+    /// no further than this (m). 0 for no limit.
+    pub spawn_dist_max_m: f32,
     pub show_blip: bool,
     pub show_hud: bool,
     pub audio_volume: f32,
@@ -45,6 +61,11 @@ impl Default for Config {
             beam_enabled: true,
             target_player: true,
             storm_weather: true,
+            storm_fog_density: 0.0006,
+            storm_rain_fog_keep: 0.15,
+            storm_aerosol_max: 1.0,
+            storm_clear_s: 120.0,
+            spawn_dist_max_m: 1100.0,
             show_blip: true,
             show_hud: true,
             audio_volume: 1.0,
@@ -102,6 +123,11 @@ pub fn load_or_create(dir: &Path) -> Config {
                 "beam_enabled" => cfg.beam_enabled = v.eq_ignore_ascii_case("true") || v == "1",
                 "target_player" => cfg.target_player = v.eq_ignore_ascii_case("true") || v == "1",
                 "storm_weather" => cfg.storm_weather = v.eq_ignore_ascii_case("true") || v == "1",
+                "storm_fog_density" => if let Ok(n) = v.parse::<f32>() { cfg.storm_fog_density = n.clamp(0.0, 0.01); },
+                "storm_rain_fog_keep" => if let Ok(n) = v.parse::<f32>() { cfg.storm_rain_fog_keep = n.clamp(0.0, 1.0); },
+                "storm_aerosol_max" => if let Ok(n) = v.parse::<f32>() { cfg.storm_aerosol_max = n.clamp(0.0, 10.0); },
+                "storm_clear_s" => if let Ok(n) = v.parse::<f32>() { cfg.storm_clear_s = n.clamp(0.0, 600.0); },
+                "spawn_dist_max_m" => if let Ok(n) = v.parse::<f32>() { cfg.spawn_dist_max_m = n.clamp(0.0, 5000.0); },
                 "show_blip" => cfg.show_blip = v.eq_ignore_ascii_case("true") || v == "1",
                 "show_hud" => cfg.show_hud = v.eq_ignore_ascii_case("true") || v == "1",
                 "audio_volume" => if let Ok(n) = v.parse::<f32>() { cfg.audio_volume = n.clamp(0.0, 2.5); },
@@ -140,6 +166,11 @@ beam_interval_s = {:.1}\n\
 beam_enabled = {}\n\
 target_player = {}\n\
 storm_weather = {}\n\
+storm_fog_density = {:.5}\n\
+storm_rain_fog_keep = {:.2}\n\
+storm_aerosol_max = {:.2}\n\
+storm_clear_s = {:.0}\n\
+spawn_dist_max_m = {:.0}\n\
 show_blip = {}\n\
 show_hud = {}\n\
 audio_volume = {:.2}\n\
@@ -158,6 +189,11 @@ buildings = {}\n",
         c.beam_enabled,
         c.target_player,
         c.storm_weather,
+        c.storm_fog_density,
+        c.storm_rain_fog_keep,
+        c.storm_aerosol_max,
+        c.storm_clear_s,
+        c.spawn_dist_max_m,
         c.show_blip,
         c.show_hud,
         c.audio_volume,

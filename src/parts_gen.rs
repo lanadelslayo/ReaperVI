@@ -17,7 +17,7 @@ pub static MODEL: ReaperModel = ReaperModel {
     eyes: &EYES,
 };
 
-static BODY_PARTS: [BodyPart; 21] = [
+static BODY_PARTS: [BodyPart; 19] = [
     BodyPart { name: "reaper_sov_hull", model_hash: 0x863428612D83A869, pose_idx: 0, origin: [0.000, 4.718, -48.840] },
     BodyPart { name: "reaper_sov_hull_b", model_hash: 0xAA2F84565DC69609, pose_idx: 0, origin: [0.000, -10.777, 69.004] },
     BodyPart { name: "reaper_sov_crest", model_hash: 0x41CFAF0BF32BC152, pose_idx: 0, origin: [0.000, -44.015, 188.332] },
@@ -25,8 +25,6 @@ static BODY_PARTS: [BodyPart; 21] = [
     BodyPart { name: "reaper_sov_claws", model_hash: 0xCEF009A421696EA7, pose_idx: 0, origin: [0.002, -10.750, -58.460] },
     BodyPart { name: "reaper_sov_claws_b", model_hash: 0x949DC6EF625F0823, pose_idx: 0, origin: [1.503, -40.861, 69.202] },
     BodyPart { name: "reaper_sov_fc_clav", model_hash: 0x00BF76E7EC4CE738, pose_idx: 1, origin: [0.000, 0.000, 0.000] },
-    BodyPart { name: "reaper_sov_proj_l", model_hash: 0x270BCC0A28C01C04, pose_idx: 1, origin: [-11.487, -8.226, -19.126] },
-    BodyPart { name: "reaper_sov_proj_r", model_hash: 0x9B6D6B749F3EF594, pose_idx: 1, origin: [11.487, -8.226, -19.126] },
     BodyPart { name: "reaper_sov_fc_up", model_hash: 0x387BE954413A7FAF, pose_idx: 2, origin: [0.000, 0.000, 0.000] },
     BodyPart { name: "reaper_sov_fc_lo", model_hash: 0xB82675F2CC315B55, pose_idx: 3, origin: [0.000, 0.000, 0.000] },
     BodyPart { name: "reaper_sov_fl_up", model_hash: 0x149021066A41BF37, pose_idx: 4, origin: [0.000, 0.000, 0.000] },
@@ -44,8 +42,8 @@ static BODY_PARTS: [BodyPart; 21] = [
 /// `part` is the aimable arm's index in BODY_PARTS (None: a fixed muzzle). Pivot, rest axis (unit)
 /// and muzzle (beam origin) are in the frame of pose bone `pose_idx`.
 static GUNS: [GunMount; 2] = [
-    GunMount { part: Some(7), pose_idx: 1, pivot: [-11.487, -8.226, -19.126], axis: [-0.0558, 0.5535, -0.8310], muzzle: [-15.049, -4.942, -41.558] },
-    GunMount { part: Some(8), pose_idx: 1, pivot: [11.487, -8.226, -19.126], axis: [0.0558, 0.5535, -0.8310], muzzle: [15.049, -4.942, -41.558] },
+    GunMount { part: None, pose_idx: 1, pivot: [-21.188, -6.876, -22.436], axis: [0.0000, 1.0000, 0.0000], muzzle: [-21.188, -6.876, -22.436] },
+    GunMount { part: None, pose_idx: 1, pivot: [21.188, -6.876, -22.436], axis: [0.0000, 1.0000, 0.0000], muzzle: [21.188, -6.876, -22.436] },
 ];
 
 /// Capsules fitted to the leg meshes, in the frame of pose bone `pose_idx`.
