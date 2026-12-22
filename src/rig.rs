@@ -6,7 +6,7 @@
 //! Model hashes, part origins and projectors come from the generated part tables, written by
 //! `tools/build_reaper_props.py` (RAGE +X right, +Y forward, +Z up).
 
-use crate::anim::{self, Pose14};
+use crate::anim::{self, Pose};
 use crate::log;
 use crate::model::{GunMount, MAX_GUNS, ReaperModel};
 use crate::natives::{self, Entity, handle_valid};
@@ -114,7 +114,7 @@ impl ReaperRig {
         self.slots[IDX_HULL].handle
     }
 
-    pub fn ensure_spawned(&mut self, host: HostPtr, anchor: [f32; 3], dt: f32) -> bool {
+    pub fn ensure_spawned(&mut self, host: HostPtr, anchor: [f32; 3], dt: f32, solid: bool) -> bool {
         object_spawn::collect_abandoned(host);
 
         let hull = self.spec(IDX_HULL);
@@ -162,7 +162,8 @@ impl ReaperRig {
                     self.slots[i].timer += dt;
                     if natives::has_model_loaded(host, spec.model_hash) || self.slots[i].timer > 1.5 {
                         if !queued_this_tick {
-                            let stage = [anchor[0], anchor[1], anchor[2] + 150.0 * self.scale];
+                            // Parts wait here until the hull is ready; solid ones must not wait on the player
+                            let stage = [anchor[0], anchor[1], anchor[2] + (150.0 * self.scale).max(450.0)];
                             if let Some(tid) = object_spawn::submit_create_object(host, spec.model_hash, stage, false) {
                                 self.slots[i].task_idx = Some(tid);
                                 self.slots[i].state = SlotState::SpawnQueued;
@@ -187,7 +188,16 @@ impl ReaperRig {
                             self.slots[i].task_idx = None;
                             natives::set_entity_as_mission_entity(host, h);
                             natives::freeze_entity_position(host, h, true);
-                            natives::disable_entity_collision(host, h);
+                            // Body parts carry boxes fitted to their mesh; glows (`_eyes`, `_glow`) and beams never collide
+                            let glow = i >= self.model.body_parts.len() || spec.name.ends_with("_eyes") || spec.name.ends_with("_glow");
+                            if glow || !solid {
+                                natives::disable_entity_collision(host, h);
+                            } else {
+                                natives::add_own_part(h);
+                                if spec.name.ends_with("_lo") {
+                                    natives::set_entity_load_collision(host, h, true);
+                                }
+                            }
                             natives::set_entity_lod_dist(host, h, 8000);
                             if i >= self.model.body_parts.len() {
                                 natives::set_entity_visible(host, h, false);
@@ -231,6 +241,7 @@ impl ReaperRig {
             if handle_valid(slot.handle) && natives::does_entity_exist(host, slot.handle) {
                 natives::delete_object(host, slot.handle);
             }
+            natives::remove_own_part(slot.handle);
             *slot = PartSlot::default();
         }
         object_spawn::collect_abandoned(host);
@@ -244,7 +255,7 @@ impl ReaperRig {
         ground_origin: [f32; 3],
         world_yaw: f32,
         world_pitch_roll: [f32; 2],
-        pose: &Pose14,
+        pose: &Pose,
         aim: &Aim,
     ) -> [[f32; 3]; MAX_GUNS] {
         let mut out = [ground_origin; MAX_GUNS];
@@ -256,7 +267,7 @@ impl ReaperRig {
     }
 
     /// A projector's pivot and its barrel's rest axis in the Reaper-local frame.
-    pub fn barrel_pivot_axis_local(g: &GunMount, pose: &Pose14) -> ([f32; 3], [f32; 3]) {
+    pub fn barrel_pivot_axis_local(g: &GunMount, pose: &Pose) -> ([f32; 3], [f32; 3]) {
         let bone = pose[g.pose_idx];
         let p = anim::quat_rot(bone.quat, g.pivot);
         (
@@ -266,7 +277,7 @@ impl ReaperRig {
     }
 
     /// The muzzle (beam origin) of a projector turned by `aim` about its pivot, Reaper-local.
-    pub fn muzzle_local(g: &GunMount, pose: &Pose14, aim: [f32; 4]) -> [f32; 3] {
+    pub fn muzzle_local(g: &GunMount, pose: &Pose, aim: [f32; 4]) -> [f32; 3] {
         let (pivot, _) = Self::barrel_pivot_axis_local(g, pose);
         let (m, q) = (g.muzzle, g.pivot);
         let arm = anim::quat_rot(aim, anim::quat_rot(pose[g.pose_idx].quat, [m[0] - q[0], m[1] - q[1], m[2] - q[2]]));
@@ -292,7 +303,7 @@ impl ReaperRig {
         ground_origin: [f32; 3],
         world_yaw: f32,
         world_pitch_roll: [f32; 2],
-        pose: &Pose14,
+        pose: &Pose,
         clock_t: f32,
         eyes_visible: bool,
         aim: &Aim,
@@ -349,7 +360,10 @@ impl ReaperRig {
     }
 
     /// Lays one projector's self-lit rods end to end from `from` to `to` (`beam_seg_len_m` each,
-    /// up to `beam_segs`); the last rod is pulled back so it ends exactly at `to`.
+    /// up to `beam_segs`); the last rod is pulled back so it ends exactly at `to`. Each rod is
+    /// turned about its own axis so its texture's middle (u = 0, local +X) faces the camera: the
+    /// texture is ME3's beam seen across its width, hot core in the middle, so it reads the same
+    /// from any side. A small jitter in that turn makes the noise flicker.
     fn apply_single_stream(
         &self,
         host: HostPtr,
@@ -357,6 +371,7 @@ impl ReaperRig {
         active: bool,
         from: [f32; 3],
         to: [f32; 3],
+        cam: [f32; 3],
         clock_t: f32,
         phase_seed: f32,
     ) {
@@ -402,7 +417,9 @@ impl ReaperRig {
                     from[1] + dir[1] * center_d,
                     from[2] + dir[2] * center_d,
                 ];
-                let roll = clock_t * 3.5 * phase_seed + (k as f32) * 0.65;
+                let roll = face_camera_roll(pitch, yaw, pos, cam)
+                    + 0.10 * (clock_t * 23.0 * phase_seed + (k as f32) * 1.7).sin()
+                    + 0.05 * (clock_t * 61.0 + (k as f32) * 0.9).sin();
                 natives::set_entity_visible(host, h, true);
                 natives::set_entity_coords_no_offset(host, h, pos);
                 natives::set_entity_rotation_rad(host, h, [pitch, roll, yaw]);
@@ -421,11 +438,31 @@ impl ReaperRig {
         active: [bool; MAX_GUNS],
         from: &[[f32; 3]; MAX_GUNS],
         to: &[[f32; 3]; MAX_GUNS],
+        cam: [f32; 3],
         clock_t: f32,
     ) {
         for k in 0..self.model.guns.len() {
             let seed = if k % 2 == 0 { 1.0 } else { -1.0 };
-            self.apply_single_stream(host, k, active[k], from[k], to[k], clock_t, seed);
+            self.apply_single_stream(host, k, active[k], from[k], to[k], cam, clock_t, seed);
         }
     }
+}
+
+/// The roll (rad) that turns a rod placed at `pos` with `pitch` and `yaw` (rotation order 2,
+/// R = Rz(yaw) Rx(pitch) Ry(roll), length along local +Y) so its local +X points at the camera.
+/// The camera is taken into the rod's frame before the roll, then the roll is the angle of the
+/// camera round the rod's axis, measured in its local XZ plane.
+pub fn face_camera_roll(pitch: f32, yaw: f32, pos: [f32; 3], cam: [f32; 3]) -> f32 {
+    let d = [cam[0] - pos[0], cam[1] - pos[1], cam[2] - pos[2]];
+    // Undo the yaw (Rz^T)
+    let (sy, cy) = yaw.sin_cos();
+    let x1 = cy * d[0] + sy * d[1];
+    let y1 = -sy * d[0] + cy * d[1];
+    let z1 = d[2];
+    // Undo the pitch (Rx^T)
+    let (sp, cp) = pitch.sin_cos();
+    let _y2 = cp * y1 + sp * z1;
+    let z2 = -sp * y1 + cp * z1;
+    // Ry(roll) * (1, 0, 0) = (cos roll, 0, -sin roll) must point along (x1, z2)
+    (-z2).atan2(x1)
 }

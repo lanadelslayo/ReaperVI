@@ -666,3 +666,486 @@
 - Committed to `main` and pushed to `origin` (code and notes only; the assets are git-ignored).
 - `G:\Game Modding\ReaperVI-v0.3.0-installed.zip`: a personal copy of the installed mod (asi `32f390e93f41dfc4…`, 96 props, 7 textures, audio script, 22 wavs). It contains ME3-derived assets, so it must not be shared.
 - **Pending:** the Destroyer class, when the user says so.
+
+## 2026-12-21 — Solid bodies and building impacts, v0.4.0 (Claude Code)
+- **Asked for:** the user noticed Harbinger passing through buildings, and wants the whole body solid "incase I decided to crash things into them".
+- **Cause:** every part was spawned with collision disabled (`rig.rs`), and the props still carried the donor camera's small shapes.
+- **Collision format (donor `Prop_Am_Camera_Action_01a.#dr`, system offsets):** composite at drawable `+0xC8` (0x36A0), 16 children. Pointers: children `+0x70`, transforms `+0x78`/`+0x80` (64 B each), flags `+0x88` (16 B each), name table `+0x90` (child `+0x18` hash to index), `+0xA0` (0x3DC0: its own min/max/centre). Box = type 3, 0x70 B. The full layout is in the header of `tools/collision_boxes.py`.
+  - **Not rebuilt:** the quantisation scale at 0x3DC0`+0x30`/`+0x40` and the 31 nodes it points to at 0xD50 still describe the donor. Their meaning isn't confirmed. If solid parts are hit only in places, or not at all, look there first.
+- **Props:** new `tools/collision_boxes.py` fits 16 oriented boxes per body part, and `make_solid()` in `build_reaper_props.py` writes them over the donor's 16 shapes in place (hashes kept, flags `0x3E` / `0x2007F33E40` copied from donor child 2). 43 `.zdr` files changed (21 Sovereign, 22 Harbinger); the other 53 props and all textures are identical.
+- **Code:** new `src/buildings.rs` (leg impacts, footholds on roofs up to 18 m x scale, turning away from towers). `natives.rs`: `probe_los` no longer tests objects (mask 16), so beams and sight lines don't hit the Reapers. `rig.rs`: only cores, eyes and rods have collision disabled; parts now wait at least 450 m above the player while spawning (Sovereign's waited at 150 m). `config.rs`/`ui.rs`: `solid_body` and `buildings`, both on by default.
+- **Backup:** `backup/pre-solid-20261221/` (asi `32f390e9…`, ini, log, all 96 props).
+- **Installed:** `ReaperVI.asi` 577,536 B, sha256 `6bdc840b59c300bbfabeda271fd30614cf3522bcc60e3e8a1124980eea4466cb`, 0 warnings, plus the 43 props.
+- **Checked offline:** the collision read back from all 43 generated files is well formed, and every mesh vertex lies inside a box. The boxes stand 1-2 m off the legs and 3-9 m off the hull on average, more at the hull's corners.
+- **Not checked in game yet:** whether the game accepts the shapes, whether vehicles hit them, and all the building behaviour.
+- **Pending:** the in-game test, one Reaper first. Commit only when the user asks. Then the Destroyer class.
+
+## 2026-12-21 — First solid-body session, lookup tree rebuilt (Claude Code)
+- **User:** "so far so good", and "they're certainly solid to impacts, I crashed my heli into them a bunch of times". Both Reapers out together, no crash, no warnings.
+- **Found through DevBridge (read-only probes):**
+  - Shape-test rays (masks 16 and -1) went through all 22 Harbinger parts, although vehicles collide with them and the engine reports physics on and collision enabled.
+  - No leg hit a building all session. Map collision is loaded only about 150-250 m around the player, and not at all while flying at 237 m, so far legs have nothing to hit.
+- **Tree format (composite `+0xA0`, donor 0x3DC0, nodes at 0xD50):** decoded and matched against all 16 donor shapes. 31 depth-first nodes of 16 B: i16 min[3], i16 max[3], then (subtree node count, 0) or (child index, 1). It is documented in `tools/collision_boxes.py`. This replaces the "not rebuilt" note in the previous entry.
+- **Fix 1:** `collision_boxes.py` now rebuilds the tree (`_build_tree`, `_write_tree`). Offline check of all 43 files: every box inside its leaf, every leaf inside its parents, all 16 shapes present. That rays now hit is a hypothesis until tested.
+- **Fix 2:** `buildings.rs` `load_collision` calls REQUEST_COLLISION_AT_COORD for every foot each tick while patrolling, and logs every 20 s how many feet have map collision (HAS_COLLISION_LOADED_AROUND_POSITION `0xEC63BA54940423B9`). Whether the game honours it at distance is untested. If not, try SET_ENTITY_LOAD_COLLISION_FLAG `0x12B7F8D164611CE5`.
+- **Backup:** `backup/pre-tree-20261221/` (first v0.4.0 asi `6bdc840b…`, log, 96 props).
+- **Installed:** `ReaperVI.asi` 579072 B, sha256 `a91299029d19592ff296b629859de2e6795f181694ebe9878c89d3862ea40f63`, 0 warnings, plus the 43 props.
+- **Pending:** in game: shoot a leg, crash a helicopter again, walk one through a built-up area. Then low roofs and tower steering, which nobody has seen working yet.
+
+## 2026-12-21 — Legs no longer count themselves as buildings (Claude Code)
+- **User:** "shooting the legs hit them, it certainly seems like the legs are exploding at the joints". The rebuilt lookup tree is confirmed: bullets and shape-test rays now hit the parts.
+- **Cause of the joint blasts:** the parts are filed under shape-test mask 1 (map), like buildings, so `leg_impact` hit the Reaper's own legs. Map hits also report an entity, so an empty handle doesn't mean "building". Most of the 33 logged impacts, and probably all beyond about 250 m, were this.
+- **Fix:** `natives.rs` keeps the handles of all solid parts (`OWN_PARTS`, filled and cleared by `rig.rs`), and `probe_mask` carries on past any hit on one. Beams, sight lines, footholds and tower checks use it too. `get_ground_z` now uses the same probe instead of GET_GROUND_Z, which might return a solid foot; the two agreed at every point sampled on this build.
+- **Distant map collision:** REQUEST_COLLISION_AT_COORD did nothing (two requested points at 280 m and 450 m stayed empty over 25 calls, like two unrequested ones; feet reported 0/5 most of the time). Removed. The `_lo` leg parts now get SET_ENTITY_LOAD_COLLISION_FLAG `0x12B7F8D164611CE5` instead. **Untested**; the "map collision around n/N feet" log line shows whether it works.
+- **Backup:** `backup/pre-own-parts-20261221/` (asi `a9129902…`, log). Props unchanged.
+- **Installed:** `ReaperVI.asi` 581120 B, sha256 `1cd83102d65799ef77d98e8124b99512f8cc155a790beffbcb1409f270a607c9`, 0 warnings.
+- **Pending:** in game: no blasts at the joints, impacts in nearby buildings, beams and eye glow still right, feet on low roofs, steering round towers.
+
+- **Zip:** `G:\Game Modding\ReaperVI-v0.4.0-installed.zip`, a personal copy of this installed build (asi `1cd83102…`, 96 props, 7 textures, audio script, 22 wavs), at the user's request. It contains ME3-derived assets, so it must not be shared. Rebuild it if testing changes the build.
+
+## 2026-12-22 — Destroyer class: preliminary survey (Claude Code)
+- **User:** start on the Destroyer, the ME3 variant **without** the cannon on its back. It should be canon size and more nimble than Sovereign and Harbinger. Pay attention to where its laser projector and head are. The user is at work, so nothing was built, installed or tested in game.
+- **Source:** the "NKDa" (naked, no cannon) Destroyer is the same in `BioD_Gth002_999Reaper.pcc`, `BioD_Kro002_875Reaper.pcc` and `BioD_End001_780APCArrival.pcc` (same export sizes). It is split into 4 skeletal meshes that share one 200-bone skeleton:
+  - `RPR_BOS_NKDa_MDL`: body, shell and head. 20,987 points, 39,405 triangles. Materials Shell, Head, Leg and `RPR_BOS_Emis_MAT_1a` (504 self-lit triangles).
+  - `RPR_BOS_Leg_F_NKDa_MDL`, `RPR_BOS_Leg_R_NKDa_MDL`: front and back leg pairs, about 20,880 points and 39,192 triangles each.
+  - `RPR_BOS_Tubes_NKDa_MDL`: 1,760 points of cabling.
+  - Textures `RPR_BOS_{Shell,Head,Leg,Foot}_{Diff,Norm,Spec}` (Leg 4096², the rest 2048², from `CharTextures5.tfc`).
+- **Export:** `umodel_64 -export -game=massl -png -psk -path=<CookedPCConsole> BioD_Gth002_999Reaper.pcc <mesh> SkeletalMesh` into `_me3_reaper_extract\umodel_out\BioD_Gth002_999Reaper\`. Animations: a whole-package `-export -nomesh -notex` of `BioD_Kro002_875Reaper.pcc` gives `AnimSet\BioAnimSetData_5.psa` and `AnimSet\RPR_BOS_Kro002.psa`, copied to `_me3_reaper_extract\umodel_out\BioD_Kro002_875Reaper\AnimSet\`.
+  - `BioAnimSetData_5`: `CB_Idle` (5.00 s), `CB_Walk` (5.00 s), `CB_WalkStart` (2.50 s), `CB_WalkStop` (2.17 s), `CB_Fire` (2.17 s), `CB_OpenMouth` (1.00 s), `CB_OpenMouthPose`, all at 30 fps.
+  - `RPR_BOS_Kro002`: `CB_TurnRight` (20 s), `HoldLeft`, `HoldRight`, `Idle_Left2Right`, `Idle_Right2Left`, `CB_Idle2HoldLeft`, `StompLeft_1/2/C`, `StompRight_1/2/C` (2.57 s each).
+  - The PSAs leave out 113 helper bones (`*_adj`, wires, `GunProcedural`, claws, feet). Those keep their bind-pose local transform; the FK in `renders\destroyer\scripts\anim.py` does this.
+- **Layout (ME3 cm, front = −X, Z up):**
+  - Size: 168 m tall in bind pose and 157.5 m in `CB_Idle`; 82 m long, 115 m wide at the feet. The ME codex gives 160 m, so the native mesh is canon size: a height of 160 m means a scale of about 1.0 against ME3, and `scale()` = 0.5 against the 320 m constants. Sovereign's and Harbinger's native meshes are 2,001 m and 1,999 m.
+  - Four legs (FrontL/R, BackL/R), each ending in a three-claw pincher.
+  - The shell rises up and back to the 168 m tip. The **head** (`Head` bone, (−3533, 0, 5179) in bind pose) is the long lobe low at the front, between the front legs, with face plates and a mouth of five claws hanging below it.
+  - **Laser projector:** the `Emis` triangles form a ring-shaped emitter about 4 m across and 5 m tall, deep in the lower front of the head at (−4369…−3967, ±309, 5051…5581). It sits on the `Gun`/`GunProcedural` bones ((−4126, 0, 4746) in bind pose). It is not visible from outside in any pose rendered.
+  - Ray test at `CB_Fire` frame 40, from the emitter's centre: rays straight ahead (yaw 0, pitch −30° to +15°) leave the head without a hit; rays 10° to the side hit the head within 1.8–3.5 m. So the beam leaves through a narrow vertical slit on the head's centre line, and it fires straight ahead of the head.
+  - `CB_Fire` lunges the head forward and down. The `Gun` bone moves from (−4072, 0, 5360) to (−5037, 0, 4592) at frame 40, then back by frame 60.
+  - Mesh sockets: `Socket_Gun` on `Gun` (0, 0, 0); 8 `Projectile*` and 8 `ProjectileLow*` sockets on `Head` (missile points; not needed for the beam).
+- **Walk:** `CB_Walk` has no root motion. The two lowest feet move backward at a median of 20.4 m/s (p25 9.2, p75 26.6) at native size and speed. Sovereign walks at about 3.4 m/s at 640 m. The pincher tips stay 6.4–30 m above Z = 0, so the foot points for IK must come from the claw or `*_Foot` bones, not `*_PincherTip`.
+- **Renders** (untextured lighting with texture colours sampled per triangle): `G:\Game Modding\_me3_reaper_extract\renders\destroyer\`: `dest_front_side.png`, `dest_34.png`, `dest_anims.png`, `dest_head.png`, `dest_fire.png`, `dest_projector.png`, `dest_size.png`; the scripts are in `scripts\`. Sent to the user.
+- **What the code needs (plan):**
+  1. **Builder:** `--class destroyer` in `tools/build_reaper_props.py`. Merge the 4 meshes, split them into rigid parts by weighted bone (head, gun, face plates, mouth claws, shell, the 4 legs × base/mid/tip/pincher), and write `src/parts_des.rs`. Reuse the textures, `make_solid` collision and the projector-core and beam props.
+  2. **Animation:** `anim.rs` assumes Sovereign's 14-part `Pose14` bank, its 5 leg chains and `SOV_*`. The Destroyer needs its own bank (part count, leg chains, foot offsets) baked from `CB_Idle`, `CB_Walk`, `CB_Fire` and the Kro002 stomps and turns, plus a landing pose.
+  3. **Class entry:** `DESTROYER` in `model.rs` with legs FL/FR/BL/BR, one fixed projector at the emitter centre aimed along the head's forward axis, and `CB_Fire` played as the charge (head lunge, then the beam). Nimbleness: walk at the measured zero-slip speed instead of the scaled Sovereign speed, a turn rate several times higher, a shorter charge than `CHARGE_S` = 2.8 s and a shorter minimum range. A hotkey that VODKA doesn't use (F5–F11 are taken).
+  4. **Sounds:** find the Destroyer's own laser and horn events (Rannoch `gth002`, Tuchanka `kro002`).
+- **Pending:** the user's verdict on the renders and on canon size (160 m), then step 1. ReaperVI v0.4.0's in-game test and the VODKA/VISE update check are still outstanding.
+
+## 2026-12-22 — Destroyer class built and installed (Claude Code)
+- **User:** "go ahead and start building the Destroyer" (the no-cannon NKDa variant from the survey above: canon size, more nimble, projector and head placed right; pictures as it goes). The user is at work, so this is **not yet checked in game**.
+- **New files:**
+  - `tools/build_destroyer.py`: the Destroyer's builder, called by `build_reaper_props.py --class destroyer` (profile `reaper_des`, 160 m, `parts_des.rs`, `reaper_des_meta.json`, `reaper_des_anims.bin`). `--destroyer-dir` names umodel's output folder (default `_me3_reaper_extract\umodel_out`).
+  - `tools/preview_destroyer.py`: renders the built parts posed by the baked bank, placing them exactly as the plugin does (`pose.pos + rot(pose.quat, v)`). `DES_PREVIEW_ONLY=1` stops the builder after the bake and writes `des_preview.pkl` to `--dgtex-out`.
+  - `src/parts_des.rs` (generated), `src/reaper_des_anims.bin` (generated, git-ignored: ME3-derived), `reaper_des_meta.json`.
+- **Builder (`build_destroyer.build`):**
+  - Merges the 4 NKDa meshes (one 200-bone skeleton, checked identical) and skips the LOD materials. Turns everything 180° about Z (ME3 builds it facing −X) before the usual UE3 → RAGE mapping.
+  - 14 pose slots, the same count as Sovereign's bank: 0 body (`Pelvis`), 1 head (`Head`, which carries the whole shell), then hip/up/lo per leg = `LegBase`/`LegMid`/`LegTip` for FL 2–4, FR 5–7, BL 8–10, BR 11–13. Every other bone (face plates, mouth claws, `GunProcedural`, pinchers, pistons, cables) is folded rigidly into the nearest slot bone above it, in its `CB_Idle` frame 0 shape. A triangle goes to the slot most of its corners belong to.
+  - Each slot is exported once per ME3 texture (shell, head, leg, foot), because a prop has one diffuse and the shell and foot UVs tile past 0..1: 34 body parts, e.g. `reaper_des_shell_head` (11,612 tris, reaches 110.7 m from the head bone; under `CLUSTER_SAFE_M` = 118, no split needed), `reaper_des_head_head` (21,159 tris), `reaper_des_foot_fl_lo` (10,652 tris). Lower legs end in `_lo` so they get load collision. 16 collision boxes per part (`make_solid`); 48 leg capsules (4 per leg slot).
+  - **Projector:** the 504 `Emis` triangles become `reaper_des_projector_glow` (self-lit, double-sided, on the head) at (0.06, 6.63, −4.89) m in the head's frame. The muzzle is 3.3 m further forward at the slit's lip, (0.06, 9.94, −4.89), axis +Y (straight ahead of the head): one fixed `GunMount` (`part: None`, `pose_idx` 1).
+  - Core `reaper_des_core` (r 1.48 m) and beam rod `reaper_des_beam` (r 0.56 m, 220 m segments).
+  - **Animation bank, format RVI3:** RVI2's header plus `fire_n`, the height (160.0) and the 5 leg chains (up slot, lo slot, ankle −1, foot offset at 320 m; entry 0 is a copy of FL, unused). Then landing, `CB_Idle` (50 frames at 10 fps), `CB_Walk` (50 frames with per-frame zero-slip speed), 6 stomps, `CB_Fire` (22 frames). 48,688 B.
+    - Feet = the lowest pincher points at idle frame 0; the ground is set to the lowest of them (FL rests 2.14 m up in `CB_Idle`).
+    - Walk speed: median backward speed of planted feet, 17.65 m/s on average (its canon pace). `CB_Walk` carries the body 1.23 m higher than `CB_Idle`, so the walk is lowered by that much; planted feet then sit at −0.31…0.13 m.
+    - Landing pose: idle frame 0 with each `LegBase` swung 34° about the forward axis (legs hang below the body while it descends).
+  - Textures: 8 new `.dgtex` (shell/head/leg/foot × diffuse 2048² BC1 sRGB + normal 1024² BC1): `reaper_des_shell_diff_98031` `0xFFFD490FC83E4761`, `reaper_des_shell_norm_20675`, `reaper_des_head_diff_3875`, `reaper_des_head_norm_1760`, `reaper_des_leg_diff_28162`, `reaper_des_leg_norm_28597`, `reaper_des_foot_diff_39433`, `reaper_des_foot_norm_14970`. No spec-map lights: its materials set `Emissive_color` to 0,0,0. `build_dgtex_suite(destroyer_tex=…)` adds them; keys come from names, and the 7 shared textures came out byte-identical to the installed ones.
+- **Plugin:**
+  - `anim.rs`: one `AnimBank` per skeleton (`anim::sovereign()` reads `reaper_anims.bin` (RVI2) with the old constant chains; `anim::destroyer()` reads RVI3). The samplers, `foot_tips_local`, `apply_foot_3d_ik` and `check_stomp` are now `AnimBank` methods. New `sample_fire` / `fire_duration_s`. Sovereign's and Harbinger's numbers are unchanged (base walk 1.70 m/s at 320 m, same chains, same scale).
+  - `model.rs`: new per-class fields `anims`, `planted_z_320` (0.675; Destroyer 2.4), `walk_rate` (`None` = old `patrol_speed_mps` rule; Destroyer `Some(1.0)` = its canon pace × `patrol_speed_mps`/2.4), `turn_rate` (1; Destroyer 4), `charge_s`/`fire_s` (2.8/4.8; Destroyer 1.4/3.4), `range_max_320` (380; Destroyer 720, i.e. 360 m), `spine_lights` (Destroyer off). `DESTROYER` = 2, `CLASS_COUNT` = 3; gun "M", cone straight ahead, `hunt_offset` 0, `range_min_320` 70, `swing_aside_320` 90, clips `horn` / `beam_sweep` for now.
+  - `reaper.rs`: `CHARGE_S`/`FIRE_S`/`RANGE_MAX_320` became per-class (`Projector.charge_s`/`fire_s`, `class.range_max_320`). New `graft_fire_head`: while a projector charges, the head plays `CB_Fire` up to its firing pose (frame 40 of 65) as the charge completes, holds it through the burst, then plays out; only the head's motion relative to the body is used, so it rides on the walk. Turn caps × `turn_rate`; spine lights only if `spine_lights`.
+  - `rig.rs`: parts ending `_glow` never collide (like `_eyes`).
+  - `config.rs`/`lib.rs`: `hotkey_destroyer_vk`, default `0x70` (**F1**). F5–F10 are VODKA's, F4 Kerosene's menu, F6 Phone2D, F8 Sovereign, F3 Harbinger.
+- **setup_reaper.py:** `extract_me3_destroyer` (the 4 meshes from `BioD_Gth002_999Reaper.pcc`, and a whole-package `-nomesh -notex` export of `BioD_Kro002_875Reaper.pcc`), a third conversion run with `--destroyer-dir`, `--destroyer-height` (160), `EXPECTED_DGTEX` 15, and the Destroyer anim bank in the check.
+- **Build:** `cargo build --release --offline`, 0 warnings, `reaper_vi.dll` **641,024 B**, SHA-256 `a41983fbf269c408…`.
+- **Backup:** `backup/pre-destroyer-20261222/` (asi `1cd83102…` 581,120 B, `ReaperVI.ini`, `ReaperVI.log`). Nothing else was overwritten.
+- **Installed** (game closed): `plugins\ReaperVI.asi` (`a41983fb…`), 72 files `plugins\ReaperVI_assets\reaper_des_*.{zdr,ztyp}` (36 models, 42.6 MB), 8 `mods\textures\reaper_vi\des_*.dgtex`. Uninstall: remove those 80 files and restore the asi from the backup.
+- **Checks done offline:** the leg-chain foot points from the bank land at z = 0.04/−0.00/0.03 m at idle (FL 2.14 m by design of `CB_Idle`). Renders of the built parts posed by the baked bank (idle, walk, fire, landing) were sent to the user: `built_idle.png`, `built_fire.png`, `built_walk.png` in the session scratchpad `dest\`.
+- **Not verified in game.** To check when the user is back: press **F1**; the log should show `rig: spawned part[..] reaper_des_*` for 34 parts + core; then the landing, the walk (feet pinned, no sliding), the turn rate, the beam leaving the head's slit, the head lunge on charge, and building impacts.
+- **Pending:** in-game test of the Destroyer, then its own sounds (Rannoch `gth002`, Tuchanka `kro002` laser and horn events). ReaperVI v0.4.0's in-game test and the VODKA/VISE update check are still outstanding.
+
+## 2026-12-22 — Destroyer: opening face plates and moving mouth claws (Claude Code)
+- **User:** sent an ME3 still of the Destroyer's front: "the part circled in red is the actual "head" where it would see from while the part circled in yellow is obviously where the laser projector is stored under the panels", then "Yes please. If we're going to do it we're better doing it right." The user is at work, so this is **not yet checked in game**.
+- **Cause:** the skeleton agrees with the user. The yellow area is four armoured face plates (`Top{L,R}_FacePlate_Tip`, `Bottom{L,R}_FacePlate_{Shoulder,Elbow,Tip}`) over `Gun`/`GunProcedural` and the `Emis` emitter. The red area is `mouthBase` with five three-segment claws (`{Center,TopL,TopR,BottomL,BottomR}_MouthClaw{Base,Elbow,Tip}`). The first build folded all of them rigidly into the head, so the plates never opened (the beam left through their closed seam) and the claws never moved. Measured on `BioAnimSetData_5.psa`:
+  - The plates don't move in `CB_Idle`, `CB_Walk` or `CB_Fire`. ME3 opens them with the separate pose `CB_OpenMouthPose`: the top plates translate 9.3 m and turn 12.6°; the bottom plates' elbows turn 141° and their tips move 10.1 m.
+  - The claws move in every clip: up to 33° in `CB_Idle`, 24° in `CB_Walk`, and 37–40° at the elbows in `CB_Fire`.
+- **Builder (`tools/build_destroyer.py`):**
+  - `SLOTS` now has 38 entries: the same 14, then 14–21 the plates (`plate_tl`, `plate_tr`, `plate_{bl,br}_{sh,el,tip}`) and 22–37 the mouth (`mouth`, `claw_{c,tl,tr,bl,br}_{base,elbow,tip}`). `HEAD_KIDS` = 14..37, `PLATE_SLOTS` = 14..21.
+  - New open clip, 11 frames: every `FacePlate` bone (the vertex-less hinges included) has its local rotation slerped and its translation lerped from `CB_Idle` frame 0 to `CB_OpenMouthPose`, then FK. So each plate swings about its own hinge rather than sliding in a straight line. New `Skeleton.local()` and `fk(override=…)`, and a `qslerp` helper.
+  - **Bank format RVI4:** RVI3 plus, after the leg chains, `u32 open_n, u32 n_kids, n_kids × u32, u32 n_plates, n_plates × u32`, and the open clip's poses at the end. Every pose has 38 slots. `src/reaper_des_anims.bin` is 143,188 B, SHA-256 `266104816b1e39dd…`.
+  - New parts, 27 (34 → 61 body parts; 63 models with the core and beam):
+    - Plates: `reaper_des_shell_plate_tl`/`_tr` (560 tris each), `reaper_des_shell_plate_bl_tip`/`_br_tip` (640), and `reaper_des_{head,leg}_plate_{bl,br}_{sh,el}` (80 to 788).
+    - Mouth: `reaper_des_head_mouth` (1,998) and 15 `reaper_des_head_claw_*` (756 to 1,742).
+    - `reaper_des_leg_head` (the plates' leg-textured triangles, formerly on the head) is no longer made.
+  - **Muzzle:** it now sits at the emitter's front face rather than the closed plates' seam. The emitter centre is at (0.06, 6.63, −4.89) m in the head frame and its front face is 1.89 m ahead. The head's own geometry reaches 1.93 m ahead within 1 m of the axis (the housing rim), so the muzzle is at (0.06, **8.86**, −4.89), 1.08 m further back than before, with axis +Y.
+- **Plugin:**
+  - `anim.rs`: `Pose14` became `Pose` = `[PartTransform; POSE_SLOTS]` with `POSE_SLOTS` = 40. A bank fills its own slot count (`read_pose(b, o, n)`), and the rest stay at the identity (`PartTransform::default()` is now the identity quaternion, not all zeros).
+    - `parse` reads RVI2, RVI3 and RVI4. `AnimBank` gained `open`, `head_kids`, `plates` and `sample_open(u, s)`.
+    - New `PartTransform::relative`, `compose` and `lerp`.
+    - Sovereign's RVI2 bank (14 slots) parses as before.
+  - `reaper.rs` `graft_fire_head`:
+    - Before the head moves, it takes each head child relative to the head, blends the claws toward `CB_Fire`'s by `fire_anim_w`, and poses the plates from the open clip at `smoothstep(plates_open)`. It then grafts the head as before and puts the children back on the moved head.
+    - New field `plates_open` (reset in `start_spawn`): it rises over `PLATES_OPEN_S` = 0.8 s while a projector charges or fires, so the plates are fully open well inside the 1.4 s charge, and falls over `PLATES_CLOSE_S` = 1.6 s after the burst.
+    - Sovereign and Harbinger have no fire clip, so the function returns at once for them, as before.
+  - First unit tests (`anim::tests`), passing via `cargo test --release --offline --lib`, 2/2:
+    - Sovereign's bank parses with no head children, no open clip and no fire clip, and its slots 14+ stay at the identity.
+    - The Destroyer bank has 24 head children, 8 plates and 11 open frames. Each plate starts the open clip exactly where it sits in idle (< 1 cm), so it doesn't jump, and each one really moves (more than 0.5 m or 5°; the bottom shoulders turn 8.6°). Every head child stays within 40 m of the head in `CB_Fire`.
+- **Previews (`tools/preview_destroyer.py`):** reads RVI4. New kinds `open` (the open clip) and `firing` (a `CB_Fire` frame with the plates fully open, as the plugin shows it). An optional 5th field `half_m` gives a close-up around the muzzle, and the textures are sampled at 1024². The ground band is skipped when it's off-screen. Sent to the user: `plates_1.png` (closed, half open, firing from the front, firing at 40°) in the session scratchpad `dest\`.
+- **Beam clearance (scratch `beamclear.py`):** in all 22 firing frames with the plates open, no Destroyer vertex comes within 25 m of the beam axis from the muzzle out to 120 m. The nearest is the FL lower leg at 25.4 m. Only the emitter and its rim sit within 0.6 m, behind the muzzle.
+- **Build:** 0 warnings. `reaper_vi.dll` is **742,400 B** (+101 KB, mostly the bigger embedded bank), SHA-256 `13b5a105245985c0…`.
+- **Backup:** `backup/pre-plates-20261222/` holds the previous `ReaperVI.asi` (`a41983fb…`, 641,024 B) and the 72 previous `reaper_des_*` props.
+- **Installed** (game closed): `plugins\ReaperVI.asi` (`13b5a105…`) and 126 `plugins\ReaperVI_assets\reaper_des_*.{zdr,ztyp}` (63 models, 60.9 MB), all hash-checked against the build output. The stale `reaper_des_leg_head.{zdr,ztyp}` were removed. The 8 `des_*.dgtex` came out byte-identical and were left alone. Uninstall: remove the 126 props and the 8 textures, and restore the asi from `backup/pre-destroyer-20261222/`.
+- `setup_reaper.py --dry-run --non-interactive` passes. Its model count comes from `parts_des.rs`, so it now expects 63 Destroyer models (111 in all). README updated: 61 parts, 63 models, plates and claws.
+- **Not verified in game.** To check: press **F1**. The log should show 61 `reaper_des_*` parts plus the core. Then watch for: claws moving in idle and walk; plates swinging open in the first 0.8 s of each charge, exposing the red emitter; the beam leaving the emitter; plates closing about 1.6 s after the burst; and no plate or claw left behind while it walks or turns.
+- **Pending:** that in-game test; the Destroyer's own sounds; ReaperVI v0.4.0's in-game test and the VODKA/VISE update check.
+
+## 2026-12-22 — Destroyer in-game test (autonomous), beam fixes, tower avoidance rework (Claude Code)
+- **User:** asked for an autonomous in-game test (launch through `vodka-launcher.exe` → its PLAY button, wait for the shader cache, Enter on the grey "ACCOUNT PICKER / PLAYER" screen, W to take control). Mid-test they asked: "I think we need to make sure they can see large buildings and just completely avoid them, and are the claws supposed to be rigid while it walks?"
+- **Driving the game:**
+  - VODKA v0.9.0 launcher. PLAY is at client (1190, 990) in the 1361×1029 launcher window. The game window is process `vodka`, titled "Americas".
+  - **Plain virtual-key events aren't reliable here.** An Enter sent as a VK press was ignored twice, and the user had to press it themselves. `um win drive --proc vodka "focus" "scanmode on" "hold 0x0D 150"` worked every time once the grey screen had been up for a few seconds; earlier presses are dropped. W (`hold 0x57 400`) and F1 were sent the same way.
+  - Pictures came through DevBridge screenshots and scripted cameras made with Luau eval: `CAMERA::CREATE_CAMERA` (`u32,b->i32`), `ATTACH_CAM_TO_ENTITY` / `POINT_CAM_AT_ENTITY` (`i32,h,v3,b->`) on a part's 16-byte handle (taken from the `rig: spawned part[..] handle=A:B` log line and packed as 4 little-endian u32s), then `RENDER_SCRIPT_CAMS`. The game's idle cinematic camera takes over after a while, so re-assert the camera before each shot. `_G` is read-only in DevBridge eval.
+  - The game was closed between builds with `um win kill <exact pid>` (the launcher then says "closed unexpectedly", which is expected).
+- **Verified in game (build `13b5a105…`):**
+  - F1 spawned the Destroyer: 64/64 parts, then OrbitDescend, then the landing horn, then LandedBrace, then the hunt. No WARN/ERROR in about 10 minutes and 14 charge cycles.
+  - **Face plates:** shut while it walks. They open during the charge to bare the red emitter and core (much like the user's ME3 reference still), stay open while it fires, and close after the burst. Contact sheets `burst1.jpg` and `burst1_face.jpg` are in the session scratchpad `dest\`.
+  - The beam leaves the face. Legs register building impacts ("leg hit a building").
+  - **Claws:** they move. Sampling the `reaper_des_head_claw_c_tip` prop against `reaper_des_shell_head` 8 times about 1.3 s apart, the tip's distance from the head ran 30.7–32.3 m; a rigid claw would keep it constant. In the bank, `CB_Walk` swings the claws 22–30° relative to the head (the centre claw's tip 52°), and `CB_Idle` 12–37°. At 160 m that is a ±1–2 m motion, so it reads as subtle from a distance.
+- **Bug 1, a stray beam line out of the back of the head:** a thin red line ran from the muzzle in the opposite direction to the beam (`c8`/`c9`, `v5`). The cause is `rig.rs` `apply_single_stream`: a beam shorter than one rod is pulled back behind the muzzle so its end lands on the target. Sovereign's 220 m rods hide that inside its 640 m hull. The Destroyer used the same 220 m rod (`B.BEAM_SEG_LEN_M`), but its beams are about 100 m, so about 120 m of rod stuck out of its back.
+  - **Fix:** `tools/build_destroyer.py` `DES_BEAM_SEG_LEN_M` = 20.0 for the beam mesh, the meta and `parts_des.rs` `beam_seg_len_m`. `write_parts_gen_rs` gained a `beam_seg_len_m` argument (default `BEAM_SEG_LEN_M`, so Sovereign and Harbinger are unchanged). The rig now allocates 14 rods per beam (76 parts in all), and at most 20 m can sit behind the muzzle, inside the head. Only `reaper_des_beam.{zdr,ztyp}` changed.
+  - **Verified in game:** in `burst4.jpg` (`h0`) the beam runs from the face to the impact with nothing behind the head.
+- **Bug 2, the 2D overlay mirroring points behind the camera:** in `reaper.rs`, the beam's screen sampling (`build_visual_fx`) now drops any point less than 0.5 m in front of the camera (`cam_fwd` from `GET_FINAL_RENDERED_CAM_ROT`) before `world_to_screen`. `GET_SCREEN_COORD_FROM_WORLD_COORD` can return a mirrored position for such points. The new `to_screen` closure replaces all 5 calls in that function. This matters whenever a beam runs past the camera.
+- **Tower avoidance rework (`src/buildings.rs`, `src/reaper.rs`):**
+  - The old `tower_turn` cast 3 rays at hull height (66 m × scale; 33 m for the Destroyer) along the centre line within ±12.6°, out to 240 m × scale, and smashed on through when boxed in. It doesn't cover the Destroyer's legs, which sit about 50 m out to each side.
+  - It is replaced by `Buildings::steer`:
+    - It scans 15 headings, 0.35 rad apart, up to ±140° around the goal heading. Each heading gets 5 level rays from the body's centre: one straight ahead to `LOOK_320` (300 × scale), two to the leg lines (±`HALF_WIDTH_320` = 110 × scale) at that distance, and two to the leg lines at 40% of it. The rays are spread over ticks, 8 probes a tick.
+    - It takes the clear heading nearest the goal. A detour is held for 1.5 s, on the same side. If no heading is clear, it takes the most open one, and `boxed_in()` makes `reaper.rs` ease its walk speed down to 35% (walk and ground speed scale together, so the feet stay pinned).
+    - Avoidance turns run at twice the normal turn rate.
+    - `reaper.rs` now works out the goal heading first (round the other Reaper, else the hunt, else the patrol), then applies `tower_detour`.
+  - The look distance is no longer capped at the hunt target's distance: hunting a car 19 m away, it had walked straight through buildings.
+  - **Iterations in game:**
+    1. Rays started at the leg lines were blinded when a leg already stood against a building (every heading looked blocked about 10 m out, and f2 shows it walking into a 15-storey block). They now start at the centre.
+    2. Leg hits per minute: old code 2.3 (`ReaperVI-test1.log`) and 3.1 (test2); new code at 33 m probe height 4.6 (test3) and 3.5 (test4). No improvement. The hits were on blocks 24–57 m tall.
+    3. `TOWER_Z_320` 66 → 40 (20 m for the Destroyer, 80 m for Sovereign), build `fe85ab0d…` (743,936 B, 0 warnings, tests 2/2). It is now "hemmed in" almost everywhere in that district: the nearest obstacle is 3–16 m away and it swings ±100–140° looking for a gap. **The legs span about 100 m, wider than the streets, so avoiding every 20 m building confines it to parks, water and wide roads.** Waiting on the user to choose how strict avoidance should be.
+- **Builds installed during the test:** `6dc876c1…` (beam fixes), `cdec2a14…` (centre rays), `573a714a…` (5 rays, no cap), `fe85ab0d…` (20 m, boxed slow-down; installed now). Backups: `backup/pre-avoid-20261222/` holds `ReaperVI.asi` `13b5a105…`, the old `reaper_des_beam.{zdr,ztyp}` and the test logs `ReaperVI-test1..4.log`.
+- **Outcome:** the user chose: "It should be able to walk on smaller buildings while avoiding massive ones". See the next section.
+
+## 2026-12-22 — Destroyer walks on small buildings and round big ones (Claude Code)
+- **User:** "It should be able to walk on smaller buildings while avoiding massive ones."
+- **Leg reach** (new `#[ignore]` test `anim::tests::print_leg_reach`, run with `cargo test --release --offline --lib print_leg_reach -- --ignored --nocapture`):
+  - Destroyer at s = 0.5: hips 26.7–34.5 m up, upper leg 22.8 m, lower leg 51.0–52.3 m.
+  - Sovereign at s = 2: hips 106–142 m up, legs 89–99 m + 41–88 m.
+- **Per-class heights (`src/model.rs` `ReaperClass`):**
+  - New `step_on_320`: roofs up to this tall are walked on.
+  - New `tower_z_320`: buildings taller than this are walked round.
+  - Sovereign and Harbinger: 18 / 66, the old constants (36 / 132 m for Sovereign, 54 / 198 m for Harbinger).
+  - Destroyer: 70 / 70, i.e. 35 m (about 11 storeys). Nothing is left in between to wade through.
+  - The old `buildings.rs` constants `STEP_ON_ROOF_320` and `TOWER_Z_320` are gone.
+- **Feet on roofs:**
+  - `buildings::foothold_z` now takes the step-on height in metres.
+  - In `reaper.rs`, a swinging (unpinned) foot takes the higher of the foothold where it is and the one 12 m × scale ahead, so it rises before it reaches the wall. A planted foot still uses its pin point.
+  - The gate on a foot's new height is now `max(36 × s, step_on + 10 × s)` from the body's ground (it was 36 × s). For the Destroyer that is 18 → 40 m.
+  - `AnimBank::apply_foot_3d_ik` gained `max_lift`, set to `max(step_on_320 − 3, 15) × s`. That is unchanged for Sovereign and Harbinger, and 33.5 m for the Destroyer (it was 7.5 m).
+- **Probe bug found on the way (`natives::probe_mask`):**
+  - After hitting one of the Reapers' own parts, the probe restarted 1 m to 12 m further along. A probe coming down onto a planted foot therefore restarted inside the roof under it and missed the roof.
+  - Now it restarts 5 cm past the hit, with that part as the probe's ignore entity.
+  - This applies to every `probe_mask` and `probe_los` call. The only caller with its own ignore entity passes the hull, which is one of our own parts anyway.
+- **Leg impacts:** `Buildings::leg_impact` takes `step_on` and skips a hit that is on (or within 4 m under) the top of a roof it may walk on, so standing on one doesn't set off blasts.
+- **Tower scan:** it now runs from street level (`min(get_ground_z, ground_z)`, so roofs under its feet don't lift it over towers) at `tower_z`.
+- **Log lines:**
+  - "reaper: destroyer standing on roofs: N planted feet, up to H m above its lowest foot" (every 6 s at most). It measures from the lowest foot because `natives::get_ground_z` returns low roofs as the ground: a temporary diagnostic showed "street" readings of 16–39 m under feet that were on roofs.
+  - A detour line is repeated every 2 s while detouring, and says "hemmed in" when no heading is clear.
+- **Verified in game (Destroyer):**
+
+  | Build | What changed | Run | Leg hits | Roofs | Hemmed in |
+  |---|---|---|---|---|---|
+  | `fe85ab0d` | tower 20 m | ~60 s | 3 | — | most scans |
+  | `a0ce03d5` | step-on / tower 35 m | 154 s | 2 | — | 0 |
+  | `5b4dea45` | roof log v1 | 263 s | 2 | 0 (log measured from the wrong level) | 0 |
+  | `b3d4026a` | probe fix | ~200 s | 5 | 0 (same) | — |
+  | `e398b8ec` | diagnostic | ~100 s | 0 | feet held at 12–39 m while others at 2–3 m | — |
+  | `6a1a7828` | final | 85 s+ | **0** | **10 lines, up to 28 m** | 3 |
+
+  - The final run had 30 detour lines and 0 WARN/ERROR.
+  - Pictures: `roofwalk3.jpg` (y2, y3: astride a multi-storey car-park roof; y5–y7: walking between the high-rises) and `roofwalk2.jpg`, both in the session scratchpad `dest\`.
+  - Earlier comparison: about 3.5 leg hits a minute with the old avoidance.
+- **Not retested this round:** Sovereign and Harbinger. Their heights are unchanged, but they now use the wider scan, the boxed-in slow-down and the probe fix.
+- **Build:** `target/release/reaper_vi.dll` is 744,960 B, SHA-256 `6a1a7828acf1cf71…`, 0 warnings, tests 2/2 (+1 ignored). It is installed as `vodka-win64\plugins\ReaperVI.asi`. Earlier asi: `backup/pre-avoid-20261222/ReaperVI.asi` (`13b5a105…`). Test logs: `ReaperVI-test1..9.log` there.
+- **Pending:**
+  - A quick Sovereign and Harbinger check of the new steering.
+  - Claw motion: possibly exaggerate it, as asked of the user.
+  - The Destroyer's own sounds.
+  - The v0.4.0 in-game test.
+
+## 2026-12-22 — Feasibility study: Sovereign's projector arms on Harbinger (no changes to the mod)
+- **User:** Harbinger's beams seem to come from nowhere. They sent an ME3 still of the ending run to the beam, with Harbinger firing at Shepard, which shows a bright flare where the beam starts. They asked whether Sovereign's projectors could be added to Harbinger, three of them for its three beams, as a study only, not in game yet.
+- **What ME3 has:** no projector geometry on Harbinger. The beams start at particle emitters (`Emitter_HarbingerBeam{Left,Middle,Right}`, `BioD_End001_900Facility.pcc`) 2–5 m in front of the lower lip of the face plate, 14–21 m below the lowest eyes. Ours start at those points, but only show a 5.5 m core there while firing. In the user's still, the visible "something" is the emitter's flare.
+- **Study script:** `scratchpad\har_proj\feasibility.py` and `hang.py` (session scratchpad, not in the repo). They read only `SovereignA_MDL.psk` and `HarbingerA_MDL.psk`. They cut Sovereign's arms with `build_reaper_props`' own `ARM_*` and `BARREL_*` rules, ray-test them against Harbinger's front at 960 m, and render front and side views (`sheet.jpg`, `sheet_hang.jpg`).
+- **Sovereign's arm:** 427 triangles (collar, lower arm and barrel). At 640 m it is 22.9 m from pivot to muzzle and its box is 11.2 × 12.3 × 23.9 m. The two pivots are 23 m apart.
+- **Results:**
+  - **Muzzles on BioWare's emitter points:** 59–91% of each arm's points end up inside the face plate, because the arm hangs down from its collar and the emitters sit on the plate's bottom edge. At 1.5× (Sovereign's proportions) the arms touch: 0.5 m clearance. Not workable.
+  - **Collars under the plate's lower lip, barrels hanging into the arch between the front legs** (like Sovereign's under its face): clear of the hull and of each other.
+    - 1.2×, ±16 m apart: about 27 m arms, collars right at BioWare's side emitters, 7–8.5 m apart.
+    - 1.5×, ±18 m: about 34 m arms, 8–10 m apart.
+    - At ±24 m the side collars land on the plate's front face instead (the lip curves up there).
+    - The muzzles move 25–40 m down from BioWare's emitter points.
+- **What it would take:**
+  - `build_reaper_props.py --class harbinger` also loads Sovereign's mesh and cuts the arms with the existing `split_projector_barrels`. It places a symmetric copy for the middle one, since Sovereign's arms lean outward. It exports `reaper_har_proj_{l,m,r}` with Sovereign's textures, which Harbinger already uses.
+  - Harbinger's `GUNS` become aimable (`part: Some`, collar pivot, barrel axis, barrel-tip muzzle), and the cores are seated in the barrels.
+  - `reaper.rs` `update_proj_aim` already handles any number of aimable mounts (`MAX_GUNS` = 3). That adds 3 entities, 50 → 53.
+- **Status:** the user decided against the arms ("I think it may be fine as it is"). Nothing built or installed.
+
+## 2026-12-22 — Harbinger muzzle flare (ME3-style bloom and streak)
+- **User:** asked to see a lens flare at Harbinger's muzzles before deciding, then chose style B of three mock-ups.
+- **Mock-ups:** with the game running (launched by the user, Harbinger spawned with F3), a scripted camera attached to `reaper_har_hull` looked at the face plate from 150–420 m. DevBridge screenshots were taken while it fired. Camera position, rotation and FOV plus the three `reaper_har_core` positions were read in the same eval and projected to pixels; that matched the visible cores within 2 px. The flare was composited there in PIL: A soft glow, B ME3-style bloom and streak, C big bloom and long streak. Scripts and sheets are in `scratchpad\flare\` (`mk3.py`, `proj.py`, `flare.py`, `flare_e3_sheet.jpg`, `flare_d2_sheet.jpg`). The scripted camera was released afterwards (`RENDER_SCRIPT_CAMS false`, `DESTROY_CAM 42`).
+- **Change:**
+  - `src/model.rs`: new `ReaperClass::muzzle_flare` (true for Harbinger only).
+  - `src/reaper.rs`: `VisualFxData::muzzle_flare`, filled from the class in `build_visual_fx`.
+  - `src/ui.rs`: new `draw_muzzle_flare`, which ports style B. It draws an orange haze (11 m × s), a hot orange body (3.6 m × s) and a white centre (1.3 m × s), each clamped to a minimum and maximum size on screen. It adds a tapering horizontal streak (31 m × s, 9–26% of the screen width, dimming with distance like the eyes' flare) and a faint diagonal four-point star. In `draw_visual_fx` step 3, a firing muzzle with `muzzle_flare` gets this instead of `draw_gaussian_orb`. The charge-up glow is unchanged, and so are Sovereign and the Destroyer.
+- **Build:** `target/release/reaper_vi.dll` is 749,056 B, SHA-256 `1bd48f7e6af9a45c…`, 0 warnings. **Not installed yet:** the game was running.
+- **User feedback, same session:** the beams and charge-ups need a rework ("The more I see them the less I like them as they are"). They asked what could be pulled from ME3 for them.
+- **Pending:**
+  - Install and check the flare in game.
+  - Research ME3's beam and charge-up VFX for that rework.
+- **Installed (same day, after the user closed the game):** `vodka-win64\plugins\ReaperVI.asi` is now 749,056 B (`1bd48f7e6af9a45c…`). Backup of the previous one (744,960 B, `6a1a7828acf1cf71…`) and the mock-up session's log: `backup/pre-flare-20261222/`. Not yet checked in game.
+
+## 2026-12-22 — Study: ME3's Reaper beam, charge-up, impact and flare effects (no changes to the mod)
+- **User:** "For the beams and charge ups, is there anything you can pull from me3 and convert into the game?", as an offline study first.
+- **Tools (session scratchpad `me3vfx\`, not in the repo):** `pcc.py` is a small ME3 LE package reader (names, imports, exports, UE3 tagged properties, reusing `decompress_pcc` from `tools/extract_me3_audio.py`). `dump.py` and `summ.py` print a ParticleSystem's emitters and modules, `matp.py` prints materials. Textures were exported with `_tools/umodel/umodel_64.exe -export -png` from `BioD_End001_900Facility.pcc` and `SFXGame.pcc`. `recon.py` and `charge.py` rebuild the beam and charge-up in 2D from the data. Sheets: `me3_vs_ours.jpg`, `tex_sheet.jpg`. ME3 assets stay in the scratchpad and are not committed.
+- **Where the effects are:**
+  - `BioVFX_Crt_OCU.Particles.Reaper_Beam_Attack`, `ReaperBeam_Attack_Imp` and `Reaper_eye_Harbringer` are in `BioD_End001_900Facility.pcc` (the finale; exports #457, #459 and #458).
+  - `Reaper_Beam_Attack_Charge`, `Reaper_Beam_Env`, `Reaper_eye` and `ReaperBeam_Attack_Imp_Gth002` are in `BioD_Gth002_310OnFoot.pcc` (Rannoch). The charge also appears in `BioD_Gth002_300Chase.pcc`.
+  - `Reaper_Beam_Attack_Far` is in `BioD_Cat002_080Reapers.pcc` (Earth).
+- **Beam (`Reaper_Beam_Attack`), all Beam2 emitters with taper 0.8 (partial) and 4 sheets.** Sizes are in UE units; colours are HDR:
+  - `Rpr_Beam_01` (additive; `fx_Fractal_05` noise × `GradientTopandBottom`): 160 wide, colour (10, 0.1, 0.1). A second copy is 100 wide, (5, 1, 1), alpha 5: the hot core.
+  - `BeamMAT02` (additive; `wispyflat` noise, `fx_Distort_02` distortion): 300 wide, (2, 0.05, 0.02), alpha 10.
+  - `ReaperBeam_Secondary` (+ `_02`, `_03`; additive; `fx_Fractal_07_B2` × `GradientFrame_Clamped`, Offset 0/50/100): four emitters 800 wide, (2, 0.05, 0.02). Alpha ramps 0 → 10 over lives of 1/0.7/0.5/0.25 s, three start 0.5 s late, and they grow 1.5× over life: a faint pulsing aura.
+  - `Rpr_Beam_dark` (translucent; `Inky_Tile`): 120 wide, black. Dark smoke through the core.
+  - At the muzzle: `Dot_Math` glow, 200, (50, 0.5, 0.5), alpha 0 → 20 → 0 over 1 s. `FlatEnergy`: the `funnel_ocu` mesh with `EnergyWave_ocu`, scale 34 → 3.5 over 0.8 s.
+- **Charge-up (`Reaper_Beam_Attack_Charge`):** the same `Dot_Math` pulse, plus `Reaper_Electric` sprites (`electricSprite`) at 0–6 a second for 2.5 s. They are 15–20 m sprites from a 15-unit cylinder that drift 20 units/s, grow 0.5 → 1.8×, fade in late and are tinted red. A darker red copy (`Reaper_Electric_dark`) and the funnel are disabled there.
+- **Impact (`ReaperBeam_Attack_Imp`):** an 8×8 flipbook explosion (`Exp_02_Add_mat`, 200–400, (50, 4, 2)), two `Biotic_Fizz` 4×4 bursts and a disabled warp and smoke.
+- **Harbinger's eye and flare:**
+  - Eye: a 1500 `Dot_Glow`, (8, 3, 1).
+  - Flare materials: `ME_Flare_Streatched_Har` (`StretchedFlare_06`, colour (3, 1.5, 0.5)), `ME_Flare_Streak_Rpr` (`FX_ME3_Flare_Box_Lines_METR`, red; texture not found in `SFXGame` or `Startup`) and `ME_Flare_Twinkle` (`ME_UberFlare_2`).
+- **What carries over and how:**
+  - **Textures (`.png` → `.dgtex`):** the beam noise, wisps, inky smoke, electric sprite and stretched flare.
+  - **Numbers:** widths, colours, alpha curves and timings.
+  - **Not directly:** Cascade particle systems and material graphs (scrolling UVs, distortion, HDR bloom).
+- **Rebuilding in GTA, options:**
+  1. **3D beam rods** (`reaper_*_beam`) textured with ME3's noise, in layers like ME3's: core, body, glow, and an alpha-blended inky dark sleeve. Spinning each rod about its own axis fakes ME3's scrolling.
+  2. **Overlay sprites** (`draw_image`, axis-aligned only): `StretchedFlare_06` for the flare, electricity and glow for the charge-up.
+  3. **GTA's own particle effects** for sparks, smoke and the impact.
+- **Status:** sheets sent to the user. Nothing changed in the mod.
+
+## 2026-12-22 — Beam rework, part 1: ME3's beam texture on camera-facing rods, ME3 glow and aura
+- **User:** "Go ahead with the Beam rework", after the ME3 VFX study above.
+- **Builder (`tools/build_reaper_props.py`):**
+  - New `generate_beam_me3_png` bakes `reaper_beam_me3` (1K, BC1, `TPL_DIFF_1K`) from ME3's own beam textures: `fx_Fractal_05` (noise of `Rpr_Beam_01`) and `Inky_Tile` (smoke of `Rpr_Beam_dark`). Across u it holds ME3's layers as seen across the beam's width (u = 0 middle, 0.25 and 0.75 the edges):
+    - red noise body, HDR (10, 0.1, 0.1) × 0.35, its rim kept at 25%
+    - hot core, 62.5% of the width, (5, 1, 1) × 2.0, from a flipped copy of the noise
+    - dark smoke multiplied in over 75% of the width (65%)
+    - tonemapped (1 − e^−x) and scaled by 0.82
+  - The ME3 textures are found next to `--tex-dir` (`umodel_out/SFXGame/Texture2D`, `umodel_out/Startup/Texture2D`). If they're missing, the texture falls back to flat crimson.
+  - `make_molten_beam_mesh`: a seam column of vertices (u = 1) and v repeating every 30 radii. Before, the last strip ran u 15/16 → 0 and sampled the whole texture backwards, which a flat colour hid. 85 vertices, 128 triangles.
+  - The Sovereign and Harbinger beams (and `tools/build_destroyer.py`'s Destroyer beam) use `beam_me3`. `beam_red` stays for the Destroyer's projector glow.
+- **`setup_reaper.py`:** new `extract_me3_beam_textures` (umodel `SFXGame.pcc fx_Fractal_05 Texture2D` and `Startup.pcc Inky_Tile Texture2D`), run after the Harbinger mesh. `EXPECTED_DGTEX` 15 → 16. README: 16 textures.
+- **Rust:**
+  - `src/rig.rs`: new `face_camera_roll` turns each rod about its own axis so local +X (u = 0) faces the rendered camera. It assumes R = Rz(yaw) Rx(pitch) Ry(roll), rotation order 2. The rod's old constant spin (`clock × 3.5`) is replaced by a small jitter (±0.10 and ±0.05 rad at 23 and 61 rad/s) for flicker. `apply_beams` takes the camera position; `reaper.rs` passes `get_gameplay_cam_coord` (final rendered camera first).
+  - `src/model.rs`: `ReaperClass::beam_r_320` (0.7 Sovereign and Harbinger, 1.12 Destroyer, matching the builder's radii). `VisualFxData::beam_r_m`.
+  - `src/ui.rs`: with `beam_3d`, `draw_destroyer_beam` now calls the new `draw_beam_glow_me3` per perspective piece instead of the outer 8 crimson passes.
+    - A wispy deep red glow, 1.9× → 1.1× the rod's on-screen width, 5 passes.
+    - A faint aura, 5× the rod's width, swelling to 1.5× and fading in over 0.7 s and 1.0 s cycles (two staggered), like ME3's `ReaperBeam_Secondary` emitters.
+    - Both fade to 40% when the rod is wide on screen (close to the camera).
+  - The 2D-only path (`beam_3d = false`) is unchanged.
+- **Build:** 0 warnings. `ReaperVI.asi` 751,616 B (`004450b9a75d7c23…`), with the Harbinger muzzle flare.
+- **Props:** all three classes rebuilt into `_me3_reaper_extract\rage9_stream` and `dgtex_out`. Compared with the installed files, only `reaper_{sov,har,des}_beam.zdr` differ (10,528 B each: `cf195a56…`, `5c2e6d49…`, `0c36c35c…`). The other 219 props and the 15 existing textures are byte-identical, and so are `src/parts_*.rs` and the anim banks. New: `beam_me3.dgtex` 700,928 B (`92ff9c8f…`).
+- **Installed:** the asi, the three beam `.zdr` files and `mods\textures\reaper_vi\beam_me3.dgtex`. Backup: `backup\pre-me3beam-20261222\` (asi `1bd48f7e…`, the three old beam `.zdr` files). Rollback: copy those back and delete `beam_me3.dgtex`.
+- **Not verified in game yet.** To check:
+  - the rods' noise and hot middle face the camera from every side (if the roll sign is wrong, the middle shows at the wrong angle)
+  - the glow and aura strength
+  - the muzzle flare
+- **In-game check (2026-12-22 18:30, Harbinger, DevBridge screenshots and a scripted camera):** no crash with the new beam `.zdr` and `beam_me3.dgtex`. The rods' bright middle faces the camera, so the roll sign is right. Flare B shows while a projector fires. The user still disliked the three white balls under the head and saw the beam glow and flare through some objects. Both are fixed in the next entry.
+
+## 2026-12-22 — Charge-up rework (ME3 glow and crackle), core balls removed, overlay occlusion
+- **User:** "I still don't like the charging balls, and I've noticed the beam and the lens flare are sort of visible through some objects", then "it's those 3 balls that are seemingly always there that I don't like" (with a screenshot of Harbinger charging, three white-pink balls under the head).
+- **Cause, balls:** the self-lit projector cores (`reaper_har_core` etc.) were shown whenever any projector had glow above 0.05 (`eyes_visible` in `Controller::update`), which with three projectors cycling is almost always.
+- **Cause, glows through objects:** the overlay's light-of-sight test (`world_los` → `probe_los`, mask 1|2|4|8) passed through the Reapers' own parts, loose objects and foliage. So the beam glow, the muzzle flare, the projector orbs and Harbinger's eye flares were drawn over Harbinger's own hull and claws, props and trees. Occluded beam ends were also found with only 2 bisection steps.
+- **Fix (all three classes; the code is shared):**
+  - `src/reaper.rs`: `eyes_visible` is always false, so the cores stay hidden. `BeamStream2D::charge` (0..1 through the charge, else 0) is new.
+  - `src/natives.rs`: new `MASK_OCCLUDE` (1|2|4|8|16|256: objects and foliage added, using GTA V's flag values; GTA VI's are assumed the same) and `sight_clear`. In it, a Reaper's own part blocks the view unless the hit is within a margin of the target point, the housing a projector or eye sits in. `world_los` uses it with an 8 m × scale margin. Occluded beam ends are now bisected 3 times instead of 2.
+  - `src/ui.rs`: new `draw_charge_me3`, after ME3's `Reaper_Beam_Attack_Charge`, drawn while a projector charges (and as the afterburn fades) in place of the white-pink orb. It has a deep red `Dot_Math`-style bloom that swells with the charge and pulses about 1.6 times a second, with no white disc. It also has `Reaper_Electric`-style red arcs (2 to 8, five jagged segments each), longer and more frequent as the charge builds, re-rolled 14 times a second with 30% dropped for flicker. Firing is unchanged: Harbinger's flare B, and the firing orb for Sovereign and the Destroyer.
+- **Build:** 0 warnings, `target/release/reaper_vi.dll` 757,760 B (`f86f8e555272b24e…`).
+- **Installed** 18:42 as `vodka-win64\plugins\ReaperVI.asi` (hash checked). Backup: `backup\pre-charge-20261222\` (asi `004450b9…`, the previous log). No asset changes.
+- **Verified in game (18:50, Harbinger):** the user: "ok those are so much better". The balls are gone and the charge glow and crackle show. Occlusion behind props and trees was not checked separately.
+
+## 2026-12-22 — Destroyer: flight fold that unfolds on landing, slower walk, less foot slide
+- **User:** "in canon it has a folded up configuration for use while in flight and it unfolds while landing, can we see if there are animations for that and use them if they exist? It also moves far too quickly, and it doesn't look like it's walking, on its legs, it looks like it's sliding around while the legs move." After the findings below: "Go ahead with all 3." The user is looking for reference material on the Destroyer's flight configuration.
+- **Search for a fold or flight clip (session scratchpad `desfold\`, `scan.py`/`scan2.py`):** all 1,794 non-localised ME3 LE packages were decompressed and their name tables searched, first for `RPR_BOS`/`CB_`/`Destroyer`, then for the Destroyer skeleton's bone names (`FacePlate_Tip`, `MouthClaw`, `PincherTip`, `LegBase`), which any animation on that skeleton carries. 19 packages use the skeleton. Its only animation sets are:
+  - `RPR_BOS_CB_Reaper` (`CB_Idle`, `CB_Walk`, `CB_WalkStart/Stop`, `CB_Fire`, `CB_HitReact`, mouth clips)
+  - `RPR_BOS_Gth002` (Rannoch: `Idle_In_Hole`, `ClimbOut_A/B/D`, `ClimbOutLoop_A/B`, `CB_OrbitalHit`, `CB_BreakRocks`, `CB_HitReact_Fire`)
+  - `RPR_BOS_Kro002` (Tuchanka stomps and turns)
+  - **ME3 has no flight, fold or landing animation for the Destroyer.**
+  - Sovereign does have `SOV_Flight`, `SOV_Land` and `SOV_TakeOff` (`BIOG_SOV_A`, e.g. in `BioD_ProEar_140Invasion.pcc`); not used yet.
+  - Renders of the Rannoch clips: `climb_sheet.png` (sent to the user). In `Idle_In_Hole` the Destroyer lies in a pit with its legs tucked against the shell.
+- **Flight fold (`tools/build_destroyer.py`):**
+  - New `des_fold_psa` finds `RPR_BOS_Gth002.psa` (from `BioD_Gth002_220ReaperAwakes.pcc`) under `--destroyer-dir`.
+  - The 56 leg bones (`FrontL_`/`FrontR_`/`BackL_`/`BackR_`, those in that set) take `Idle_In_Hole` frame 0's local transforms on the upright `CB_Idle` frame 0 body. Head, plates, mouth and shell stay as in idle. The legs sweep back and tuck under the body; the lowest foot is 7.1 m up.
+  - New unfold clip, `FOLD_FRAMES` = 16: each leg bone's local rotation is slerped (translation lerped) from the fold to `CB_Idle` frame 0, smoothstepped, then FK. So the legs unfold joint by joint.
+  - The landing pose is now the fold (frame 0). Without that animation set, the builder keeps the old 34° hip landing pose and writes no clip.
+  - **Bank format RVI5:** RVI4 plus `u32 unfold_n` after the plate slots, and the unfold poses at the end. `src/reaper_des_anims.bin` 160,216 B, SHA-256 `29134a3e3cbbc20e…` (was 143,188 B `266104816b1e39dd…`; kept in `backup\pre-fold-20261222\`).
+- **Slide (`build_destroyer.py` walk bake, measured with scratch `walk.py`/`slip.py` on the baked bank):**
+  - ME3's `CB_Walk` has slip built in: its planted feet don't all move back at one speed, so no single body speed holds every foot still.
+  - The old bake used the upper median of feet within 1.2 m of their own planted height. Worst slip per foot per stance: FL 8.6, FR 11.2, BL 15.0, BR 6.3 m. The plugin's pins let a foot lag only 14 × s = 7 m before dragging it, so the larger slips showed as sliding.
+  - Now the body's speed per frame is the true median (`statistics.median`) of the backward speed of the feet the plugin pins (tip below `PIN_Z_320` = 2.4 × scale = 1.2 m once the walk is lowered), with a 1-2-1 smoothing. Worst slip: FL 9.4, FR 5.3, BL 4.5, BR 5.5 m. Canon pace 15.56 m/s (was 17.65).
+  - `src/model.rs`: new `ReaperClass::pin_slack_320` (14 for Sovereign and Harbinger, unchanged; 26 for the Destroyer, i.e. 13 m), used by the pin clamp in `reaper.rs`. That covers the remaining slip.
+- **Speed:** the Destroyer's `walk_rate` 1.0 → 0.4: about 6.2 m/s at the default `patrol_speed_mps` and a 12.5 s step cycle (Sovereign walks about 3.4 m/s at 640 m).
+- **Plugin:**
+  - `src/anim.rs`: parses RVI5; `AnimBank::unfold` and `sample_unfold(u, s)` (0 folded, 1 standing).
+  - `src/reaper.rs` `OrbitDescend`: with an unfold clip, the pose is `sample_unfold(unfold_t)`, eased into the live idle over the last 20% (the clip ends on idle frame 0). The unfold runs over the last 145 m × scale of the descent (72.5 m for the Destroyer), as before. Sovereign and Harbinger still blend their landing pose to idle.
+  - New test `anim::tests::destroyer_unfolds_into_its_idle`: the clip ends on idle frame 0 (< 1 cm), the landing pose is the fold, folded feet are more than 5 m up and standing feet less than 3 m, and the body and head don't move. Sovereign's bank has no clip.
+- **`setup_reaper.py`:** `extract_me3_destroyer` also exports `BioD_Gth002_220ReaperAwakes.pcc` (`-nomesh -notex`) and expects `BioD_Gth002_220ReaperAwakes\AnimSet\RPR_BOS_Gth002.psa`. That layout was checked with the same umodel command into `_me3_reaper_extract\umodel_out`. `--dry-run --non-interactive` passes.
+- **`tools/preview_destroyer.py`:** reads RVI5 and has the kind `unfold`. `built_unfold.png` (the built parts at frames 0, 5, 10 and 15, side and three-quarter views; copy in `backup\pre-fold-20261222\`) shows the unfold with no part left behind.
+- **Build:** 0 warnings, tests 3/3 (+1 ignored). `reaper_vi.dll` 776,192 B, SHA-256 `1bcff2aee18bec9b…`. Only the bank changed among the generated files; the Destroyer's props, `parts_des.rs` and meta are unchanged.
+- **Installed** 19:08 (game closed) as `vodka-win64\plugins\ReaperVI.asi` (hash checked). Backup: `backup\pre-fold-20261222\` (asi `f86f8e55…`, the previous log, the old bank).
+- **Not verified in game yet.** To check with F1:
+  - the Destroyer descends folded and unfolds over the last 72 m
+  - the walk pace
+  - feet holding still while planted (no sliding)
+  - turning
+- The user may send flight-configuration references; the fold can be reworked to match them.
+
+## 2026-12-22 — Destroyer: gliding approach with a flare, and the beam's start moved onto the emitter
+- **User:** "So you've got it coming straight down like sovereign and harbinger and I don't think its design or folded animation suits it well. Maybe have it come down with some forward momentum and a shallower angle and a tilt more towards facedown until it goes to unfold where it shifts to point the legs down in the direction of travel to absorb the impact?" Also: "I also noticed the destroyers laser comes from just above and just infront of the projector".
+- **Gliding approach (`src/model.rs`, `src/reaper.rs`):**
+  - New `ReaperClass::glide_landing`: true for the Destroyer only. Sovereign and Harbinger still come straight down, unchanged.
+  - `start_spawn`: the touchdown spot is unchanged (300 m × scale ahead of the player). The Destroyer starts `GLIDE_DIST` (700 m) behind it along its heading, beyond the spot as the player sees it, and 260 m up. It faces the player as before.
+  - New fields `glide_d`, `glide_h`, `glide_v`, `glide_touch`, `glide_pivot`, `glide_tips`, and new constants `GLIDE_*` (in m at 320 m, so halved for the Destroyer).
+  - New `glide_place(ground_z)`:
+    - The body centre (idle frame 0's body bone, `glide_pivot`) follows h = 260 m × frac^1.2 (frac = share of the run left). The path is 24° at entry and flattens to level at touchdown.
+    - The body is pitched about that centre. While diving it is 17° further nose-down than the path (−41° at entry). Between 55% and 22% of the run left it flares to +19.5°. Over the last 12% it eases to +9° at touchdown.
+    - Nose-up pitch about the centre would put the hind feet below the ground, so the body is lifted by the most any standing foot tip drops (`glide_tips`), times the unfold share. At touchdown that lift is 8.2 m.
+  - `OrbitDescend` for `glide_landing`:
+    - Speed is 80 m/s, braking to 14 m/s over the last 40% of the run.
+    - The legs unfold (the RVI5 clip, as before) over the last 36%, from about 70 m up. The landing horn plays as they start.
+    - IK eases in over the last 15 m of height.
+    - At touchdown: stomp, shake, flash, `LandedBrace`.
+    - The touchdown height holds what was probed at spawn until the feet are within 20 m (`gliding_far`), so ground under the flight path doesn't move the landing.
+  - `LandedBrace` for `glide_landing`: the leftover speed decays (e^−3t), carrying the body about 4.7 m on, and the pitch levels out (rate 2.5/s). The feet are pinned during the brace, so the legs take that motion.
+  - Tuned offline: scratch `desglide\tune.py` and `tune2.py`. The first version tied the flare to the unfold and pitched up at 60°/s; now it peaks at 30°/s.
+  - Rendered with scratch `desglide\glide_sheet.py`, which uses the plugin's maths and `preview_destroyer.py`'s renderer: side views at 0, 4.4, 5.3, 6.0, 6.8, 8.0, 10.1 and 13.5 s. Copy in `backup\pre-glide-20261222\glide_sheet.png`.
+  - Timeline: 13.5 s from the start of the descent to touchdown. It dives until about 4 s (110 m up). It is level by 5.5 s and at full flare by 6.8 s (50 m up, 57 m/s). The legs are mostly out by 8 s, and it touches down hind feet first.
+- **Beam start (`tools/build_destroyer.py` step 7 → `src/parts_des.rs` `GUNS`):**
+  - The muzzle was pushed past anything of the head's own mesh within 1 m of the emitter's axis. That landed it beyond the housing's rim: [0.059, 8.860, −4.888], 2.2 m ahead of the emitter's vertex centre and level with it.
+  - The glowing face is lower: the emitter is a ring whose opening leans back at the bottom. The area-weighted centre of its forward-facing triangles (normal +Y > 0.3, 4.5 m²) is at [0.06, 6.00, −5.39].
+  - The muzzle is now that centre plus 0.3 m forward: [0.058, 6.297, −5.385], 2.56 m further back and 0.50 m lower than before. The housing now hides the beam's first metres from the side, as it should.
+  - The full `build_reaper_props.py --class destroyer --height 160` run was repeated. All 126 `reaper_des_*` props are byte-identical to the installed ones, and the bank is unchanged (`29134a3e3cbbc20e…`). Only `parts_des.rs` (`GUNS`) changed.
+- **Build:** 0 warnings, tests 3/3 (+1 ignored). `reaper_vi.dll` 779,776 B, SHA-256 `581db10a99c2c8dc…`.
+- **Installed** 19:28 (game closed) as `vodka-win64\plugins\ReaperVI.asi` (hash checked). Backup: `backup\pre-glide-20261222\` (asi `1bcff2aee18bec9b…`, the previous log, the glide render).
+- **Not verified in game yet.** To check with F1:
+  - the glide, the flare and the unfold, and touchdown with the brace
+  - that the beam starts in the emitter
+  - the earlier, still unchecked items: the walk pace, feet holding while planted, and turning
+- **Known limits:** the glide path ignores buildings. A tower over 40–60 m tall in the last 200 m of the run would be flown through. The spawn spot's clearance check only looks at the other Reaper.
+- **Decision (user, 2026-12-22):** asked whether Sovereign and the Destroyer should also get Harbinger's muzzle flare while firing: "no keep the flare off for now". `muzzle_flare` stays true for Harbinger only.
+
+## 2026-12-22 — Crash after the Destroyer's gliding landing; less stiff landing (staggered unfold, weighted brace)
+- **User:** "It crashed after landed. Its landing looked very stiff though", then "right at the end when the legs touch down".
+- **Crash (not resolved: no cause found, diagnostics added):**
+  - `G:\Games\GTA VI\data\7952987A\crashes.log`, unix time 1797969445 (19:57:25): `larp: unhandled exception 0xc0000005 at nvwgf2umx.dll+0x460be7 (read 0x444: nothing mapped there)`. That is the NVIDIA D3D12 driver, called from VODKA (`vodka.exe+0x4e94f6`), called from the game's own render code (`larp-image…+0x325b658`). No ReaperVI or VISE frame is in the stack. It is the first crash with this signature in that file (6 earlier ones, none like it).
+  - The RTXMFG frame-generation injector logged the same fault at 19:57:24.668 and wrote `vodka-win64\RTXMFG-vodka-D48F619C35C275B5.fault.dmp` (left in place). No debugger is installed to read it.
+  - `ReaperVI.log` (copy: `backup\pre-brace-20261222\ReaperVI-crash-session.log`) ends at 97.45 s: glided in at 94.40 s, Patrol at 97.42 s, the projector starts charging at a vehicle 85 m away, "standing on roofs". The file was last written at 19:57:23. With the Destroyer's 1.4 s charge, it fired at about 98.8 s, and the crash was at about 98.1–99.1 s. So it is within a second of the first shot, possibly just after it.
+  - The Destroyer fired, walked and climbed roofs without trouble in the 19:12 session, on the build before the glide and with the old muzzle. Since then only the glide, the brace and the muzzle (now inside the emitter housing) changed. The beam's own probes skip the Reaper's parts, so the new muzzle doesn't make it hit itself.
+  - **Diagnostics:**
+    - `src/natives.rs`: new `finite3`. `vise_create_object`, `set_entity_coords_no_offset`, `set_entity_rotation_rad`, `add_explosion`, `start_script_fire`, `draw_light`, `force_lightning_strike_at_coords`, `create_reaper_blip` and `move_blip` now refuse non-finite positions or rotations, which can crash the renderer, and log the first 12 as `natives: refused <call> with non-finite [...]`.
+    - `src/reaper.rs`: each shot is logged (`<class> <gun> projector fires: muzzle (...) -> (...), N m`).
+    - `src/log.rs`: every line now carries the UTC time of day (`[  97.453s 19:57:23.120]`), so it can be matched with `crashes.log` and the RTXMFG log. UK local time equals UTC in winter.
+- **Stiff landing:**
+  - **Staggered unfold (`tools/build_destroyer.py`):**
+    - `FOLD_FRAMES` 16 → 32.
+    - Each leg joint now has its own start. Delay by depth in the leg (`UNFOLD_DEPTH_DELAY`): hip `LegBase` 0, knee `LegMid` 0.10, shin `LegTip` 0.20, foot, claws, pistons and wires 0.30. Delay by leg (`UNFOLD_LEG_DELAY`): BackL 0, BackR 0.03, FrontL 0.08, FrontR 0.11. Each joint takes the remaining 0.59 of the clip.
+    - Each joint overshoots and settles: e(x) = smoothstep(x) + k·sin(πx)·x², with k = 0.10 / 0.22 / 0.22 / 0.35 by depth. It ends at exactly 1, so the clip still ends on `CB_Idle` frame 0.
+    - Bank `src/reaper_des_anims.bin` 177,240 B, SHA-256 `e34dcfb0bbf19e2a…` (was `29134a3e3cbbc20e…`; kept in `backup\pre-brace-20261222\`). Render: `backup\pre-brace-20261222\unfold_stagger.png` (frames 0, 6, 11, 15, 19, 23, 27, 31, side view). The front pair reaches down first because it travels less; the hind pair follows; the claws open last.
+    - Props and `parts_des.rs` unchanged (all 126 props byte-identical to the installed ones).
+  - **Flight (`src/anim.rs` `sample_unfold_on`, used by the glide):** every slot the unfold doesn't move (body, head, mouth, claws, plates) is the live idle, so the head and claws keep moving in flight instead of being frozen. The leg slots (2–13) ride rigidly on the live body, which bobs up to 1.2 m and 4.2° in `CB_Idle`. The hand-over to the idle is now over the last 8% of the unfold (was 20%), so the joints' overshoot shows.
+  - **Brace (`src/reaper.rs` `glide_brace`, closed-form in the time t since touchdown, at 160 m):**
+    - The legs take the load in a crouch of 9 m × (t/0.65)² e^(2(1 − t/0.65)), deepest at 0.65 s and back up by about 2.5 s. The body is lowered and the IK bends the knees.
+    - The nose comes down from +9° on a damped spring (ω 2.6, ζ 0.38), dipping to about −2.5° near 1.3 s.
+    - A roll wobble of up to 1° dies away (e^(−t/0.9) sin 4.5t).
+    - The body slides on 14/1.6 = 8.7 m over its pinned feet (was 4.7 m).
+    - The old flat −4.2 m recoil isn't used for the glide.
+    - New `glide_put` places the body for both the glide and the brace (centre, height, pitch and roll about the body centre, and the hind-foot lift).
+  - **IK:** for the gliding lander, only during the descent and brace, each foot's target height now allows for how far the body's pitch and roll alone move that foot (`pitch_aware`). Without that, 9° nose-up pushed the hind feet about 6 m into the ground. Patrol, and Sovereign and Harbinger, are unchanged.
+  - `BRACE_*` constants were checked numerically: crouch 0 / 5.5 / 9.0 / 5.8 / 1.7 / 0.04 m at 0 / 0.25 / 0.55 / 1.0 / 1.6 / 3.0 s with the 0.55 s peak first tried, then moved to 0.65 s for a heavier feel.
+- **Tests:** new `anim::tests::destroyer_unfold_rides_the_live_idle`. On idle frame 0 it equals the plain clip; on a live idle the head is the live one and every leg slot keeps its distance to the body (< 1 cm). Tests 4/4 (+1 ignored).
+- **Build:** 0 warnings. `reaper_vi.dll` 802,304 B, SHA-256 `6aee1b138329aba0…`.
+- **Installed** 20:08 (game closed) as `vodka-win64\plugins\ReaperVI.asi` (hash checked). Backup: `backup\pre-brace-20261222\` (asi `581db10a99c2c8dc…`, the crash session's log, the previous bank, the unfold render).
+- **Not verified in game yet.** To check with F1:
+  - the glide, the staggered unfold and the brace
+  - whether it crashes again around the first shot; if so, match `ReaperVI.log`'s new clock times with `crashes.log` and look for `natives: refused` lines
+- If it crashes again at the first shot with no `refused` lines, next try a shot with the old muzzle position, and a session with RTXMFG frame generation off, to split the cause.
+- **In-game check (user, 20:10–20:15 session; log in `backup\pre-gear-20261222\ReaperVI.log`):** "That was better". No crash: two landings and three shots (131, 118 and 163 m), no `natives: refused` lines, and nothing new in `crashes.log`. The firing crash didn't come back.
+
+## 2026-12-22 — Destroyer lands hind feet first (airliner style); turns with its legs
+- **User:** "That was better but I feel like its back legs should touch down first, sort of like the landing gear on an airliner. It looks like it gets to a point where it slides, and only then after it slides do the legs make contact with the ground". Then: "On top of that, when it turns it still looks like it's turning on a point as opposed to turning with its legs".
+- **Why it slid before contact:**
+  - The glide path flattened to level, so the last 3 s were a low skim (12.8 m to 0 above standing height at 14–21 m/s).
+  - In the last 15 m of height, the foot IK pulled the feet down to the ground (up to 5.5 m) while nothing pinned them, so they skated along before touchdown.
+  - After touchdown, the front feet stayed in the air for 0.8 s while the body slid on.
+- **Landing (`src/reaper.rs`):**
+  - **Path:** h = 260 m × (0.67 frac^1.2 + 0.33 frac) (`GLIDE_FINAL_SHARE` 0.33). It is still 7° at touchdown, so it comes down onto its feet at 1.7 m/s sink instead of skimming.
+  - **Main gear:** `GLIDE_TOUCH_RAD` 0.16 → 0.21 (12° nose-up). Touchdown (`glide_d` 0) is now the hind feet touching, with the front feet still 13–17 m up (scratch `desglide\gear.py`). Stomp at 0.75 volume and a 0.9 shake, no lightning. Log: `glided in, hind feet down at N m/s`.
+  - **Before touchdown:** feet are only lifted out of anything they would go into, never pulled down (`foot_dz.max(0)`).
+  - **Derotation** (`glide_brace`, t since the hind feet touched): pitch = 12° × (1 − (t/1.1)²). The nose comes down under its weight over `GLIDE_DEROT_S` 1.1 s while the body carries on over its planted hind feet.
+    - The hind knees give 3 m (`HIND_CROUCH_320` 6, deepest at 0.45 s).
+    - Only the hind feet are pinned (feet behind the body centre, from `glide_tips`). The front feet are lift-only until they touch.
+  - **Nose gear** at 1.1 s:
+    - Full stomp, 1.6 shake, lightning flash; log `front feet down`. The front feet are pinned from then on.
+    - The crouch is now 8 m (`BRACE_CROUCH_320` 16, deepest 0.6 s after).
+    - The nose carries its downward swing on past level, to −4°, and springs back (ω 3.2, ζ 0.45). The roll wobble starts then.
+  - The slide over the pinned feet is v0/1.3 = 10.7 m in all, 8.2 m of it during the derotation. Pitching down about the body centre moves the hind feet 12 m back relative to it, which takes most of that up.
+  - The brace lasts 1.1 + `BRACE_AFTER_S` 2.6 s.
+- **Turning:**
+  - **Cause:** the Destroyer's `turn_rate` 4.0 allowed up to 14°/s (27°/s on tower detours) while walking 6.2 m/s. Its feet are about 55 m from its centre and stay planted about 8 s at walk rate 0.4, so a planted foot needed to move far beyond what it can hold.
+  - The foot IK also capped a pinned foot's correction at 12 × scale = 6 m, while the pin let it lag 13 m. So from 6 m on, the foot moved with the body (slid), and from 13 m it was dragged.
+  - **`src/model.rs`:**
+    - New `ik_reach_320`: 12 for Sovereign and Harbinger (unchanged); 26 for the Destroyer (13 m, = its pin slack).
+    - New `catchup_steps`: true for the Destroyer only.
+    - The Destroyer's `turn_rate` 4.0 → 1.25: at most 4.3°/s, or 8.6°/s on detours. The tightest turn is now about one body length instead of half of one.
+  - **`src/anim.rs`:** `apply_foot_3d_ik` takes `max_reach` in place of the fixed 12 × scale.
+  - **Catch-up steps (`src/reaper.rs`, Patrol only):**
+    - When a planted foot's pin lags more than `CATCHUP_START` 0.75 of its slack (9.75 m; the walk's own worst slip is 9.4 m, so straight walking takes none), the foot lifts `CATCHUP_LIFT_320` 14 (7 m) on a sine arc.
+    - It swings to its animated spot plus `CATCHUP_LEAD` 0.35 of the lag beyond it, over `CATCHUP_STEP_S` 0.75 s, then re-plants with a footfall (stomp at 0.5 volume, at most every 0.9 s).
+    - Only one foot steps at a time, or a diagonal pair (FL+BR, FR+BL; `may_start_step`).
+    - Every 30 s of patrol it logs `feet: N catch-up steps, dragged X foot-s in the last 30 s`, to check in game how often feet still drag.
+  - Sovereign and Harbinger: pins, IK reach, turn rate and descent are unchanged.
+- **Build:** 0 warnings, tests 4/4 (+1 ignored). `reaper_vi.dll` 804,864 B, SHA-256 `5d910c3ded280608…`. Bank and props unchanged from the previous entry.
+- **Installed** 20:21 (game closed) as `vodka-win64\plugins\ReaperVI.asi` (hash checked). Backup: `backup\pre-gear-20261222\` (asi `6aee1b138329aba0…`, the 20:10 session's log).
+- **Not verified in game yet.** To check with F1:
+  - hind feet down first, then the nose and front feet 1.1 s later
+  - no skating before contact
+  - turning: catch-up steps visible, and few drag-seconds in the log
+- **In-game check (user, 20:22–20:25 session; log in `backup\pre-halt-20261222\ReaperVI.log`):** "the turning is better". The landing order worked: `hind feet down at 14 m/s`, then `front feet down` 1.12 s later. One 30 s window had 16 catch-up steps and 3.6 foot-s of drag. Two shots, no crash. But the time between the legs reaching their landing pose and the touchdown was too long.
+
+## 2026-12-22 — Destroyer: later unfold, halts to fire, longer charge-up
+- **User:** "The time between the legs being in their landing position and it actually landing is too long. the turning is better. I think we should make the destroyer stop when it fires, and I think the charge up time should be longer for it".
+- **Unfold (`src/reaper.rs`, `GLIDE_UNFOLD_FRAC` 0.36 → 0.15):**
+  - The unfold is tied to distance, and the run's last stretch is slow (braking to 14 m/s), so the old 36% took 7.7 s. It started 76 m up, and the legs were three-quarters out 4.5 s before touchdown.
+  - Now it starts 27 m up, 4.9 s out. The legs are three-quarters out 2.1 s before, and 90% 1.3 s before (scratch `desglide\unfold_time.py`).
+  - The landing horn still plays when the unfold starts, so it now sounds 4.9 s before touchdown instead of 7.7 s.
+- **Halts to fire (`src/model.rs` new `halt_to_fire`, true for the Destroyer only):**
+  - In Patrol, while any projector is Charging or Firing, `walk_blend` eases to 0 at rate 1.6/s (20% after 1 s, 4% after 2 s), so it slows into its idle. Walk playback and ground speed scale together, so the feet stay pinned.
+  - Turning also scales with the step, so it doesn't turn while halted. The projector still tracks within its cone.
+  - When the gun is Ready again, it walks on (the normal 0.65/s blend).
+- **Charge-up:** the Destroyer's `charge_s` 1.4 → 3.0 s. Sovereign and Harbinger stay 2.8 s.
+- **Build:** 0 warnings, tests 4/4 (+1 ignored). `reaper_vi.dll` 804,864 B, SHA-256 `3dea668f88cde428…`.
+- **Installed** 20:27 (game closed). Backup: `backup\pre-halt-20261222\` (asi `5d910c3ded280608…`, the 20:22 session's log).
+- **Not verified in game yet.**
+
+## 2026-12-22 — v0.5.0 pushed and zipped (Claude Code)
+- **User:** "We're in a good spot for now, please update the github repo and package it into a zip for me".
+- **Version:** `Cargo.toml` 0.4.0 → 0.5.0 (v0.4.0 was never pushed, so this commit carries v0.4.0's solid bodies and buildings too). `setup_reaper.py` `USER_AGENT` 0.2 → 0.5.
+- **`README.md`:** the Destroyer's bullets now describe the gliding, hind-feet-first landing, the pinned walk at 0.4× canon pace with catch-up steps, and the 3 s charge with a halt to fire. The old text said it walked at canon pace, turned four times as fast and charged in half the time.
+- **Build:** 0 warnings. `reaper_vi.dll` 804,864 B, SHA-256 `14ea6dde394ed8a5…`. Only the version label differs from the installed `3dea668f…`.
+  - **Not installed:** GTA VI was running, so the asi was locked ("Device or resource busy"). The installed asi reports itself as v0.4.0. Install the v0.5.0 build next time the game is closed.
+- **Zip:** `G:\Game Modding\ReaperVI-v0.5.0-installed.zip`, 55,821,042 B, 263 entries, SHA-256 `978b4fcad733a8e5…`.
+  - Contents: the v0.5.0 asi; the installed 222 props (111 `.zdr` + 111 `.ztyp`), 16 `.dgtex`, the audio script and 22 wavs; and `README_INSTALL.txt`.
+  - It is a personal copy that contains ME3-derived assets, so it must not be shared.
+- **Git:** committed to `main` and pushed to `origin` (code, tools and notes only; the assets, `.bin` banks and backups are git-ignored).

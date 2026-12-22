@@ -16,12 +16,22 @@ pub fn init(dir: &Path) {
     let _ = std::fs::write(&path, "=== ReaperVI session start ===\n");
 }
 
+/// UTC time of day, `HH:MM:SS.mmm`, so lines can be matched with the game's `crashes.log` and other
+/// mods' logs (UK local time equals UTC in winter).
+fn utc_clock() -> String {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+        % 86_400_000;
+    format!("{:02}:{:02}:{:02}.{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+}
+
 fn write_line(level: &str, msg: &str) {
     let Some(path) = LOG_PATH.get() else { return };
     let secs = LOG_START.get().map_or(0.0, |t| t.elapsed().as_secs_f64());
     let _guard = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(f, "[{secs:8.3}s] [{level}] {msg}");
+        let _ = writeln!(f, "[{secs:8.3}s {}] [{level}] {msg}", utc_clock());
     }
 }
 

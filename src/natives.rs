@@ -2,6 +2,9 @@
 //! Binary-verified GTA VI 1.0.2.1 native wrappers (cross-checked against
 //! `VISE/plugins/vise-menu/src/natives.hpp` and `profiles/natives.1.0.2.1.json`).
 
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
+
 use crate::vise_abi::{HostPtr, ViseNativeCtxV1};
 
 pub type Entity = [u64; 2];
@@ -54,6 +57,8 @@ pub mod hash {
     pub const IS_MODEL_VALID: u64 = 0xF848_F103_C6D3_7271;
     pub const REQUEST_MODEL: u64 = 0x9DB9_03CF_05D7_01C5;
     pub const HAS_MODEL_LOADED: u64 = 0x622A_2E49_ED7C_4747;
+    pub const SET_ENTITY_LOAD_COLLISION_FLAG: u64 = 0x12B7_F8D1_6461_1CE5;
+    pub const HAS_COLLISION_LOADED_AROUND_POSITION: u64 = 0xEC63_BA54_9404_23B9;
     pub const REQUEST_COLLISION_AT_COORD: u64 = 0x9D5F_CC36_F5C8_DF0E;
 
     pub const GET_GAMEPLAY_CAM_COORD: u64 = 0xF467_A691_A6AC_DFDF;
@@ -171,6 +176,7 @@ pub fn has_model_loaded(host: HostPtr, model: u64) -> bool {
 }
 
 pub fn vise_create_object(host: HostPtr, create_obj_hash: u64, model: u64, pos: [f32; 3]) -> i32 {
+    if !finite3(pos, "vise_create_object") { return 0; }
     let mut c = ViseNativeCtxV1::new();
     c.push_u64(model);
     c.push_vec3(pos);
@@ -264,6 +270,20 @@ pub fn delete_object(host: HostPtr, e: Entity) {
     let _ = host.call_native(hash::DELETE_OBJECT, &mut c);
 }
 
+/// Non-finite numbers are never handed to the game: a NaN position or rotation on an entity can crash
+/// its renderer. The first few are logged with the call they were meant for (added 2026-12-22 after a
+/// crash in the NVIDIA driver, from the game's render code, about when the Destroyer first fired).
+fn finite3(v: [f32; 3], what: &str) -> bool {
+    if v.iter().all(|x| x.is_finite()) {
+        return true;
+    }
+    static LOGGED: AtomicU32 = AtomicU32::new(0);
+    if LOGGED.fetch_add(1, Ordering::Relaxed) < 12 {
+        crate::log::warn(&format!("natives: refused {what} with non-finite {v:?}"));
+    }
+    false
+}
+
 pub fn set_entity_as_mission_entity(host: HostPtr, e: Entity) {
     let mut c = ViseNativeCtxV1::new();
     c.push_handle(e);
@@ -273,6 +293,7 @@ pub fn set_entity_as_mission_entity(host: HostPtr, e: Entity) {
 }
 
 pub fn set_entity_coords_no_offset(host: HostPtr, e: Entity, pos: [f32; 3]) {
+    if !finite3(pos, "set_entity_coords_no_offset") { return; }
     let mut c = ViseNativeCtxV1::new();
     c.push_handle(e);
     c.push_vec3(pos);
@@ -285,6 +306,7 @@ pub fn set_entity_coords_no_offset(host: HostPtr, e: Entity, pos: [f32; 3]) {
 
 /// Rotation is in RADIANS in GTA VI 1.0.2.1 (order 2 = ZXY/YXZ standard).
 pub fn set_entity_rotation_rad(host: HostPtr, e: Entity, rot: [f32; 3]) {
+    if !finite3(rot, "set_entity_rotation") { return; }
     let mut c = ViseNativeCtxV1::new();
     c.push_handle(e);
     c.push_vec3(rot);
@@ -355,6 +377,20 @@ pub fn request_collision_at_coord(host: HostPtr, pos: [f32; 3]) {
     let _ = host.call_native(hash::REQUEST_COLLISION_AT_COORD, &mut c);
 }
 
+/// Asks the game to keep map collision loaded around an entity.
+pub fn set_entity_load_collision(host: HostPtr, e: Entity, on: bool) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    c.push_bool(on);
+    let _ = host.call_native(hash::SET_ENTITY_LOAD_COLLISION_FLAG, &mut c);
+}
+
+pub fn has_collision_loaded_around(host: HostPtr, pos: [f32; 3]) -> bool {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_vec3(pos);
+    host.call_native(hash::HAS_COLLISION_LOADED_AROUND_POSITION, &mut c) && c.ret_bool()
+}
+
 pub fn get_ground_z(host: HostPtr, x: f32, y: f32, hint_z: f32) -> f32 {
     // First ask the street/road nav height so tall building rooftops do not pull Sovereign into the sky.
     let mut approx_z: Option<f32> = None;
@@ -370,18 +406,9 @@ pub fn get_ground_z(host: HostPtr, x: f32, y: f32, hint_z: f32) -> f32 {
 
     let base_hint = approx_z.unwrap_or(hint_z);
     for &probe in &[base_hint + 14.0, base_hint + 35.0, hint_z + 25.0] {
-        let mut gz: f32 = 0.0;
-        let mut norm = AlignedVec3::default();
-        let mut c = ViseNativeCtxV1::new();
-        c.push_vec3([x, y, probe]);
-        c.push_u64((&mut gz as *mut f32) as usize as u64);
-        c.push_u64((&mut norm as *mut AlignedVec3) as usize as u64);
-        if host.call_native(hash::GET_GROUND_Z_AND_NORMAL, &mut c)
-            && c.ret_bool()
-            && gz.is_finite()
-            && gz > -80.0
-            && gz < 1200.0
-        {
+        // Not GET_GROUND_Z: it can't be told to look through a Reaper's own solid foot
+        let hit = probe_mask(host, [x, y, probe], [x, y, -80.0], MASK_WORLD, [0, 0]);
+        if let Some([_, _, gz]) = hit.filter(|h| h[2] < 1200.0) {
             // Reject rooftop hits sitting high above street level
             if let Some(az) = approx_z {
                 if (gz - az) > 10.0 {
@@ -394,11 +421,101 @@ pub fn get_ground_z(host: HostPtr, x: f32, y: f32, hint_z: f32) -> f32 {
     approx_z.unwrap_or(hint_z)
 }
 
+/// Every solid part of every Reaper that is out. The game files them under "map" (mask 1), like
+/// buildings, so no mask leaves them out: probes compare the entity they hit with this list.
+static OWN_PARTS: Mutex<Vec<Entity>> = Mutex::new(Vec::new());
+
+pub fn add_own_part(e: Entity) {
+    OWN_PARTS.lock().unwrap_or_else(|p| p.into_inner()).push(e);
+}
+
+pub fn remove_own_part(e: Entity) {
+    OWN_PARTS.lock().unwrap_or_else(|p| p.into_inner()).retain(|&o| o != e);
+}
+
+fn is_own_part(e: Entity) -> bool {
+    handle_valid(e) && OWN_PARTS.lock().unwrap_or_else(|p| p.into_inner()).contains(&e)
+}
+
+/// The map: terrain and buildings (and the Reapers' parts, which `probe_mask` passes through).
+pub const MASK_WORLD: i32 = 1;
+/// The map, vehicles, peds and ragdolls.
+const MASK_SIGHT: i32 = 1 | 2 | 4 | 8;
+
+/// First thing between two points, other than loose objects and Reapers.
 pub fn probe_los(host: HostPtr, from: [f32; 3], to: [f32; 3], ignore: Entity) -> Option<[f32; 3]> {
+    probe_mask(host, from, to, MASK_SIGHT, ignore)
+}
+
+/// First thing in `mask` between two points. A hit on a Reaper's own part doesn't count: the probe
+/// goes on from just past it, in growing steps while it is still inside that part.
+pub fn probe_mask(host: HostPtr, from: [f32; 3], to: [f32; 3], mask: i32, ignore: Entity) -> Option<[f32; 3]> {
+    let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    if !(len > 0.01) {
+        return None;
+    }
+    let at = |t: f32| [from[0] + d[0] * t / len, from[1] + d[1] * t / len, from[2] + d[2] * t / len];
+    // Past one of our own parts: carry on from just inside it, with that part ignored. (Restarting
+    // a metre or more past it, as this used to, started the probe inside whatever the part touched:
+    // a roof under a planted foot was never seen, so feet sank through roofs, 2026-12-22.)
+    let mut t = 0.0f32;
+    let mut skip = ignore;
+    for _ in 0..24 {
+        let (pos, ent) = probe_once(host, at(t), to, mask, skip)?;
+        if !is_own_part(ent) {
+            return Some(pos);
+        }
+        let hit_t = ((pos[0] - from[0]) * d[0] + (pos[1] - from[1]) * d[1] + (pos[2] - from[2]) * d[2]) / len;
+        t = hit_t.max(t) + 0.05;
+        skip = ent;
+        if t >= len {
+            return None;
+        }
+    }
+    None
+}
+
+/// What hides the overlay's glows: the map, vehicles, peds, ragdolls, loose objects (16) and
+/// foliage (256, GTA V's flag value; GTA VI's is assumed the same).
+pub const MASK_OCCLUDE: i32 = 1 | 2 | 4 | 8 | 16 | 256;
+
+/// Nothing hides `to` from `from`. Unlike `probe_mask`, the Reapers' own parts block the view, so a
+/// glow behind the hull or a claw is hidden (they used to show through it, 2026-12-22), except a part
+/// hit within `own_margin_m` of `to`: the housing a projector or eye sits in.
+pub fn sight_clear(host: HostPtr, from: [f32; 3], to: [f32; 3], own_margin_m: f32) -> bool {
+    let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    if !(len > 0.01) {
+        return true;
+    }
+    let at = |t: f32| [from[0] + d[0] * t / len, from[1] + d[1] * t / len, from[2] + d[2] * t / len];
+    let mut t = 0.0f32;
+    let mut skip: Entity = [0, 0];
+    for _ in 0..8 {
+        let Some((pos, ent)) = probe_once(host, at(t), to, MASK_OCCLUDE, skip) else { return true };
+        if !is_own_part(ent) {
+            return false;
+        }
+        let near = ((pos[0] - to[0]).powi(2) + (pos[1] - to[1]).powi(2) + (pos[2] - to[2]).powi(2)).sqrt();
+        if near > own_margin_m {
+            return false;
+        }
+        let hit_t = ((pos[0] - from[0]) * d[0] + (pos[1] - from[1]) * d[1] + (pos[2] - from[2]) * d[2]) / len;
+        t = hit_t.max(t) + 0.05;
+        skip = ent;
+        if t >= len {
+            return true;
+        }
+    }
+    true
+}
+
+fn probe_once(host: HostPtr, from: [f32; 3], to: [f32; 3], mask: i32, ignore: Entity) -> Option<([f32; 3], Entity)> {
     let mut c = ViseNativeCtxV1::new();
     c.push_vec3(from);
     c.push_vec3(to);
-    c.push_i32(1 | 2 | 4 | 8 | 16); // world + vehicles + peds + ragdolls + objects
+    c.push_i32(mask);
     c.push_handle(ignore);
     c.push_i32(7);
     if !host.call_native(hash::START_EXPENSIVE_SYNC_LOS_PROBE, &mut c) {
@@ -419,13 +536,14 @@ pub fn probe_los(host: HostPtr, from: [f32; 3], to: [f32; 3], ignore: Entity) ->
     c2.push_bool(false);
     if host.call_native(hash::GET_SHAPE_TEST_RESULT, &mut c2) && c2.ret_i32() == 2 && did_hit != 0 {
         if hit_pos.x.is_finite() && hit_pos.y.is_finite() && hit_pos.z.is_finite() {
-            return Some([hit_pos.x, hit_pos.y, hit_pos.z]);
+            return Some(([hit_pos.x, hit_pos.y, hit_pos.z], [hit_ent.lo, hit_ent.hi]));
         }
     }
     None
 }
 
 pub fn add_explosion(host: HostPtr, pos: [f32; 3], exp_type: i32, scale: f32, cam_shake: f32) {
+    if !finite3(pos, "add_explosion") { return; }
     let mut c = ViseNativeCtxV1::new();
     c.push_vec3(pos);
     c.push_i32(exp_type);
@@ -437,6 +555,7 @@ pub fn add_explosion(host: HostPtr, pos: [f32; 3], exp_type: i32, scale: f32, ca
 }
 
 pub fn start_script_fire(host: HostPtr, pos: [f32; 3]) {
+    if !finite3(pos, "start_script_fire") { return; }
     let mut c = ViseNativeCtxV1::new();
     c.push_vec3(pos);
     c.push_f32(20.0);
@@ -447,6 +566,7 @@ pub fn start_script_fire(host: HostPtr, pos: [f32; 3]) {
 }
 
 pub fn draw_light(host: HostPtr, pos: [f32; 3], r: i32, g: i32, b: i32, range: f32, intensity: f32) {
+    if !finite3(pos, "draw_light") { return; }
     let mut c = ViseNativeCtxV1::new();
     c.push_vec3(pos);
     c.push_i32(r);
@@ -542,12 +662,14 @@ pub fn force_lightning_flash(host: HostPtr) {
 
 /// Verified GTA VI 1.0.2.1 (`v3 -> void`): triggers a real 3D storm lightning strike at world `pos`.
 pub fn force_lightning_strike_at_coords(host: HostPtr, pos: [f32; 3]) {
+    if !finite3(pos, "force_lightning_strike_at_coords") { return; }
     let mut c = ViseNativeCtxV1::new();
     c.push_vec3(pos);
     let _ = host.call_native(hash::FORCE_LIGHTNING_STRIKE_AT_COORDS, &mut c);
 }
 
 pub fn create_reaper_blip(host: HostPtr, pos: [f32; 3]) -> i32 {
+    if !finite3(pos, "create_reaper_blip") { return 0; }
     let mut c = ViseNativeCtxV1::new();
     c.push_u32(BLIP_STYLE_DEBUG_PINK);
     c.push_vec3(pos);
@@ -566,6 +688,7 @@ pub fn create_reaper_blip(host: HostPtr, pos: [f32; 3]) -> i32 {
 }
 
 pub fn move_blip(host: HostPtr, blip: i32, pos: [f32; 3]) {
+    if !finite3(pos, "move_blip") { return; }
     if blip == 0 { return; }
     let mut c = ViseNativeCtxV1::new();
     c.push_i32(blip);

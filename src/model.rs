@@ -1,7 +1,9 @@
 //! What makes one Reaper different from another: the generated part tables (`parts_gen.rs` for
-//! Sovereign, `parts_har.rs` for Harbinger) and, in [`CLASSES`], how each one behaves.
+//! Sovereign, `parts_har.rs` for Harbinger, `parts_des.rs` for the Destroyer) and, in [`CLASSES`],
+//! how each one behaves.
 
-use crate::{parts_gen, parts_har};
+use crate::anim::{self, AnimBank};
+use crate::{parts_des, parts_gen, parts_har};
 
 #[derive(Clone, Copy)]
 pub struct BodyPart {
@@ -62,8 +64,33 @@ pub struct ReaperClass {
     /// Short tag for log lines.
     pub tag: &'static str,
     pub model: &'static ReaperModel,
-    /// Legs it has: indices into `anim::LEG_IK_CHAINS` (0 = front centre, FL, FR, BL, BR).
+    /// Its skeleton's animations.
+    pub anims: fn() -> &'static AnimBank,
+    /// Legs it has: indices into its bank's leg chains (0 = front centre, FL, FR, BL, BR).
     pub legs: &'static [usize],
+    /// A foot this low (m at 320 m, above the Reaper's ground) counts as planted and is pinned.
+    pub planted_z_320: f32,
+    /// How far (m at 320 m) a pinned foot may lag behind its animated spot before it is dragged.
+    pub pin_slack_320: f32,
+    /// How far (m at 320 m) the foot IK may hold a pinned foot away from its animated spot.
+    pub ik_reach_320: f32,
+    /// A planted foot twisted far from its spot (turning, or the walk's own slip) takes a quick step
+    /// back under the body instead of being dragged across the ground (the Destroyer).
+    pub catchup_steps: bool,
+    /// Buildings up to this tall (m at 320 m) are walked on: feet plant on their roofs.
+    pub step_on_320: f32,
+    /// Buildings taller than this (m at 320 m) are walked round. Between the two, legs smash in.
+    pub tower_z_320: f32,
+    /// Walk playback: `None` follows `patrol_speed_mps`; `Some(r)` plays the walk at `r` x its
+    /// own (canon) speed, scaled by `patrol_speed_mps` against its 2.4 m/s default.
+    pub walk_rate: Option<f32>,
+    /// Multiplies how fast it may turn.
+    pub turn_rate: f32,
+    /// Seconds a projector charges, then fires.
+    pub charge_s: f32,
+    /// It stops walking (eases into its idle) while a projector charges or fires.
+    pub halt_to_fire: bool,
+    pub fire_s: f32,
     /// Each gun's name and the centre of its firing cone off the heading (rad, + = left).
     pub gun_names: &'static [&'static str],
     pub cone_bias: &'static [f32],
@@ -71,7 +98,20 @@ pub struct ReaperClass {
     pub hunt_offset: f32,
     /// Shortest shot, and how close the hunt target may get before it swings aside.
     pub range_min_320: f32,
+    pub range_max_320: f32,
     pub swing_aside_320: f32,
+    /// Sovereign's blue lights in its spine (Harbinger shares the look; the Destroyer has none).
+    pub spine_lights: bool,
+    /// Lands from a shallow gliding approach with forward speed, nose down with its legs folded, then
+    /// flares nose-up as it brakes and unfolds its legs, so they meet the ground ahead of it (the
+    /// Destroyer). Otherwise it comes straight down (Sovereign, Harbinger).
+    pub glide_landing: bool,
+    /// While a muzzle fires, the overlay draws ME3's orange bloom and lens streak over it instead of
+    /// the small crimson glare (Harbinger: the flash where its beams start in ME3's finale).
+    pub muzzle_flare: bool,
+    /// Radius of its beam rods (m at 320 m), as the builder makes them; the overlay's glow and aura
+    /// are sized from it.
+    pub beam_r_320: f32,
     /// Audio clips (see `scripts/reaper_vi_audio.luau`): one of `hunt_clips` at random per call.
     pub hunt_clips: &'static [&'static str],
     /// Clips played together when a projector fires.
@@ -87,20 +127,38 @@ impl ReaperClass {
 
 pub const SOVEREIGN: usize = 0;
 pub const HARBINGER: usize = 1;
-pub const CLASS_COUNT: usize = 2;
+pub const DESTROYER: usize = 2;
+pub const CLASS_COUNT: usize = 3;
 
 pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
     ReaperClass {
         label: "SOVEREIGN",
         tag: "sovereign",
         model: &parts_gen::MODEL,
+        anims: anim::sovereign,
         legs: &[0, 1, 2, 3, 4],
+        planted_z_320: 0.675,
+        pin_slack_320: 14.0,
+        ik_reach_320: 12.0,
+        catchup_steps: false,
+        step_on_320: 18.0,
+        tower_z_320: 66.0,
+        walk_rate: None,
+        turn_rate: 1.0,
+        charge_s: 2.8,
+        halt_to_fire: false,
+        fire_s: 4.8,
         gun_names: &["L", "R"],
         // ~19.5 deg outward: clears the front-centre leg
         cone_bias: &[0.34, -0.34],
         hunt_offset: 0.34,
         range_min_320: 130.0,
+        range_max_320: 380.0,
         swing_aside_320: 170.0,
+        spine_lights: true,
+        glide_landing: false,
+        muzzle_flare: false,
+        beam_r_320: 0.7,
         hunt_clips: &["horn"],
         fire_clips: &["beam_sweep"],
     },
@@ -110,14 +168,78 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         label: "HARBINGER",
         tag: "harbinger",
         model: &parts_har::MODEL,
+        anims: anim::sovereign,
         legs: &[1, 2, 3, 4],
+        planted_z_320: 0.675,
+        pin_slack_320: 14.0,
+        ik_reach_320: 12.0,
+        catchup_steps: false,
+        step_on_320: 18.0,
+        tower_z_320: 66.0,
+        walk_rate: None,
+        turn_rate: 1.0,
+        charge_s: 2.8,
+        halt_to_fire: false,
+        fire_s: 4.8,
         gun_names: &["L", "M", "R"],
         cone_bias: &[0.34, 0.0, -0.34],
         hunt_offset: 0.0,
         range_min_320: 65.0,
+        range_max_320: 380.0,
         swing_aside_320: 80.0,
+        spine_lights: true,
+        glide_landing: false,
+        muzzle_flare: true,
+        beam_r_320: 0.7,
         hunt_clips: &["horn", "har_vox"],
         fire_clips: &["har_laser_attack", "har_laser_a", "har_laser_b"],
+    },
+    // ME3's destroyer without the back cannon, at its codex 160 m. Its own skeleton and animations
+    // (CB_Idle, CB_Walk, CB_Fire). One projector, deep in the head, fires straight ahead through
+    // the slit in the face, so it turns to face its target. It walks at its canon pace (about
+    // 18 m/s), turns 4x as fast and charges in half the time.
+    ReaperClass {
+        label: "DESTROYER",
+        tag: "destroyer",
+        model: &parts_des::MODEL,
+        anims: anim::destroyer,
+        legs: &[1, 2, 3, 4],
+        // 1.2 m: its walk is lowered so planted pincers sit at 0 +- 0.25 m
+        planted_z_320: 2.4,
+        // ME3's CB_Walk slips up to about 10 m per stance (its planted feet don't all move back at one
+        // speed): 13 m of slack lets the pins and leg IK hold the feet still instead (2026-12-22)
+        pin_slack_320: 26.0,
+        // Holds a planted foot as far as its pin may lag (it was 12, so feet slid from 6 m on)
+        ik_reach_320: 26.0,
+        catchup_steps: true,
+        // 35 m: its hips stand 27-35 m up on 23 + 51 m legs, so it can plant a foot on an
+        // 11-storey roof; anything taller it walks round
+        step_on_320: 70.0,
+        tower_z_320: 70.0,
+        // 0.4 x its canon pace (17.65 m/s at 160 m; the user found it far too quick, 2026-12-22):
+        // about 7 m/s, a 12.5 s step cycle
+        walk_rate: Some(0.4),
+        // 4.0 until 2026-12-22: up to 14 degrees/s (27 on detours) while walking 6 m/s spun it on the spot
+        // with its planted feet dragged round; 1.25 is 4.3 degrees/s (8.6 on detours), which its legs
+        // can follow with catch-up steps.
+        turn_rate: 1.25,
+        // 1.4 until 2026-12-22; the user wanted a longer charge-up
+        charge_s: 3.0,
+        // It plants itself to fire (user, 2026-12-22)
+        halt_to_fire: true,
+        fire_s: 3.4,
+        gun_names: &["M"],
+        cone_bias: &[0.0],
+        hunt_offset: 0.0,
+        range_min_320: 70.0,
+        range_max_320: 720.0,
+        swing_aside_320: 90.0,
+        spine_lights: false,
+        glide_landing: true,
+        muzzle_flare: false,
+        beam_r_320: 1.12,
+        hunt_clips: &["horn"],
+        fire_clips: &["beam_sweep"],
     },
 ];
 
