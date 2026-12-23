@@ -1,6 +1,6 @@
 # ReaperVI — Sovereign, Harbinger and a Destroyer for GTA VI (VISE)
 
-A **640 m Sovereign-class Reaper**, the **960 m Harbinger** and a **160 m Destroyer**, separately or together. Each descends on Vice City in single-player PC **GTA VI (`1.0.2.1`)**: it lands, stalks the area, hunts you and the traffic around you, and burns the streets with its red beams. It's a native Rust [VISE](https://github.com/letilav0/VISE) plugin (`ReaperVI.asi`) with **zero base-game file overrides**. It's offline and story mode only.
+A **2 km Sovereign-class Reaper**, the **2 km Harbinger** and a **160 m Destroyer**, all at their canon size, separately or together. Each descends on Vice City in single-player PC **GTA VI (`1.0.2.1`)**: it lands, stalks the area, hunts you and the traffic around you, and burns the streets with its red beams. It's a native Rust [VISE](https://github.com/letilav0/VISE) plugin (`ReaperVI.asi`) with **zero base-game file overrides**. It's offline and story mode only.
 
 This repository ships **code only**. Every model, texture and sound is rebuilt on your PC from your own copies of *Mass Effect 3 Legendary Edition* and *GTA VI* by the setup script.
 
@@ -11,16 +11,16 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - **Walks on its legs.** It walks at 0.4× its canon pace (about 7 m/s), with its planted feet pinned to the ground. It turns in wide arcs. When a planted foot falls too far behind, it lifts and takes a quick catch-up step to its new spot, one foot or one diagonal pair at a time.
   - **One projector**, behind the four armoured face plates. As it charges (3 s), the plates swing open as in ME3 and bare the glowing emitter, and it slows to a halt. The beam fires straight ahead from the emitter, so the Destroyer turns to face what it shoots. The head lunges forward as the charge completes, the plates close after the burst, and it walks on.
   - Its head proper, the pod below the plates, has five three-segment claws that move with ME3's idle, walk and fire animations.
-- **Harbinger (`F3`): 960 m, 50 entities, 25 add-on models.**
+- **Harbinger (`F3`): 2,000 m, 124 entities, 75 add-on models.**
   - It's built from its own ME3 mesh (`HarbingerA_MDL`), and walks on four legs with Sovereign's animations enlarged.
   - Three beams fire from the front plate, each with its own cone, target and timer.
   - Its six amber eyes glow in any light, with the long horizontal lens streaks they have in ME3.
   - It uses its own laser sounds, and mixes its growls with the horns while it hunts.
   - All three can be out at once. They steer around each other.
-- **Sovereign (`F8`): 640 m, 33 entities, 21 add-on models.**
+- **Sovereign (`F8`): 2,000 m, 107 entities, 75 add-on models.**
   - The body has 19 rigid parts: the hull, crest, claws, FrontClav (which carries the two projector arms) and 12 leg segments. They're driven by BioWare's own *Mass Effect 3* `SOV_Idle` and `SOV_Walk` animations, plus a descent-and-unfold landing.
   - Sizes are set at build time (`--height`, `--harbinger-height`, `--destroyer-height`). `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs` are generated to match.
-  - Canon size works too: `--height 2000 --harbinger-height 2000` (ME3's own meshes are 2 km tall). Each then splits into about 75 parts, and is drawn and textured from up to 10 km away.
+  - They are built at canon size by default (ME3's own meshes are 2 km tall). At that size each splits into 73 body pieces (the 19 rigid parts, cut so no piece reaches past the game's streaming limit), all shown at once, and is drawn and textured from up to 10 km away. Smaller builds still work, e.g. `--height 640 --harbinger-height 960`.
 - **Real ME3 textures.** Sovereign's 2K diffuse and 1K normal maps stream at runtime through `vise-textures.asi` (`.dgtex`), with no `.rpf` repacking.
 - **Terrain IK and foot pinning.** Each leg uses a two-bone IK that fits its foot to slopes, and planted feet stay pinned while the others step.
 - **Sovereign's twin beams.**
@@ -38,6 +38,8 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - While the storm is in, its rain fog and far haze are held down, so you can see the Reaper from a long way off.
   - Once every Reaper has landed, the storm clears over two minutes. It blends back into the weather the game had before, and the game's own weather then carries on from there.
   - A Reaper spawned with its hotkey lands straight ahead of you, at most 1,100 m away, so a canon-size one isn't lost in its own storm.
+  - If Kerosene or another trainer changes the weather while the storm is in or clearing, ReaperVI leaves the weather to it and doesn't put its own back.
+- **Clouds above the Reapers.** Every GTA VI weather draws its cloud layer from 200 m to 1,500 m, which would hide a 2 km Reaper's body. While a Reaper is out, the layer is raised to start 300 m above the tallest one, so it comes down out of the cloud deck and stays in full view. The layer eases back after the last one leaves.
 - **Zero base-game overrides.** Models load from `plugins/ReaperVI_assets/`, textures from `mods/textures/reaper_vi/` and audio from `scripts/reaper_vi_audio/`.
 
 ## Requirements
@@ -81,8 +83,8 @@ Other flags:
 
 | Flag | What it does |
 |---|---|
-| `--height <m>` | Sovereign's height in metres (default 640) |
-| `--harbinger-height <m>` | Harbinger's height in metres (default 960) |
+| `--height <m>` | Sovereign's height in metres (default 2000, canon) |
+| `--harbinger-height <m>` | Harbinger's height in metres (default 2000) |
 | `--destroyer-height <m>` | The Destroyer's height in metres (default 160, canon) |
 | `--uninstall` | Removes every ReaperVI file |
 | `--skip-build` | Assets only, no compile |
@@ -107,9 +109,9 @@ Other flags:
    ```powershell
    python tools/build_reaper_props.py --vise-dir <VISE> --psk <...> --psa <...> --tex-dir <...> `
      --donor-dr <...> --donor-typ <...> --emissive-donor <...> --stock-pool <GTA VI>\data\ttdb\props\ttdb_props_1_3.ttpf `
-     --height 640 --out <dir> --dgtex-out <dir>
+     --height 2000 --out <dir> --dgtex-out <dir>
    ```
-   Run it again with `--class harbinger --psk <HarbingerA_MDL.psk> --height 960` and the same output folders, then with `--class destroyer --height 160 --destroyer-dir <umodel output folder>` (it reads `BioD_Gth002_999Reaper\SkeletalMesh3\RPR_BOS_*_NKDa_MDL.psk`, `...\Texture2D\RPR_BOS_*` and `BioD_Kro002_875Reaper\AnimSet\BioAnimSetData_5.psa` there).
+   Run it again with `--class harbinger --psk <HarbingerA_MDL.psk> --height 2000` and the same output folders, then with `--class destroyer --height 160 --destroyer-dir <umodel output folder>` (it reads `BioD_Gth002_999Reaper\SkeletalMesh3\RPR_BOS_*_NKDa_MDL.psk`, `...\Texture2D\RPR_BOS_*` and `BioD_Kro002_875Reaper\AnimSet\BioAnimSetData_5.psa` there).
 
    This step also writes `src/parts_gen.rs`, `src/parts_har.rs`, `src/parts_des.rs`, `src/reaper_anims.bin` and `src/reaper_des_anims.bin`, which the plugin compiles against. Rebuild the plugin after it.
 5. **Build `ReaperVI.asi`** (use a Visual Studio x64 Developer Prompt if linking fails):
@@ -139,6 +141,7 @@ Other flags:
 | `storm_rain_fog_keep`, `storm_aerosol_max`, `storm_fog_density` | How much rain fog is kept (0.15), the most far haze (1.0) and the most fog (0.0006) while the storm is in |
 | `storm_clear_s` | How long the storm takes to clear once they have landed (120 s; 0 for at once) |
 | `spawn_dist_max_m` | The furthest a hotkey-spawned Reaper lands from you (1,100 m; 0 for no limit) |
+| `cloud_lift`, `cloud_lift_margin_m` | Raise the cloud layer above the tallest Reaper out (on), and by how much (300 m) |
 | `audio_volume` | Volume of all its sounds |
 | `show_blip`, `show_hud` | Map blip and on-screen info |
 | `hover_clearance_m` | Static-preview height |

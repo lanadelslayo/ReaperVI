@@ -2718,8 +2718,19 @@ pub unsafe extern "C" fn on_tick(_user: *mut std::ffi::c_void, dt_seconds: f64) 
     }
     if let Some(c) = guard.first() {
         crate::weather::tick(c.host, dt_seconds as f32);
+        // Keep the cloud layer above the tallest Reaper out (0 when none is)
+        let tallest = guard.iter().filter(|c| c.phase != Phase::Inactive).map(|c| c.class.model.height_m).fold(0.0f32, f32::max);
+        if tallest.to_bits() != CLOUD_LIFT_FOR.swap(tallest.to_bits(), Ordering::Relaxed) {
+            let cfg = config::current();
+            let above = if cfg.cloud_lift && tallest > 0.0 { tallest + cfg.cloud_lift_margin_m } else { 0.0 };
+            c.host.emit_event("reaper_vi:audio", &format!(r#"{{"cmd":"cloud_lift","above_m":{above:.0}}}"#));
+            log::info(&format!("reaper: cloud base kept above {above:.0} m (tallest Reaper out {tallest:.0} m)"));
+        }
     }
 }
+
+/// The height of the tallest Reaper out when the cloud lift was last sent (f32 bits).
+static CLOUD_LIFT_FOR: AtomicU32 = AtomicU32::new(0);
 
 pub unsafe extern "C" fn on_key(
     _user: *mut std::ffi::c_void,

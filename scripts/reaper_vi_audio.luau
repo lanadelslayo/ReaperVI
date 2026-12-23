@@ -123,6 +123,59 @@ local function fog_tick(dt: number)
     end
 end
 
+-- Cloud lift: every weather draws its volumetric cloud layer from 200 m to 1,500 m, so a 2 km Reaper
+-- stands with its body in the cloud and only its legs show (2026-12-23 test, scratch `st\sheetB.jpg`).
+-- While a Reaper is out, the plugin sends `cloud_lift` with the height the cloud base must clear (its
+-- tallest Reaper plus a margin); the layer is raised to start there, keeping its thickness, and eased
+-- back to the game's own values once none is left.
+local CLOUD_BASE = vise.joaat("local_atmosphere_cloud_height")
+local CLOUD_TOP = vise.joaat("local_atmosphere_cloud_height_top")
+local LIFT_IN_S, LIFT_OUT_S = 6.0, 20.0
+local lift_above = 0.0 -- the base the plugin asks for (m); 0 = no lift wanted
+local lift_last = 0.0 -- the last base asked for, kept while it eases back
+local lift_w = 0.0 -- 0..1, how far the lift is in
+local lift_set = false
+local lift_logged = false
+
+local function lift_clear()
+    if lift_set and vise.native.available() then
+        pcall(vise.native.call, "VISE::_CLEAR_TIMECYCLE_VAR_OVERRIDE", "u32->b", CLOUD_BASE)
+        pcall(vise.native.call, "VISE::_CLEAR_TIMECYCLE_VAR_OVERRIDE", "u32->b", CLOUD_TOP)
+    end
+    lift_set = false
+end
+
+local function lift_tick(dt: number)
+    if lift_above > 0.0 then
+        lift_w = math.min(1.0, lift_w + dt / LIFT_IN_S)
+    elseif lift_w > 0.0 then
+        lift_w = math.max(0.0, lift_w - dt / LIFT_OUT_S)
+        if lift_w <= 0.0 then
+            lift_clear()
+            vise.log("reaper_vi_audio: cloud layer given back to the game")
+            return
+        end
+    end
+    if lift_w <= 0.0 or not vise.native.available() then
+        return
+    end
+    local ok_b, gb = pcall(vise.native.call, "VISE::_GET_TIMECYCLE_VAR", "u32->f32", CLOUD_BASE)
+    local ok_t, gt = pcall(vise.native.call, "VISE::_GET_TIMECYCLE_VAR", "u32->f32", CLOUD_TOP)
+    if not ok_b or not ok_t or type(gb) ~= "number" or type(gt) ~= "number" or gb ~= gb or gt ~= gt then
+        return
+    end
+    local base = math.max(gb, lift_last)
+    local top = math.max(gt, base + math.max(gt - gb, 500.0))
+    local k = smoothstep(lift_w)
+    local ok1 = pcall(vise.native.call, "VISE::_SET_TIMECYCLE_VAR_OVERRIDE", "u32,f32->b", CLOUD_BASE, gb + (base - gb) * k)
+    local ok2 = pcall(vise.native.call, "VISE::_SET_TIMECYCLE_VAR_OVERRIDE", "u32,f32->b", CLOUD_TOP, gt + (top - gt) * k)
+    lift_set = lift_set or ok1 or ok2
+    if not lift_logged and lift_w >= 1.0 then
+        lift_logged = true
+        vise.log(string.format("reaper_vi_audio: cloud layer %.0f-%.0f m lifted to %.0f-%.0f m", gb, gt, base, top))
+    end
+end
+
 local active_ids: { number } = {}
 local listener_pos: { number }? = nil
 local fail_logs = 0
@@ -188,6 +241,20 @@ vise.events.on("reaper_vi:audio", function(payload: any)
         end
         return
     end
+    if payload.cmd == "cloud_lift" then
+        local above = tonumber(payload.above_m) or 0.0
+        if above > 0.0 then
+            if above ~= lift_last then
+                lift_logged = false
+            end
+            lift_last = above
+            lift_above = above
+        else
+            lift_above = 0.0
+        end
+        vise.log(string.format("reaper_vi_audio: cloud lift %s", if above > 0.0 then string.format("to above %.0f m", above) else "released"))
+        return
+    end
     if payload.cmd == "stop_all" then
         stop_all()
         return
@@ -244,11 +311,13 @@ vise.on_tick(function(dt: number)
         update_listener()
     end
     fog_tick(dt)
+    lift_tick(dt)
 end)
 
 vise.on_unload(function(_reason: string)
     stop_all()
     fog_clear()
+    lift_clear()
 end)
 
 vise.log("reaper_vi_audio: spatial XAudio2 bridge ready")

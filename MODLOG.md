@@ -1393,3 +1393,70 @@
     - the 2 km beam reach and frame time
   - Decide whether canon size (2 km) becomes the repo's default, or the mod goes back to 640/960 m. The 640/960 props are in `backup\pre-canon-20261222\`, but they predate the arm ports, so rebuild them.
   - Possible later feature (the user's idea, not started): random Reaper invasions.
+
+## 2026-12-23 — Canon size is the default; storm visibility tested in game; clouds lifted above the Reapers; weather yields to trainers
+- **User:**
+  - "Full size will be considered the default for the time being. In the meantime you can do some autonomous testing for visibility during the storm."
+  - Mid-test: "Make sure to update vise before doing anything else" (done first: VISE 0.9.7 → 0.9.8, logged in `G:\Game Modding\src\MODLOG.md`).
+  - Mid-test: "If I override it with kerosene or another trainer I don't want it flipping right back to where it was".
+- **Canon size is the repo default:**
+  - `setup_reaper.py` `--height` and `--harbinger-height` now default to 2,000 m (they were 640 and 960).
+  - `src/parts_gen.rs`, `src/parts_har.rs`, `reaper_rig_meta.json` and `src/reaper_anims.bin` were copied from the 2 km build (scratch `canon\ReaperVI\`, which is now superseded). The 640/960 copies are in `backup\pre-canon-default-20261223\`.
+  - README: a 2 km Sovereign and Harbinger. Sovereign has 107 entities and 75 add-on models; Harbinger has 124 and 75. Smaller builds still work, e.g. `--height 640 --harbinger-height 960`.
+  - The repo build is now the 2 km build: 820,224 B before this entry's changes.
+- **The test setup:**
+  - Run unattended through `vodka-launcher.exe` (PLAY) → Enter on the account screen (scan-code `hold 0x0D 150`) → W → F8.
+  - Shots were DevBridge screenshots through a scripted camera (scratch `st\eyecam.py`). It sits at the player's position, 0.8 m up or 45 m up (rooftop height, because the player stood beside a building), and is aimed at `reaper_sov_hull`.
+  - The player was at about (−136, −38), and Sovereign landed 0.9–1.1 km away.
+- **What hid the Reaper:**
+  - The live timecycle values (`VISE::_GET_TIMECYCLE_VAR`) showed the volumetric cloud layer at `local_atmosphere_cloud_height` 200 m to `local_atmosphere_cloud_height_top` 1,500 m.
+  - The timecycle files give the same 200/1,500 m in `W_CLOUDSCAPE_CLEAR`, `W_CLOUDSCAPE_MIXED_HEAVY`, `W_SUNNY` and `W_THUNDERSTORM` alike. Some files have a second set at 400–500 / 1,040–2,500 m.
+  - A 2 km Sovereign's hull stands about 440 m up, so its body was inside the cloud and only the legs showed (scratch `st\e1.png`). The rain fog hold doesn't touch this.
+- **A/B on the landed Reaper** (scratch `st\sheetB.jpg`): with overrides of 2,300 / 3,800 m set live, the whole Reaper showed under a still-overcast sky. Clearing them put the body back in the cloud.
+- **Fix, the cloud lift:**
+  - **Script (`scripts/reaper_vi_audio.luau`):** new `cloud_lift` event (`above_m`; 0 releases).
+    - Each tick it raises the base to max(game base, `above_m`) and the top to max(game top, base + max(game thickness, 500 m)).
+    - It eases in over 6 s, and back over 20 s after the release.
+    - It logs `cloud layer A-B m lifted to C-D m` and `cloud layer given back to the game`. `on_unload` clears it.
+    - Pre-change copy: `backup\pre-cloudlift-20261223\reaper_vi_audio.luau`.
+  - **`src/reaper.rs` `on_tick`:** the tallest Reaper out (any phase but Inactive) is compared with `CLOUD_LIFT_FOR`. When it changes, the plugin sends `cloud_lift` with tallest + `cloud_lift_margin_m`, or 0 when none is out, and logs `cloud base kept above N m`. Because it works off the controllers' state, every spawn and despawn path is covered.
+  - **`src/config.rs`:** `cloud_lift` (true) and `cloud_lift_margin_m` (300, clamped 0–3,000).
+  - **Verified in game** (scratch `st\sheetC.jpg`, sent to the user): at 2,300–3,600 m the 2 km Sovereign is hidden only while it is above about 2.3 km. It drops out of the cloud deck and is in full view for the rest of the descent and on the ground, 1 km away, in the storm. After the despawn the script logged `cloud lift released`, then `cloud layer given back to the game` 20 s later.
+- **Weather yields to trainers (`src/weather.rs`):**
+  - The module notes the pair of weathers it set last and the pair before. While the storm is held, clearing or settling, it reads `GET_CURR_WEATHER_STATE` each tick.
+  - If the game shows a pair that is neither, something else changed the weather. ReaperVI then:
+    - stops holding and blending, and doesn't restore its earlier weather
+    - puts the freeze flag back to what it was before the storm
+    - logs `something else set the weather (...); ReaperVI leaves the weather to it`
+  - `release()` checks this first too.
+  - The comparison works because the game reports the same `am_*` name hashes that are set. The storm read back as `FA4D667F`; Kerosene logs `am_clear_cool 0x8063D721: game now 0x8063D721`.
+  - A first version read the weather back in the same frame after each set. It was replaced before testing, because the game may apply a change only on its next weather update.
+  - **Verified in game:**
+    - **Override:** 6 s into a spawn, `SET_CURR_WEATHER_STATE(am_clear, am_clear, 1, false)` was sent through the DevBridge, as a trainer would. The plugin had held `FA4D667F` without a false trigger. On the next tick it logged that something else set the weather (`99B2C992 -> 5C46EF51`) and stepped aside. At landing `release()` did nothing.
+    - **Undisturbed:** a storm cycle ran with no false trigger: storm in at 16:21:21, landed and clearing from 16:21:44, handed back at 16:23:47 (`99B2C992 -> 5C46EF51 at 0.10`), and unchanged 1 s later.
+- **A crash during the test, caused by my DevBridge eval, not the mod:**
+  - I called `MISC::GET_CURR_WEATHER_STATE` from Luau with the signature `->u32,u32,f32`, which passes no out-pointers. The native wrote to address 0: `vise.log` ends with `live native trampoline faulted ... writing 0x0000000000000000`, and the game closed at 16:13:18.
+  - The plugin's own call passes three pointers, and its weather check wasn't due until 16:13:49.
+  - Logs: `backup\pre-cloudlift-20261223\ReaperVI-test-crash.log` and `vise-test-crash.log`.
+  - **Rule:** from Luau eval, call only natives with in-only signatures.
+- **Builds:**
+  - 0 warnings, tests 4/4 (+1 ignored), `validate-luau-scripts.py` OK.
+  - Installed: `ReaperVI.asi` 823,808 B, SHA-256 `2c86006d91cb0074…`, and `scripts\reaper_vi_audio.luau` `77d217689b0e0886…`.
+  - Backup: `backup\pre-cloudlift-20261223\` (asi `e3e5ca9f…`, the old script, logs).
+- **Not committed or pushed** (not asked).
+- **Pending (next session):**
+  - A user check of the look: the lifted cloud deck makes the sky under the storm lighter than before.
+  - The user may want a short fade-out of the lightning or rain when a trainer takes over.
+  - Destroyer checks in game.
+  - VODKA 0.9.1 is available (the launcher offers it); not installed.
+
+## 2026-12-23 — v0.7.0 pushed and zipped (Claude Code)
+- **User:** "yes, push it and make me a zip".
+- **Version:** `Cargo.toml` 0.6.0 → 0.7.0. `setup_reaper.py` `USER_AGENT` 0.6 → 0.7. v0.7.0 carries the entry above: canon size by default, the cloud lift, and the weather yielding to trainers.
+- **Build:** 0 warnings, tests 4/4 (+1 ignored). `reaper_vi.dll` 823,808 B, SHA-256 `b41991420d5fceef…`. Only the version label differs from the tested `2c86006d…`.
+- **Installed** (game closed): the v0.7.0 asi. Backup: `backup\pre-v0.7.0-20261223\ReaperVI.asi` (`2c86006d…`). The installed script matches the repo's.
+- **Asset check:** every `reaper_*` name in the repo's tables (now 2 km) is installed, and nothing else is: 213 stems, each with a `.zdr` and a `.ztyp`.
+- **Zip:** `G:\Game Modding\ReaperVI-v0.7.0-installed.zip`, 72,614,467 B, 467 entries, SHA-256 `d3777a83879b247d…`, CRC test clean.
+  - Contents: the asi, the 426 props, 16 `.dgtex`, the audio script, 22 wavs and `README_INSTALL.txt`.
+  - It is a personal copy that contains ME3-derived assets, so it must not be shared.
+- **Git:** committed to `main` and pushed to `origin`.
