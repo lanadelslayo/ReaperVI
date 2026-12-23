@@ -33,3 +33,6 @@ Thumbs.db
 
 # Local install snapshots (copies of built .asi, props, logs; never commit)
 backup/
+
+# The setup app build output (published as a release asset, not committed)
+*.exe

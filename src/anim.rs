@@ -1,4 +1,8 @@
-//! Embedded Mass Effect 3 BioWare animation players, one bank per skeleton.
+//! Mass Effect 3 BioWare animation players, one bank per skeleton.
+//!
+//! The banks are BioWare's animation data, baked by `tools/build_reaper_props.py` from the player's
+//! own copy of ME3 LE. They are read at load time from `plugins/ReaperVI_assets/` (`load_banks`),
+//! not compiled in, so a prebuilt `ReaperVI.asi` carries no ME3 content (2026-12-23).
 //!
 //! - Sovereign (`reaper_anims.bin`, RVI2): `SOV_Idle` (6.67 s), `SOV_Walk` (47.1 s, 10 exact
 //!   foot-plant stomp events, per-frame zero-slip planted-foot velocity) and the custom
@@ -17,8 +21,29 @@ pub const POSE_SLOTS: usize = 40;
 /// Zero-slip SOV_Walk speed at 320 m.
 pub const BIOWARE_BASE_WALK_SPEED_320: f32 = 1.70;
 
-static RAW_SOV: &[u8] = include_bytes!("reaper_anims.bin");
-static RAW_DES: &[u8] = include_bytes!("reaper_des_anims.bin");
+pub const SOV_BANK_FILE: &str = "reaper_anims.bin";
+pub const DES_BANK_FILE: &str = "reaper_des_anims.bin";
+static RAW_SOV: OnceLock<Vec<u8>> = OnceLock::new();
+static RAW_DES: OnceLock<Vec<u8>> = OnceLock::new();
+
+/// A bank file that is there and starts like one (`RVI2`..`RVI5`, at least 28 bytes).
+fn read_bank(path: &std::path::Path) -> Option<Vec<u8>> {
+    let b = std::fs::read(path).ok()?;
+    (b.len() >= 28 && &b[0..3] == b"RVI" && (b'2'..=b'5').contains(&b[3])).then_some(b)
+}
+
+/// Reads both banks from `assets_dir` (once). Returns which ones are usable.
+pub fn load_banks(assets_dir: &std::path::Path) -> (bool, bool) {
+    let sov = RAW_SOV.get_or_init(|| read_bank(&assets_dir.join(SOV_BANK_FILE)).unwrap_or_default());
+    let des = RAW_DES.get_or_init(|| read_bank(&assets_dir.join(DES_BANK_FILE)).unwrap_or_default());
+    (!sov.is_empty(), !des.is_empty())
+}
+
+/// Whether the bank `bank` (`sovereign` or `destroyer`) was loaded, so a Reaper using it can spawn.
+pub fn bank_ready(bank: fn() -> &'static AnimBank) -> bool {
+    let raw = if std::ptr::fn_addr_eq(bank, destroyer as fn() -> &'static AnimBank) { &RAW_DES } else { &RAW_SOV };
+    raw.get().is_some_and(|b| !b.is_empty())
+}
 
 /// Leg chain descriptor for 3D per-foot 2-bone IK (offsets at 320 m):
 /// `(up_part_idx, mid_or_lo_idx, optional_ankle_idx, foot_bottom_local_offset)`.
@@ -135,12 +160,12 @@ const SOV_LEG_CHAINS: [LegChain; 5] = [
 
 /// Sovereign's bank (Harbinger plays it too).
 pub fn sovereign() -> &'static AnimBank {
-    SOV.get_or_init(|| parse(RAW_SOV, crate::parts_gen::MODEL.height_m / 320.0))
+    SOV.get_or_init(|| parse(RAW_SOV.get().map(Vec::as_slice).unwrap_or_default(), crate::parts_gen::MODEL.height_m / 320.0))
 }
 
 /// The Destroyer's bank.
 pub fn destroyer() -> &'static AnimBank {
-    DES.get_or_init(|| parse(RAW_DES, 0.0))
+    DES.get_or_init(|| parse(RAW_DES.get().map(Vec::as_slice).unwrap_or_default(), 0.0))
 }
 
 /// Reads an RVI2 bank (baked at `scale`, Sovereign's chains), an RVI3 bank (its height, leg
@@ -615,6 +640,13 @@ impl AnimBank {
 mod tests {
     use super::*;
 
+    /// The banks the builder wrote to `src/` (they are git-ignored, so a fresh clone runs the
+    /// setup first).
+    fn test_bank(name: &str) -> Vec<u8> {
+        std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(name))
+            .unwrap_or_else(|_| panic!("src/{name} missing: run setup_reaper.py first"))
+    }
+
     fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
         ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
     }
@@ -622,7 +654,7 @@ mod tests {
     #[test]
     #[ignore]
     fn print_leg_reach() {
-        for (name, raw, s) in [("sov", RAW_SOV, 2.0f32), ("des", RAW_DES, 0.5)] {
+        for (name, raw, s) in [("sov", &test_bank(SOV_BANK_FILE), 2.0f32), ("des", &test_bank(DES_BANK_FILE), 0.5)] {
             let b = parse(raw, if name == "sov" { 2.0 } else { 0.0 });
             let (p, _) = b.sample_walk(0.0, s);
             for (k, &(up, lo, ank, tip)) in b.chains.iter().enumerate() {
@@ -637,14 +669,14 @@ mod tests {
 
     #[test]
     fn sovereign_bank_unchanged() {
-        let b = parse(RAW_SOV, 2.0);
+        let b = parse(&test_bank(SOV_BANK_FILE), 2.0);
         assert!(b.head_kids.is_empty() && b.plates.is_empty() && b.open.is_empty() && b.fire.is_empty());
         assert!(b.idle.iter().all(|p| p[14..].iter().all(|t| t.quat == [0.0, 0.0, 0.0, 1.0])));
     }
 
     #[test]
     fn destroyer_plates_open_from_the_idle_shape() {
-        let b = parse(RAW_DES, 0.0);
+        let b = parse(&test_bank(DES_BANK_FILE), 0.0);
         assert_eq!((b.head_kids.len(), b.plates.len(), b.open.len()), (24, 8, 11));
         let s = 0.5;
         let idle = b.sample_idle(0.0, s);
@@ -668,7 +700,7 @@ mod tests {
 
     #[test]
     fn destroyer_unfolds_into_its_idle() {
-        let b = parse(RAW_DES, 0.0);
+        let b = parse(&test_bank(DES_BANK_FILE), 0.0);
         assert!(!b.unfold.is_empty() && sovereign_has_no_unfold());
         let s = 0.5;
         let idle = b.sample_idle(0.0, s);
@@ -691,7 +723,7 @@ mod tests {
 
     #[test]
     fn destroyer_unfold_rides_the_live_idle() {
-        let b = parse(RAW_DES, 0.0);
+        let b = parse(&test_bank(DES_BANK_FILE), 0.0);
         let s = 0.5;
         let idle0 = b.sample_idle(0.0, s);
         let live = b.sample_idle(1.7, s); // the body has bobbed away from frame 0 here
@@ -713,6 +745,6 @@ mod tests {
     }
 
     fn sovereign_has_no_unfold() -> bool {
-        parse(RAW_SOV, 2.0).unfold.is_empty()
+        parse(&test_bank(SOV_BANK_FILE), 2.0).unfold.is_empty()
     }
 }
