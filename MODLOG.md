@@ -1509,3 +1509,18 @@
 - **Pending:**
   - Publishing the GitHub release: `gh` isn't installed, and the GitHub MCP server fails to connect.
   - The look of the lifted cloud deck; Destroyer polish; VODKA 0.9.1 (not installed).
+
+## 2026-12-23 — v0.8.0 published on GitHub; full local zip (Claude Code)
+- **User:** "For my local zips, always include everything please", then "As for the rest, install what you need", then "Ok signed in". This preference is saved in memory as `local-zips-include-everything`.
+- **Full local zip (personal copy, must not be shared):** `G:\Game Modding\ReaperVI-v0.8.0-installed.zip`, 73,120,355 B, 509 entries, SHA-256 `063b94403cb560ce…`, CRC clean.
+  - The drop-in tree from the live install: `plugins\ReaperVI.asi`, `plugins\ReaperVI_assets\` (426 props + 2 animation banks), `mods\textures\reaper_vi\` (16 `.dgtex`), `scripts\reaper_vi_audio.luau` and 22 wavs.
+  - `Setup\`: the 40-file release folder (app, script, source).
+  - `README_INSTALL.txt` describes both ways to install and marks the zip personal-only.
+- **GitHub CLI:** `winget install --id GitHub.cli` installed gh 2.108.0 to `C:\Program Files\GitHub CLI\gh.exe`. The winget source and package agreements were accepted as part of that install. The user signed it in themselves (`gh auth login --web`, account lanadelslayo).
+- **Release:** https://github.com/lanadelslayo/ReaperVI/releases/tag/v0.8.0, tag `v0.8.0` on `8c95de58b0e3e8cecd1db5922c027b8fc906f53e`, published as Latest. The repo is public.
+  - Assets; GitHub's digests match the local files:
+    - `ReaperVI-v0.8.0.zip` 505,146 B `09e88185…`
+    - `ReaperVI.asi` 437,760 B `48b4677b…`
+    - `ReaperVI-Setup.exe` 54,784 B `73fa3004…`
+  - **No ME3 or GTA VI content:** the zip was scanned for asset extensions before upload, and the asi carries no animation banks.
+  - The first `gh release create` failed with `422 target_commitish is invalid` because I passed a short SHA. The full SHA worked.
