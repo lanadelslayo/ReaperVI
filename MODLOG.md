@@ -1460,3 +1460,52 @@
   - Contents: the asi, the 426 props, 16 `.dgtex`, the audio script, 22 wavs and `README_INSTALL.txt`.
   - It is a personal copy that contains ME3-derived assets, so it must not be shared.
 - **Git:** committed to `main` and pushed to `origin`.
+
+## 2026-12-23 — v0.8.0: a code-only release with a Windows setup app (Claude Code)
+- **User:** "Go ahead with the asi and the script. If possible though make it an actual windows application so it's more user friendly." This came after they asked whether the full mod could be published, and I declined because it would redistribute EA/BioWare and Rockstar content. The release therefore ships only our own code and the prebuilt plugin. Every ME3-derived file is still built on the player's PC from their own copy.
+- **Animation banks moved out of the plugin** (`src/anim.rs`):
+  - **Cause:** `RAW_SOV`/`RAW_DES` were `include_bytes!` of `src/reaper_anims.bin` and `src/reaper_des_anims.bin`. These are BioWare animation data baked from ME3, so a prebuilt `.asi` would have redistributed them.
+  - **Fix:** they are now `OnceLock<Vec<u8>>`. The new `anim::load_banks(<plugin dir>\ReaperVI_assets)` fills them once at load (called from `lib.rs` after `config::load_or_create`). `read_bank` accepts a file only if it is at least 28 B and starts `RVI2`..`RVI5`.
+  - A missing bank logs `animation banks missing from ...: <files>. Run the ReaperVI setup...`.
+  - `ReaperController::start_spawn` (`src/reaper.rs`) checks `anim::bank_ready(class.anims)` and logs `reaper: can't spawn <tag>: its animation bank isn't in plugins\ReaperVI_assets` instead of spawning. `bank_ready` tells the two banks apart with `std::ptr::fn_addr_eq`; a plain `fn as usize` compare had raised the `function_casts_as_integer` warning.
+  - Tests read the banks from `src/` through `test_bank()` and fail with a clear message if the setup hasn't been run.
+  - **Result:** `reaper_vi.dll` went from 823,808 B to 437,760 B (SHA-256 `48b4677b65f9df9f…`). The 386 KB difference is the two banks (213,396 B + 177,240 B). The dll holds no `RVI5` bank header and no BioWare sequence names beyond the one code constant.
+- **`setup_reaper.py`:**
+  - It installs both banks into `plugins\ReaperVI_assets\` (`ANIM_BANKS`). The install check counts them. Uninstall already removed the whole folder.
+  - **Prebuilt mode:** if `ReaperVI.asi` sits beside the script (`PREBUILT_ASI`, a release) and the sizes equal `DEFAULT_HEIGHTS` (2000, 2000, 160), step 6 uses it and needs no Rust.
+    - It hashes `src/parts_{gen,har,des}.rs` before step 5 and after it, and warns if the player's ME3 files gave different part tables than the shipped plugin was compiled with.
+    - Custom sizes without cargo stop with a clear error.
+    - `--build-from-source` forces the cargo build.
+  - **`--detect`** prints the detected ME3 / GTA VI / vodka folders, their validity, `prebuilt_asi`, `cargo`, the Python version and the default sizes as one JSON line. The app uses it.
+  - `USER_AGENT` 0.7 → 0.8.
+- **The app** (`app/ReaperVISetup.cs`, `app/build_app.cmd`, `app/app.manifest`, `app/reaper_setup.ico`), output `ReaperVI Setup.exe` (54,784 B, SHA-256 `73fa300469a6ada0…`), git-ignored as `*.exe`:
+  - It is WinForms, C# 5, compiled by `build_app.cmd` with `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`, the compiler that ships with Windows. It needs no SDK and no runtime install.
+  - It finds Python 3.10+ (`py -3`, then `python`) and links to python.org if neither is there. It fills the three folders from `--detect`. Each folder has *Browse...* and a green Found / red Not valid check, using the script's own rules.
+  - Options: canon sizes or custom sizes (custom needs cargo), and the sounds on or off.
+  - Install / Uninstall run `setup_reaper.py --non-interactive` with `-u`. The output streams into a log box. The `[n/7]` banners drive the progress bar and the step label (`UseMnemonic = false`, so `&` shows).
+  - It refuses to run while `vodka` or `game_scarlett_master` is running. It asks before uninstalling or stopping a run. A failure shows the script's last `ERROR:` line.
+  - **DPI:** the first build overflowed at the user's 175 % scaling, because fonts scaled and fixed sizes didn't. Fixed sizes now go through `S(px)` = px × `DpiX/96`, the manifest is PerMonitorV2, and `AutoScaleMode` is None.
+  - The icon is my own drawing (a red eye over four legs on a dark tile), made with Pillow. Nothing in it comes from ME3.
+- **Verification:**
+  - Build: 0 warnings, tests 4/4 (+1 ignored).
+  - **The app, end to end:**
+    - I backed up the live install to `backup\pre-v0.8.0-app-20261223\` (467 files, 216 MB; asi `b41991420d5fceef…`).
+    - I ran the app from a staged release folder (repo files + prebuilt asi + exe) in the scratchpad, with `.tools` as a junction to `G:\Game Modding\_tools`, so nothing was downloaded.
+    - It detected all three folders and Python 3.13.5, and installed in about 111 s: "Using the prebuilt ReaperVI.asi (437,760 B); no Rust needed". It gave no part-table warning. The tables, both banks and the metas were byte-identical to the repo's.
+    - Install check: props 426/426, textures 16/16, audio_bridge OK, wavs 22/22. The installed asi equals the build (`48b4677b…`).
+    - The junction and the `.work` extraction were removed afterwards; `_tools` is intact.
+  - **In game:**
+    - `ReaperVI v0.8.0 loaded`, with no missing-bank warning.
+    - F8: Sovereign landed, stood on roofs, hunted and fired both projectors (17:05:28–31).
+    - F1: the Destroyer landed, released the weather and walked over roofs (17:06:46 on). The HUD showed Sovereign hunting and the Destroyer on patrol.
+    - No `can't spawn` lines. The game (PID 20300) and the launcher (18524), both started by me, were closed afterwards.
+  - **My mistake:** I sent W and F8 in the same command that read `idle -> 44.9`, instead of checking idle first. Before F1 I checked again and waited until idle passed 60 s (74.6 s).
+- **Stale metas fixed:** the committed `reaper_rig_meta.json` and `reaper_har_meta.json` still said 640 m and 960 m from before the canon default. These are builder output that the plugin doesn't read. I regenerated them with a `--skip-build --skip-install --skip-audio` run, with tools from `_tools` and the work dir in the scratchpad (deleted afterwards). Both are now 2,000 m. The part tables came out byte-identical.
+- **README:** a new "Easiest: the setup app" section. Python is the only requirement for the release; Rust is only for source builds or custom sizes. The new flags, and the banks under `ReaperVI_assets`, are documented.
+- **Release zip (code only, shareable):** `G:\Game Modding\ReaperVI-v0.8.0.zip`, 505,146 B, 40 entries, SHA-256 `09e88185c4811ddd…`, CRC clean.
+  - Contents: the repo's tracked files, `app/`, `ReaperVI.asi` (`48b4677b…`) and `ReaperVI Setup.exe` (`73fa3004…`). The MODLOG is left out.
+  - Checked: no `.bin`/`.zdr`/`.ztyp`/`.dgtex`/`.wav`/`.psk`/`.psa`/`.png`/`.pcc`/`.dds`/`#` files.
+- **Version:** `Cargo.toml` 0.7.0 → 0.8.0.
+- **Pending:**
+  - Publishing the GitHub release: `gh` isn't installed, and the GitHub MCP server fails to connect.
+  - The look of the lifted cloud deck; Destroyer polish; VODKA 0.9.1 (not installed).

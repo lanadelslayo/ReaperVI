@@ -95,6 +95,19 @@ pub unsafe extern "C" fn vise_plugin_init(
     log::init(&dir);
     maptypes::set_plugin_dir(&dir);
     let cfg = config::load_or_create(&dir);
+    let (sov_bank, des_bank) = anim::load_banks(&dir.join("ReaperVI_assets"));
+    let missing: Vec<&str> = [(sov_bank, anim::SOV_BANK_FILE), (des_bank, anim::DES_BANK_FILE)]
+        .iter()
+        .filter(|(ok, _)| !ok)
+        .map(|(_, f)| *f)
+        .collect();
+    if !missing.is_empty() {
+        log::warn(&format!(
+            "animation banks missing from {}: {}. Run the ReaperVI setup to build them from your ME3 LE files.",
+            dir.join("ReaperVI_assets").display(),
+            missing.join(", ")
+        ));
+    }
     let host_ptr = HostPtr(host);
 
     log::info(&format!(

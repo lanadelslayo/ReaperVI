@@ -45,10 +45,24 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
 ## Requirements
 - An owned PC copy of **GTA VI (`1.0.2.1`)** with **VISE `v0.9.0+`**, with `vise-textures.asi` and `vise-luau.asi` enabled.
 - An owned PC copy of **Mass Effect Legendary Edition** (ME3).
-- **Python 3.10+.**
-- **Rust** (`msvc` toolchain) plus the **Visual Studio C++ Build Tools**, to compile `ReaperVI.asi`.
+- **Python 3.10+** ([python.org](https://www.python.org/downloads/windows/); tick *Add python.exe to PATH*).
+- Only to build from source or use custom sizes: **Rust** (`msvc` toolchain) plus the **Visual Studio C++ Build Tools**.
 
-## Quick start (all-in-one setup)
+## Easiest: the setup app (release download)
+Each [release](https://github.com/lanadelslayo/ReaperVI/releases) has a zip with a prebuilt `ReaperVI.asi`, the setup script and **`ReaperVI Setup.exe`**, a small Windows app. You don't need Rust.
+
+1. Close GTA VI. Extract the zip anywhere.
+2. Run `ReaperVI Setup.exe`. It finds Python, Mass Effect 3 LE, GTA VI and your VISE runner folder (`vodka-win64`). Use *Browse* for any it misses.
+3. Press **Install**. The window shows each step and the log. The first run takes a few minutes.
+4. Start GTA VI with VISE. Press `F8` for Sovereign, `F3` for Harbinger or `F1` for the Destroyer.
+
+*Uninstall* in the same window removes every ReaperVI file.
+
+The prebuilt plugin contains code only. Everything that comes from Mass Effect 3 (models, textures, animations, sounds) is built on your PC from your own copy. That includes the two animation banks the plugin reads from `plugins/ReaperVI_assets/` at load time. The prebuilt plugin is compiled for the canon sizes. To use custom sizes, pick *Custom sizes* in the app, which rebuilds the plugin with Rust.
+
+The app is built from [`app/ReaperVISetup.cs`](app/ReaperVISetup.cs) by [`app/build_app.cmd`](app/build_app.cmd). That script uses the C# compiler that ships with Windows' .NET Framework 4.x, so nothing else needs installing.
+
+## Quick start (all-in-one setup script)
 Close GTA VI first: the plugin and its files are locked while the game runs. Then double-click [`setup_reaper.cmd`](setup_reaper.cmd), or run:
 
 ```powershell
@@ -67,8 +81,8 @@ It does the whole job, start to finish:
    - 111 `.zdr` + 111 `.ztyp` props (Sovereign 23 of each, Harbinger 25, Destroyer 63)
    - 16 `.dgtex` textures
    - `src/reaper_anims.bin`, `src/reaper_des_anims.bin`, `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs`
-6. Compiles `ReaperVI.asi`.
-7. Installs into `vodka-win64`, sets up the `vise-textures` pool junction, and checks the result.
+6. Compiles `ReaperVI.asi`. If a prebuilt `ReaperVI.asi` sits beside the script (a release) and the sizes are the defaults, it uses that instead and needs no Rust.
+7. Installs into `vodka-win64`, including the animation banks in `plugins/ReaperVI_assets/`. Sets up the `vise-textures` pool junction and checks the result.
 
 Pass the paths yourself if they aren't detected. Add `--dry-run` to preview without changing anything:
 
@@ -93,6 +107,8 @@ Other flags:
 | `--tools-dir`, `--work-dir` | Where tools and intermediate files go |
 | `--force` | Re-downloads and re-extracts |
 | `--non-interactive` | Fails instead of asking for paths |
+| `--build-from-source` | Compiles `ReaperVI.asi` even when a prebuilt one is beside the script |
+| `--detect` | Prints the detected folders as JSON and exits (the setup app uses it) |
 
 ## Manual build
 1. **Extract Sovereign from ME3 LE** with `umodel_64.exe -export -game=massl -png -psk BioD_Cat002_080Reapers.pcc`. You need `SovereignA_MDL.psk`, `BioAnimSetData_0.psa` and `SovereignA_{Body,Legs}_{Diff,Norm,Spec}.png`. For Harbinger, add `BioD_End001_900Facility.pcc HarbingerA_MDL SkeletalMesh`, which gives `HarbingerA_MDL.psk`.
@@ -113,14 +129,14 @@ Other flags:
    ```
    Run it again with `--class harbinger --psk <HarbingerA_MDL.psk> --height 2000` and the same output folders, then with `--class destroyer --height 160 --destroyer-dir <umodel output folder>` (it reads `BioD_Gth002_999Reaper\SkeletalMesh3\RPR_BOS_*_NKDa_MDL.psk`, `...\Texture2D\RPR_BOS_*` and `BioD_Kro002_875Reaper\AnimSet\BioAnimSetData_5.psa` there).
 
-   This step also writes `src/parts_gen.rs`, `src/parts_har.rs`, `src/parts_des.rs`, `src/reaper_anims.bin` and `src/reaper_des_anims.bin`, which the plugin compiles against. Rebuild the plugin after it.
+   This step also writes `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs`, which the plugin compiles against (rebuild the plugin after it). It also writes `src/reaper_anims.bin` and `src/reaper_des_anims.bin`, the animation banks the plugin reads at load time.
 5. **Build `ReaperVI.asi`** (use a Visual Studio x64 Developer Prompt if linking fails):
    ```powershell
    cargo build --release --offline
    ```
 6. **Install into `vodka-win64`:**
    - `target/release/reaper_vi.dll` goes to `plugins/ReaperVI.asi`.
-   - The `.zdr`/`.ztyp` files go to `plugins/ReaperVI_assets/`.
+   - The `.zdr`/`.ztyp` files go to `plugins/ReaperVI_assets/`, and so do `src/reaper_anims.bin` and `src/reaper_des_anims.bin`.
    - The `.dgtex` files go to `mods/textures/reaper_vi/`.
    - `scripts/reaper_vi_audio.luau` goes to `scripts/`, and the 22 `.wav` clips to `scripts/reaper_vi_audio/`.
 
@@ -153,7 +169,7 @@ Logs go to `plugins/ReaperVI.log` and `vise.log`. The full development history, 
 python setup_reaper.py --uninstall
 ```
 It removes:
-- `plugins/ReaperVI.asi`, `ReaperVI.ini`, `ReaperVI.log` and `ReaperVI_assets/`
+- `plugins/ReaperVI.asi`, `ReaperVI.ini`, `ReaperVI.log` and `ReaperVI_assets/` (props and animation banks)
 - `mods/textures/reaper_vi/`
 - `scripts/reaper_vi_audio.luau` and `scripts/reaper_vi_audio/`
 

@@ -17,7 +17,8 @@ repository ships no game files:
      body part, plus a projector core and a beam. Also writes 16 runtime .dgtex textures,
      src/reaper_anims.bin and src/reaper_des_anims.bin, and src/parts_gen.rs, src/parts_har.rs
      and src/parts_des.rs (the part tables the plugin is compiled against).
-  7. Builds plugins/ReaperVI.asi via Cargo + MSVC (if Rust & VS Build Tools are installed).
+  7. Builds plugins/ReaperVI.asi via Cargo + MSVC (if Rust & VS Build Tools are installed), or uses
+     the prebuilt ReaperVI.asi that ships beside this script in a release (canon sizes only).
   8. Installs everything into your VISE runner folder (vodka-win64) with zero base-game overrides.
 
 Usage:
@@ -43,7 +44,7 @@ import urllib.request
 import zipfile
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent
-USER_AGENT = "ReaperVI-Setup/0.7 (+https://github.com/lanadelslayo/ReaperVI)"
+USER_AGENT = "ReaperVI-Setup/0.8 (+https://github.com/lanadelslayo/ReaperVI)"
 
 FALLBACK_OPENRAGE_URL = (
     "https://github.com/Two-Play/openRAGE/releases/download/v0.9.0/openrage-v0.9.0-windows-x86_64.zip"
@@ -738,6 +739,23 @@ def find_vcvars64() -> pathlib.Path | None:
     return None
 
 
+# A release ships ReaperVI.asi (code only, no game content) beside this script. Its part tables are the
+# canon-size ones, so it is used only when the sizes are the defaults.
+PREBUILT_ASI = REPO_ROOT / "ReaperVI.asi"
+DEFAULT_HEIGHTS = (2000.0, 2000.0, 160.0)  # Sovereign, Harbinger, the Destroyer (canon sizes)
+PART_TABLES = ("parts_gen.rs", "parts_har.rs", "parts_des.rs")
+ANIM_BANKS = ("reaper_anims.bin", "reaper_des_anims.bin")
+
+
+def part_tables_digest() -> dict[str, str]:
+    import hashlib
+    out = {}
+    for name in PART_TABLES:
+        f = REPO_ROOT / "src" / name
+        out[name] = hashlib.sha256(f.read_bytes().replace(b"\r\n", b"\n")).hexdigest() if f.is_file() else ""
+    return out
+
+
 def build_reaper_plugin() -> pathlib.Path | None:
     cargo = find_cargo()
     if not cargo:
@@ -862,6 +880,14 @@ def install_to_vodka(
     tex_dir.mkdir(parents=True, exist_ok=True)
     scripts_dir.mkdir(parents=True, exist_ok=True)
 
+    # The ME3 animation banks the plugin reads at load time
+    for name in ANIM_BANKS:
+        src = REPO_ROOT / "src" / name
+        if not src.is_file():
+            fail(f"{src} was not built. Re-run the setup.")
+        shutil.copy2(src, assets_dir / name)
+    print(f"  Installed {len(ANIM_BANKS)} animation banks -> {assets_dir}")
+
     if built_dll and built_dll.is_file():
         dst_asi = plugins_dir / "ReaperVI.asi"
         try:
@@ -912,7 +938,7 @@ def install_to_vodka(
     ensure_vise_textures_junction(vodka_dir, gta6_dir)
 
     # Final post-install verification
-    asi_ok = safe_is_file(plugins_dir / "ReaperVI.asi")
+    asi_ok = safe_is_file(plugins_dir / "ReaperVI.asi") and all(safe_is_file(assets_dir / n) for n in ANIM_BANKS)
     luau_ok = safe_is_file(scripts_dir / "reaper_vi_audio.luau")
     print(
         f"  Install check: ReaperVI.asi={'OK' if asi_ok else 'MISSING'}, "
@@ -937,9 +963,9 @@ def main():
     ap.add_argument("--vodka-dir", help="Path to VISE runner folder e.g. vodka-win64 (auto-detected if omitted)")
     ap.add_argument("--tools-dir", default=str(REPO_ROOT / ".tools"), help="Directory where tools are downloaded/cached (default: .tools)")
     ap.add_argument("--work-dir", default=str(REPO_ROOT / ".work"), help="Directory for extracted intermediate assets (default: .work)")
-    ap.add_argument("--height", type=float, default=2000.0, help="Target Sovereign height in meters (default: 2000.0, its canon size)")
-    ap.add_argument("--harbinger-height", type=float, default=2000.0, help="Target Harbinger height in meters (default: 2000.0, its canon size)")
-    ap.add_argument("--destroyer-height", type=float, default=160.0, help="Target Destroyer height in meters (default: 160.0, its canon size)")
+    ap.add_argument("--height", type=float, default=DEFAULT_HEIGHTS[0], help="Target Sovereign height in meters (default: 2000.0, its canon size)")
+    ap.add_argument("--harbinger-height", type=float, default=DEFAULT_HEIGHTS[1], help="Target Harbinger height in meters (default: 2000.0, its canon size)")
+    ap.add_argument("--destroyer-height", type=float, default=DEFAULT_HEIGHTS[2], help="Target Destroyer height in meters (default: 160.0, its canon size)")
     ap.add_argument("--skip-audio", action="store_true", help="Skip extracting the ME3 Reaper audio clips (horns, stomp, beam, servos)")
     ap.add_argument("--skip-build", action="store_true", help="Skip compiling ReaperVI.asi with Cargo")
     ap.add_argument("--skip-install", action="store_true", help="Skip copying built assets/plugin into vodka-win64")
@@ -947,7 +973,26 @@ def main():
     ap.add_argument("--uninstall", action="store_true", help="Remove all ReaperVI files from the VISE runner folder and exit")
     ap.add_argument("--non-interactive", action="store_true", help="Fail instead of prompting if game folders cannot be auto-detected")
     ap.add_argument("--dry-run", action="store_true", help="Detect game/tool paths and print plan without modifying files")
+    ap.add_argument("--detect", action="store_true", help="Print the detected folders and build options as one JSON line and exit (used by the setup app)")
+    ap.add_argument("--build-from-source", action="store_true", help="Build ReaperVI.asi with Cargo even if a prebuilt ReaperVI.asi is beside this script")
     args = ap.parse_args()
+
+    if args.detect:
+        g = detect_gta6_dir(None)
+        v = detect_vodka_dir(g)
+        m = detect_me3_dir()
+        def entry(path, valid):
+            return {"path": str(path) if path else "", "valid": bool(path and valid(path))}
+        print(json.dumps({
+            "me3": entry(m, is_valid_me3_dir),
+            "gta6": entry(g, is_valid_gta6_dir),
+            "vodka": entry(v, is_valid_vodka_dir),
+            "prebuilt_asi": PREBUILT_ASI.is_file(),
+            "cargo": bool(find_cargo()),
+            "python": sys.version.split()[0],
+            "defaults": {"sovereign": DEFAULT_HEIGHTS[0], "harbinger": DEFAULT_HEIGHTS[1], "destroyer": DEFAULT_HEIGHTS[2]},
+        }))
+        return
 
     print("=== ReaperVI All-in-One Asset Extractor, Converter & Installer ===")
 
@@ -1030,6 +1075,7 @@ def main():
     banner(4, total_steps, "Extracting stock GTA VI prop donors with OpenRAGE")
     donor_dr, donor_typ, emissive_donor = extract_gta6_donor(openrage_exe, gta6_dir, work_dir / "donor", force=args.force)
 
+    tables_before = part_tables_digest()
     banner(5, total_steps, f"Converting Sovereign ({args.height:.0f} m), Harbinger ({args.harbinger_height:.0f} m) and the Destroyer ({args.destroyer_height:.0f} m) to RAGE9 props, .dgtex textures & animations")
     addon_dir, dgtex_out = convert_reaper_assets(
         vise_dir=vise_dir,
@@ -1051,8 +1097,20 @@ def main():
 
     banner(6, total_steps, "Building ReaperVI.asi (Rust release)")
     built_dll = None
+    default_sizes = (args.height, args.harbinger_height, args.destroyer_height) == DEFAULT_HEIGHTS
     if args.skip_build:
         print("  Skipped (--skip-build).")
+    elif PREBUILT_ASI.is_file() and not args.build_from_source and default_sizes:
+        built_dll = PREBUILT_ASI
+        print(f"  Using the prebuilt {PREBUILT_ASI.name} ({PREBUILT_ASI.stat().st_size:,} B); no Rust needed.")
+        changed = [n for n, h in part_tables_digest().items() if h != tables_before.get(n)]
+        if changed:
+            print(f"  WARNING: your ME3 files gave different part tables ({', '.join(changed)}) than the ones the")
+            print("           prebuilt plugin was compiled with. If the Reapers look wrong in game, install Rust and")
+            print("           re-run with --build-from-source.")
+    elif PREBUILT_ASI.is_file() and not default_sizes and not find_cargo():
+        fail("Custom sizes need ReaperVI.asi rebuilt from source: install Rust (https://rustup.rs) and the "
+             "Visual Studio C++ Build Tools, or keep the default (canon) sizes.")
     else:
         built_dll = build_reaper_plugin()
 

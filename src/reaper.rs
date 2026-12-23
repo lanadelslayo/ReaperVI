@@ -843,6 +843,14 @@ impl Controller {
 
     fn start_spawn(&mut self, ped_pos: [f32; 3], ped_hdg: f32, cfg: &Config, static_mode: bool) {
         self.despawn_now();
+        // The animation bank comes from the player's own ME3 files (`plugins/ReaperVI_assets/`)
+        if !anim::bank_ready(self.class.anims) {
+            log::warn(&format!(
+                "reaper: can't spawn {}: its animation bank isn't in plugins\\ReaperVI_assets (run the ReaperVI setup)",
+                self.class.tag
+            ));
+            return;
+        }
         // Straight ahead of the player, unless the other Reaper is standing there. 300 m out at 320 m
         // tall, but no further than `spawn_dist_max_m`, so a 2 km Reaper doesn't land 1.9 km off, lost
         // in its own storm (user, 2026-12-22); further out only if the other Reaper leaves no room.
