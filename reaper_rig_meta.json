@@ -205,12 +205,12 @@
     "reaper_sov_fc_clav": {
       "name": "reaper_sov_fc_clav",
       "mm3_64": "0x00BF76E7EC4CE738",
-      "verts": 2846,
-      "tris": 1822,
+      "verts": 1536,
+      "tris": 968,
       "lo": [
         -25.35,
         -18.38,
-        -42.48
+        -24.95
       ],
       "hi": [
         25.35,
@@ -224,6 +224,54 @@
         0.0,
         0.0,
         0.0
+      ]
+    },
+    "reaper_sov_proj_l": {
+      "name": "reaper_sov_proj_l",
+      "mm3_64": "0x270BCC0A28C01C04",
+      "verts": 660,
+      "tris": 427,
+      "lo": [
+        -6.79,
+        -7.12,
+        -23.36
+      ],
+      "hi": [
+        4.36,
+        5.2,
+        0.53
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "FrontClav",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        -11.487,
+        -8.226,
+        -19.126
+      ]
+    },
+    "reaper_sov_proj_r": {
+      "name": "reaper_sov_proj_r",
+      "mm3_64": "0x9B6D6B749F3EF594",
+      "verts": 660,
+      "tris": 427,
+      "lo": [
+        -4.36,
+        -7.12,
+        -23.36
+      ],
+      "hi": [
+        6.79,
+        5.2,
+        0.53
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "FrontClav",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        11.487,
+        -8.226,
+        -19.126
       ]
     },
     "reaper_sov_fc_up": {
@@ -551,16 +599,16 @@
       "emissive": true
     }
   },
-  "guns_on_fc_clav_m": {
-    "L": [
-      -21.188,
-      -6.876,
-      -22.436
+  "projectors_local_on_fc_clav_m": {
+    "left": [
+      -14.711,
+      -8.869,
+      -35.765
     ],
-    "R": [
-      21.188,
-      -6.876,
-      -22.436
+    "right": [
+      14.711,
+      -8.869,
+      -35.765
     ]
   },
   "beam_segment_length_m": 220.0

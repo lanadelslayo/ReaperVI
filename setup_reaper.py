@@ -12,8 +12,8 @@ repository ships no game files:
      Harbinger's laser and 7 growls.
   5. Extracts the stock GTA VI prop donors with OpenRAGE: Prop_Am_Camera_Action_01a.#dr and
      am_electronics.#typ (body parts), le_led_diode_02_red.#dr (self-lit beams and projector cores).
-  6. Converts everything into standalone RAGE9 .zdr/.ztyp props for Sovereign (--height, 640 m),
-     Harbinger (--harbinger-height, 960 m) and the Destroyer (--destroyer-height, 160 m): one per
+  6. Converts everything into standalone RAGE9 .zdr/.ztyp props for Sovereign (--height, 2,000 m),
+     Harbinger (--harbinger-height, 2,000 m) and the Destroyer (--destroyer-height, 160 m): one per
      body part, plus a projector core and a beam. Also writes 16 runtime .dgtex textures,
      src/reaper_anims.bin and src/reaper_des_anims.bin, and src/parts_gen.rs, src/parts_har.rs
      and src/parts_des.rs (the part tables the plugin is compiled against).
@@ -43,7 +43,7 @@ import urllib.request
 import zipfile
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent
-USER_AGENT = "ReaperVI-Setup/0.6 (+https://github.com/lanadelslayo/ReaperVI)"
+USER_AGENT = "ReaperVI-Setup/0.7 (+https://github.com/lanadelslayo/ReaperVI)"
 
 FALLBACK_OPENRAGE_URL = (
     "https://github.com/Two-Play/openRAGE/releases/download/v0.9.0/openrage-v0.9.0-windows-x86_64.zip"
@@ -937,8 +937,8 @@ def main():
     ap.add_argument("--vodka-dir", help="Path to VISE runner folder e.g. vodka-win64 (auto-detected if omitted)")
     ap.add_argument("--tools-dir", default=str(REPO_ROOT / ".tools"), help="Directory where tools are downloaded/cached (default: .tools)")
     ap.add_argument("--work-dir", default=str(REPO_ROOT / ".work"), help="Directory for extracted intermediate assets (default: .work)")
-    ap.add_argument("--height", type=float, default=640.0, help="Target Sovereign height in meters (default: 640.0)")
-    ap.add_argument("--harbinger-height", type=float, default=960.0, help="Target Harbinger height in meters (default: 960.0)")
+    ap.add_argument("--height", type=float, default=2000.0, help="Target Sovereign height in meters (default: 2000.0, its canon size)")
+    ap.add_argument("--harbinger-height", type=float, default=2000.0, help="Target Harbinger height in meters (default: 2000.0, its canon size)")
     ap.add_argument("--destroyer-height", type=float, default=160.0, help="Target Destroyer height in meters (default: 160.0, its canon size)")
     ap.add_argument("--skip-audio", action="store_true", help="Skip extracting the ME3 Reaper audio clips (horns, stomp, beam, servos)")
     ap.add_argument("--skip-build", action="store_true", help="Skip compiling ReaperVI.asi with Cargo")

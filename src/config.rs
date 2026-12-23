@@ -28,6 +28,11 @@ pub struct Config {
     /// Once every Reaper has landed, the storm clears over this many seconds before the weather is
     /// the game's again (the haze hold fades out with it). 0 hands it back at once.
     pub storm_clear_s: f32,
+    /// While a Reaper is out, the volumetric cloud layer (200-1,500 m in every weather) is raised to
+    /// start `cloud_lift_margin_m` above the tallest one, so a 2 km Reaper isn't standing in the cloud.
+    pub cloud_lift: bool,
+    /// How far above the tallest Reaper out the cloud base is kept (m).
+    pub cloud_lift_margin_m: f32,
     /// A Reaper spawned with its hotkey lands 300 m ahead at 320 m tall (scaled with its size), but
     /// no further than this (m). 0 for no limit.
     pub spawn_dist_max_m: f32,
@@ -66,6 +71,8 @@ impl Default for Config {
             storm_aerosol_max: 1.0,
             storm_clear_s: 120.0,
             spawn_dist_max_m: 1100.0,
+            cloud_lift: true,
+            cloud_lift_margin_m: 300.0,
             show_blip: true,
             show_hud: true,
             audio_volume: 1.0,
@@ -127,6 +134,8 @@ pub fn load_or_create(dir: &Path) -> Config {
                 "storm_rain_fog_keep" => if let Ok(n) = v.parse::<f32>() { cfg.storm_rain_fog_keep = n.clamp(0.0, 1.0); },
                 "storm_aerosol_max" => if let Ok(n) = v.parse::<f32>() { cfg.storm_aerosol_max = n.clamp(0.0, 10.0); },
                 "storm_clear_s" => if let Ok(n) = v.parse::<f32>() { cfg.storm_clear_s = n.clamp(0.0, 600.0); },
+                "cloud_lift" => cfg.cloud_lift = v.eq_ignore_ascii_case("true") || v == "1",
+                "cloud_lift_margin_m" => if let Ok(n) = v.parse::<f32>() { cfg.cloud_lift_margin_m = n.clamp(0.0, 3000.0); },
                 "spawn_dist_max_m" => if let Ok(n) = v.parse::<f32>() { cfg.spawn_dist_max_m = n.clamp(0.0, 5000.0); },
                 "show_blip" => cfg.show_blip = v.eq_ignore_ascii_case("true") || v == "1",
                 "show_hud" => cfg.show_hud = v.eq_ignore_ascii_case("true") || v == "1",
@@ -171,6 +180,8 @@ storm_rain_fog_keep = {:.2}\n\
 storm_aerosol_max = {:.2}\n\
 storm_clear_s = {:.0}\n\
 spawn_dist_max_m = {:.0}\n\
+cloud_lift = {}\n\
+cloud_lift_margin_m = {:.0}\n\
 show_blip = {}\n\
 show_hud = {}\n\
 audio_volume = {:.2}\n\
@@ -194,6 +205,8 @@ buildings = {}\n",
         c.storm_aerosol_max,
         c.storm_clear_s,
         c.spawn_dist_max_m,
+        c.cloud_lift,
+        c.cloud_lift_margin_m,
         c.show_blip,
         c.show_hud,
         c.audio_volume,

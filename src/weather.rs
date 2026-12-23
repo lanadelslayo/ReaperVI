@@ -7,6 +7,14 @@
 //! so the game's own weather carries on from where it was. Unfreezing straight away made the game
 //! jump back to its own weather in one frame (user, 2026-12-22: "it just snaps back to clear
 //! weather. The game should change from the storm at a natural pace").
+//!
+//! If anything else changes the weather while ReaperVI holds or clears its storm (Kerosene or another
+//! trainer), ReaperVI steps aside: it stops holding and blending, doesn't put the old weather back,
+//! and only undoes its own freeze (user, 2026-12-23: "If I override it with kerosene or another
+//! trainer I don't want it flipping right back to where it was"). It notices when the pair of
+//! weathers the game shows is neither the pair ReaperVI set last nor the one before (the game may
+//! take a tick to apply a change). The game reports the same `am_*` name hashes that are set:
+//! Kerosene logs `am_clear_cool 0x8063D721: game now 0x8063D721 -> 0x8063D721`.
 
 use std::sync::Mutex;
 
@@ -36,9 +44,42 @@ struct Storm {
     /// The weather before the storm: `(prev, next, interp)`. None if it couldn't be read.
     pre: Option<(u32, u32, f32)>,
     pre_frozen: bool,
+    /// The pair of weathers ReaperVI set last, and the pair before it.
+    set_now: Option<(u32, u32)>,
+    set_before: Option<(u32, u32)>,
 }
 
-static STATE: Mutex<Storm> = Mutex::new(Storm { phase: Phase::Off, pre: None, pre_frozen: false });
+static STATE: Mutex<Storm> =
+    Mutex::new(Storm { phase: Phase::Off, pre: None, pre_frozen: false, set_now: None, set_before: None });
+
+/// Sets the weather (frozen) and notes the pair set.
+fn set_noted(host: HostPtr, st: &mut Storm, prev: u32, next: u32, interp: f32) {
+    natives::set_weather_state(host, prev, next, interp, true);
+    if st.set_now != Some((prev, next)) {
+        st.set_before = st.set_now;
+        st.set_now = Some((prev, next));
+    }
+}
+
+/// Something other than ReaperVI changed the weather since its last change: let it have the weather.
+/// Returns true if ReaperVI stepped aside.
+fn yielded_to_other(host: HostPtr, st: &mut Storm) -> bool {
+    let (Some(e), Some(now)) = (st.set_now, natives::get_weather_state(host)) else { return false };
+    if (now.0, now.1) == e || Some((now.0, now.1)) == st.set_before {
+        return false;
+    }
+    natives::set_weather_frozen(host, st.pre_frozen);
+    log::info(&format!(
+        "weather: something else set the weather ({}, ReaperVI had {}); ReaperVI leaves the weather to it{}",
+        describe(now),
+        if e.0 == e.1 { format!("{:08X}", e.0) } else { format!("{:08X} -> {:08X}", e.0, e.1) },
+        if st.pre_frozen { "" } else { " and lifts its own freeze" }
+    ));
+    st.phase = Phase::Off;
+    st.set_now = None;
+    st.set_before = None;
+    true
+}
 
 fn smoothstep(x: f32) -> f32 {
     let t = x.clamp(0.0, 1.0);
@@ -75,14 +116,14 @@ pub fn begin(host: HostPtr) {
         }
         Phase::Held => {}
     }
-    natives::set_weather_state(host, STORM, STORM, 1.0, true);
+    set_noted(host, &mut st, STORM, STORM, 1.0);
     st.phase = Phase::Held;
 }
 
 /// Every Reaper that came with the storm is down: clear it over `clear_s` s (at once if 0).
 pub fn release(host: HostPtr, clear_s: f32) {
     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    if st.phase != Phase::Held {
+    if st.phase != Phase::Held || yielded_to_other(host, &mut st) {
         return;
     }
     match st.pre {
@@ -109,17 +150,22 @@ fn hand_back(host: HostPtr, st: &mut Storm, pre: Option<(u32, u32, f32)>) {
         if st.pre_frozen { ", left frozen as it was" } else { "" }
     ));
     st.phase = Phase::Watch { t: 0.0, step: 0 };
+    st.set_now = None;
+    st.set_before = None;
 }
 
 /// Once a frame (any game thread tick).
 pub fn tick(host: HostPtr, dt: f32) {
     let dt = dt.clamp(0.0, 0.25);
     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if matches!(st.phase, Phase::Held | Phase::Clearing { .. } | Phase::Settling { .. }) && yielded_to_other(host, &mut st) {
+        return;
+    }
     match st.phase {
         Phase::Off | Phase::Held => {}
         Phase::Clearing { t, dur, main } => {
             let t = t + dt;
-            natives::set_weather_state(host, STORM, main, smoothstep(t / dur), true);
+            set_noted(host, &mut st, STORM, main, smoothstep(t / dur));
             if t < dur {
                 st.phase = Phase::Clearing { t, dur, main };
                 return;
@@ -142,7 +188,7 @@ pub fn tick(host: HostPtr, dt: f32) {
             let t = t + dt;
             let pre = st.pre;
             if let Some((prev, next, interp)) = pre {
-                natives::set_weather_state(host, prev, next, from + (interp - from) * smoothstep(t / dur), true);
+                set_noted(host, &mut st, prev, next, from + (interp - from) * smoothstep(t / dur));
             }
             if t < dur {
                 st.phase = Phase::Settling { t, dur, from };
