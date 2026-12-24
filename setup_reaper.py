@@ -81,11 +81,12 @@ REAPER_CLASSES = {  # tools/build_reaper_props.py --class: (prop file prefix, ge
 
 def expected_model_count(cls: str | None = None) -> int:
     """Unique prop models the build produces for one Reaper (or for all of them): the body parts
-    listed in its generated table (written by build_reaper_props.py) plus the core and the beam."""
+    listed in its generated table (written by build_reaper_props.py) plus the core, the beam and, for the
+    Destroyer, its charged shot's beam."""
     if cls is None:
         return sum(expected_model_count(c) for c in REAPER_CLASSES)
     text = (REPO_ROOT / "src" / REAPER_CLASSES[cls][1]).read_text(encoding="utf-8")
-    return len(re.findall(r"BodyPart \{ name:", text)) + 2
+    return len(re.findall(r"BodyPart \{ name:", text)) + 2 + len(re.findall(r"charged_beam: Some", text))
 
 EXPECTED_DGTEX = 16  # body/legs diffuse + normal, molten_diff, beam_red, beam_me3, har_eye, Destroyer shell/head/leg/foot diffuse + normal
 

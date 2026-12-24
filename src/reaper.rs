@@ -54,6 +54,8 @@ pub enum Command {
     Despawn,
     PlayHorn,
     TriggerBeam,
+    /// The class's charged shot (the Destroyer's), if it can take one now.
+    TriggerCharged,
 }
 
 #[derive(Clone, Copy)]
@@ -114,6 +116,8 @@ pub struct BeamStream2D {
     pub prelock: f32,   // 0..1 faint targeting lock during late charge
     /// 0..1 through the charge-up (0 when not charging): drives ME3's charge glow and crackle.
     pub charge: f32,
+    /// How many times as thick as the class's ordinary beam (1, or more for a charged shot).
+    pub width: f32,
     pub hit_visible: bool,
     pub hit_sx: f32,
     pub hit_sy: f32,
@@ -151,6 +155,7 @@ impl Default for BeamStream2D {
             firing: false,
             prelock: 0.0,
             charge: 0.0,
+            width: 1.0,
             hit_visible: false,
             hit_sx: 0.0,
             hit_sy: 0.0,
@@ -325,6 +330,14 @@ struct Controller {
     guns: Vec<Projector>,
     gun_seed: u32,
     force_fire: bool,
+    /// Ordinary shots still to come before the next charged one (`ReaperClass::charged`); below 0 while
+    /// one is due but has only the ground to fire at.
+    shots_left: i32,
+    force_charged: bool,
+    /// Its body's lunge in a charged shot: the time in its fire clip (s, 0 when it isn't moving), and how
+    /// much of it its legs can follow from where they stand.
+    lunge_t: f32,
+    lunge_w: f32,
     /// Primary target Sovereign walks to engage (player, vehicle or ped) instead of ringing the player.
     hunt_active: bool,
     hunt_kind: TargetKind,
@@ -408,8 +421,8 @@ fn new_controller(host: HostPtr, class: &'static ReaperClass) -> Controller {
         s,
         other: None,
         slots_spoken_for: 0,
-        // The longest shot (380 m x scale, probed 18% past its target, plus the drop) with a rod to spare
-        rig: ReaperRig::new(class.model, 560.0 * s),
+        // The longest shot (probed 18% past its target, from about 110 m x scale up) with a rod to spare
+        rig: ReaperRig::new(class.model, (class.range_max_320 * 1.18).hypot(110.0).max(560.0) * s),
         phase: Phase::Inactive,
         want_static: false,
         pending_cmds: Vec::new(),
@@ -463,6 +476,10 @@ fn new_controller(host: HostPtr, class: &'static ReaperClass) -> Controller {
         guns: Projector::all_of(class),
         gun_seed: 0x5EED_1234,
         force_fire: false,
+        shots_left: 0,
+        force_charged: false,
+        lunge_t: 0.0,
+        lunge_w: 1.0,
         hunt_active: false,
         hunt_kind: TargetKind::Ground,
         hunt_target: [0, 0],
@@ -655,6 +672,35 @@ const BRACE_SLIDE_DECAY: f32 = 1.3;
 /// How long the brace lasts after its front feet are down.
 const BRACE_AFTER_S: f32 = 2.6;
 
+// A charged shot's lunge, in seconds of ME3's `CB_Fire` (2.2 s): the body is drawn back 4 m with its nose
+// going down until LUNGE_BACK_S, then thrust forward, 9.5 m ahead of where it stood by LUNGE_OUT_S. It is
+// held there while the beam fires, and the rest of the clip brings it back (measured at 160 m, `anim.rs`
+// `print_fire_lunge`).
+const LUNGE_BACK_S: f32 = 0.5;
+const LUNGE_OUT_S: f32 = 1.3;
+/// Drawing back is slowed down to take this long, over the end of the charge.
+pub(crate) const LUNGE_WIND_S: f32 = 1.4;
+/// ... and straightening up again is a little slower than in ME3.
+const LUNGE_RECOVER: f32 = 0.7;
+/// A shot fired on the move is broken off once its target is this far off the bow, or nearer than this
+/// (m at 320 m): the beam leaves the head straight ahead.
+const MOVING_SHOT_MAX_RAD: f32 = 0.45;
+const MOVING_SHOT_MIN_320: f32 = 50.0;
+/// ... so it isn't begun at anything nearer than this, which it would walk up to before it is over.
+const MOVING_SHOT_NEAR_320: f32 = 130.0;
+/// A charged shot isn't begun at anything nearer than this: the head comes 9 m nearer in the lunge.
+const CHARGED_NEAR_320: f32 = 100.0;
+
+/// Ordinary shots a charged one is put off by, at most, for want of a target other than the ground.
+const CHARGED_WAIT: i32 = 2;
+/// A shot at the ground, fired on the move, leaves the steering alone until it is this far off the bow.
+const MOVING_SHOT_SLACK_RAD: f32 = 0.22;
+/// How much louder a charged shot is.
+const CHARGED_GAIN: f32 = 1.5;
+/// Blasts round the first impact of a charged shot, and how far out (m at 320 m).
+const CHARGED_RING: usize = 6;
+const CHARGED_RING_320: f32 = 26.0;
+
 /// Seconds between one projector's impact explosions.
 const EXPLOSION_STEP_S: f32 = 0.11;
 
@@ -683,6 +729,10 @@ struct Projector {
     /// Seconds it charges, then fires (the class's).
     charge_s: f32,
     fire_s: f32,
+    /// This is a charged shot (`ReaperClass::charged`).
+    charged: bool,
+    /// Nothing nearer than this is a target (m, across the ground).
+    near: f32,
     cooldown_t: f32,
     kind: TargetKind,
     target: Entity,
@@ -716,6 +766,8 @@ impl Projector {
             t: 0.0,
             charge_s: class.charge_s,
             fire_s: class.fire_s,
+            charged: false,
+            near: class.range_min_320 * s,
             cooldown_t: 16.0,
             kind: TargetKind::Ground,
             target: [0, 0],
@@ -738,6 +790,11 @@ impl Projector {
             GunState::Charging => (0.25 + 0.75 * smoothstep(self.t / self.charge_s)).clamp(0.0, 1.0),
             GunState::Firing => 1.0,
         }
+    }
+
+    /// Charging or firing a charged shot.
+    fn heavy(&self) -> bool {
+        self.charged && self.state != GunState::Ready
     }
 
     fn prelock(&self) -> f32 {
@@ -765,6 +822,8 @@ impl Controller {
         self.phase = Phase::Inactive;
         self.guns = Projector::all_of(self.class);
         self.force_fire = false;
+        self.force_charged = false;
+        self.lunge_t = 0.0;
         self.hunt_active = false;
         self.hunt_target = [0, 0];
         self.touchdown_flash_t = 0.0;
@@ -1014,6 +1073,7 @@ impl Controller {
         for (i, g) in self.guns.iter_mut().enumerate() {
             g.cooldown_t = 14.0 + 7.0 * i as f32;
         }
+        self.shots_left = self.shots_until_charged();
         self.force_fire = false;
         self.hunt_active = false;
         self.hunt_target = [0, 0];
@@ -1054,6 +1114,13 @@ impl Controller {
         hash_unit(self.gun_seed)
     }
 
+    /// A new number of ordinary shots to fire before the next charged one.
+    fn shots_until_charged(&mut self) -> i32 {
+        let Some(c) = &self.class.charged else { return 0 };
+        let [least, most] = c.after;
+        (least + (self.next_rand() * (most - least + 1) as f32) as u32) as i32
+    }
+
     /// World yaw of projector `idx`'s cone centre.
     fn cone_yaw(&self, idx: usize) -> f32 {
         wrap_angle(self.world_yaw + self.guns[idx].cone_bias)
@@ -1064,7 +1131,7 @@ impl Controller {
         let dx = p[0] - origin[0];
         let dy = p[1] - origin[1];
         let dist = (dx * dx + dy * dy).sqrt();
-        if !(self.class.range_min_320 * self.s..=self.class.range_max_320 * self.s).contains(&dist) {
+        if !(self.guns[idx].near..=self.class.range_max_320 * self.s).contains(&dist) {
             return None;
         }
         let rel = wrap_angle((-dx).atan2(dy) - self.cone_yaw(idx));
@@ -1145,7 +1212,7 @@ impl Controller {
 
     /// Sweep half-length that keeps a shot at `pos` clear of the legs: the full sweep, a short one,
     /// none, or `None` if even the centre line is blocked.
-    fn sweep_clearance(&mut self, origin: [f32; 3], pos: [f32; 3]) -> Option<f32> {
+    fn sweep_clearance(&mut self, idx: usize, origin: [f32; 3], pos: [f32; 3]) -> Option<f32> {
         if self.beam_blocked(origin, pos) {
             return None;
         }
@@ -1153,7 +1220,8 @@ impl Controller {
         let dy = pos[1] - origin[1];
         let dl = (dx * dx + dy * dy).sqrt().max(1.0);
         let axis = [-dy / dl, dx / dl];
-        let full = SWEEP_HALF_320 * self.s;
+        let wider = self.class.charged.as_ref().filter(|_| self.guns[idx].charged).map_or(1.0, |c| c.sweep);
+        let full = SWEEP_HALF_320 * self.s * wider;
         for half in [full, full * 0.35] {
             let a = [pos[0] + axis[0] * half, pos[1] + axis[1] * half, pos[2]];
             let b = [pos[0] - axis[0] * half, pos[1] - axis[1] * half, pos[2]];
@@ -1179,12 +1247,12 @@ impl Controller {
 
         // Sovereign's current hunt target comes first, then the player
         if self.hunt_active && !taken.contains(&self.hunt_target) && self.in_cone(origin, idx, self.hunt_pos).is_some() {
-            if let Some(half) = self.sweep_clearance(origin, self.hunt_pos) {
+            if let Some(half) = self.sweep_clearance(idx, origin, self.hunt_pos) {
                 return Some((self.hunt_kind, self.hunt_target, self.hunt_pos, half));
             }
         }
         if cfg.target_player && !taken.contains(&ped) && self.in_cone(origin, idx, ped_pos).is_some() {
-            if let Some(half) = self.sweep_clearance(origin, ped_pos) {
+            if let Some(half) = self.sweep_clearance(idx, origin, ped_pos) {
                 return Some((TargetKind::Player, ped, ped_pos, half));
             }
         }
@@ -1199,7 +1267,7 @@ impl Controller {
                 }
                 if let Some((rel, _)) = self.in_cone(origin, idx, pos) {
                     if best.map_or(true, |b| rel.abs() < b.0) {
-                        if let Some(half) = self.sweep_clearance(origin, pos) {
+                        if let Some(half) = self.sweep_clearance(idx, origin, pos) {
                             best = Some((rel.abs(), e, pos, half));
                         }
                     }
@@ -1212,14 +1280,21 @@ impl Controller {
 
         // A random ground point in the cone; a few tries to find one the legs don't cover
         let cy = self.cone_yaw(idx);
+        // (One that fires as it walks: on the side it is turning to, so it can go on turning)
+        let side = (self.class.planned_steps && self.hunt_active).then(|| {
+            wrap_angle((origin[0] - self.hunt_pos[0]).atan2(self.hunt_pos[1] - origin[1]) - self.world_yaw).signum()
+        });
         for _ in 0..6 {
-            let rel = (self.next_rand() * 2.0 - 1.0) * CONE_HALF_RAD * 0.8;
+            let rel = match side {
+                Some(side) => side * self.next_rand(),
+                None => self.next_rand() * 2.0 - 1.0,
+            } * CONE_HALF_RAD * 0.8;
             let dist = (170.0 + self.next_rand() * 160.0) * self.s;
             let yaw = wrap_angle(cy + rel);
             let gx = origin[0] - yaw.sin() * dist;
             let gy = origin[1] + yaw.cos() * dist;
             let gz = natives::get_ground_z(self.host, gx, gy, self.ground_z);
-            if let Some(half) = self.sweep_clearance(origin, [gx, gy, gz]) {
+            if let Some(half) = self.sweep_clearance(idx, origin, [gx, gy, gz]) {
                 return Some((TargetKind::Ground, [0, 0], [gx, gy, gz], half));
             }
         }
@@ -1247,7 +1322,11 @@ impl Controller {
         let peak = clip * 40.0 / 65.0;
         let charging = self.guns.iter().find(|g| g.state == GunState::Charging).map(|g| g.t / g.charge_s);
         let firing = self.guns.iter().any(|g| g.state == GunState::Firing);
-        if firing {
+        let heavy = self.lunge_t > 0.0 || self.guns.iter().any(Projector::heavy);
+        if heavy {
+            // The head goes with the body's lunge
+            self.fire_anim_t = self.lunge_t;
+        } else if firing {
             self.fire_anim_t = peak;
         } else if let Some(p) = charging {
             self.fire_anim_t = p.clamp(0.0, 1.0) * peak;
@@ -1257,7 +1336,7 @@ impl Controller {
                 self.fire_anim_t = 0.0;
             }
         }
-        let want = if firing || charging.is_some() || self.fire_anim_t > 0.0 { 1.0 } else { 0.0 };
+        let want = if heavy || firing || charging.is_some() || self.fire_anim_t > 0.0 { 1.0 } else { 0.0 };
         self.fire_anim_w = lerp(self.fire_anim_w, want, (dt * 4.0).min(1.0));
         self.plates_open = if firing || charging.is_some() {
             (self.plates_open + dt / PLATES_OPEN_S).min(1.0)
@@ -1294,6 +1373,44 @@ impl Controller {
         let head = pose[HEAD];
         for &k in &bank.head_kids {
             pose[k] = head.compose(&kids[k]);
+        }
+    }
+
+    /// A charged shot's body move, on the whole pose (its feet are put back on their spots after): drawn
+    /// back over the end of the charge once all its feet are down, thrust forward as the beam fires, held
+    /// there, then straightened up.
+    fn lunge(&mut self, dt: f32, pose: &mut Pose, bank: &AnimBank) {
+        let clip = bank.fire_duration_s();
+        let Some(g) = &self.gait else {
+            self.lunge_t = 0.0;
+            return;
+        };
+        match self.guns.iter().find(|g| g.heavy()) {
+            Some(gun) if gun.state == GunState::Firing => self.lunge_t = (self.lunge_t + dt).min(LUNGE_OUT_S),
+            Some(gun) => {
+                if self.lunge_t <= 0.0 && g.swinging() == 0 && gun.t >= gun.charge_s - LUNGE_WIND_S {
+                    let moves: Vec<_> = [LUNGE_BACK_S, 0.8, 1.0, LUNGE_OUT_S].iter().filter_map(|&t| bank.fire_body_move(t, self.s)).collect();
+                    self.lunge_w = g.room_for(bank, pose, &moves, self.world_pos, self.world_yaw, self.world_pitch_roll);
+                    self.lunge_t = 1e-3;
+                    log::info(&format!("reaper: {} braced after {:.1} s, lunging {:.0}% of the way", self.class.tag, gun.t, self.lunge_w * 100.0));
+                }
+                if self.lunge_t > 0.0 {
+                    self.lunge_t = (self.lunge_t + dt * LUNGE_BACK_S / LUNGE_WIND_S).min(LUNGE_BACK_S);
+                }
+            }
+            // Broken off before it fired: back the way it came
+            None if self.lunge_t <= LUNGE_BACK_S => self.lunge_t = (self.lunge_t - dt * 0.5).max(0.0),
+            None => {
+                self.lunge_t += dt * LUNGE_RECOVER;
+                if self.lunge_t >= clip {
+                    self.lunge_t = 0.0;
+                }
+            }
+        }
+        if self.lunge_t > 0.0 {
+            if let Some(m) = bank.fire_body_move(self.lunge_t, self.s) {
+                m.share(self.lunge_w).apply(pose);
+            }
         }
     }
 
@@ -1350,8 +1467,37 @@ impl Controller {
         }
     }
 
+    /// Sets projector `idx` up for a charged or an ordinary shot.
+    fn load(&mut self, idx: usize, charged: bool) {
+        let (class, s) = (self.class, self.s);
+        let c = class.charged.as_ref().filter(|_| charged);
+        let g = &mut self.guns[idx];
+        g.charged = c.is_some();
+        (g.charge_s, g.fire_s) = c.map_or((class.charge_s, class.fire_s), |c| (c.charge_s, c.fire_s));
+        g.near = s * if g.charged {
+            CHARGED_NEAR_320
+        } else if class.planned_steps {
+            MOVING_SHOT_NEAR_320
+        } else {
+            class.range_min_320
+        };
+    }
+
     fn begin_charge(&mut self, idx: usize, origin: [f32; 3], ped: Entity, ped_pos: [f32; 3], cfg: &Config) {
-        let Some((kind, target, pos, sweep_half)) = self.pick_target(idx, origin, ped, ped_pos, cfg) else {
+        // A charged shot after every few ordinary ones, kept for something worth it for a while
+        let force = std::mem::take(&mut self.force_charged);
+        let mut picked = None;
+        if self.class.charged.is_some() && self.gait.is_some() && (force || self.shots_left <= 0) {
+            self.load(idx, true);
+            picked = self.pick_target(idx, origin, ped, ped_pos, cfg).filter(|p| force || p.0 != TargetKind::Ground || self.shots_left <= -CHARGED_WAIT);
+        }
+        if picked.is_none() {
+            self.load(idx, false);
+            picked = self.pick_target(idx, origin, ped, ped_pos, cfg);
+        }
+        // Once it has begun, it follows its target nearer
+        self.guns[idx].near = self.class.range_min_320 * self.s;
+        let Some((kind, target, pos, sweep_half)) = picked else {
             // Every target is behind a leg; look again shortly (Sovereign keeps turning while it hunts)
             self.guns[idx].cooldown_t = 0.75;
             let name = self.guns[idx].name;
@@ -1375,11 +1521,12 @@ impl Controller {
             pos[1] - g.sweep_axis[1] * sweep_half,
             pos[2],
         ];
-        let name = g.name;
+        let (name, charged) = (g.name, g.charged);
         let (rel, dist) = self.in_cone(origin, idx, pos).unwrap_or((0.0, dl));
-        emit_audio(self.host, "beam_charge", origin, 220.0, 2200.0, cfg.audio_volume);
+        emit_audio(self.host, "beam_charge", origin, 220.0, 2200.0, cfg.audio_volume * if charged { CHARGED_GAIN } else { 1.0 });
+        let what = if charged { "charging fully" } else { "charging" };
         log::info(&format!(
-            "reaper: {} {name} projector charging -> {kind:?} at ({:.0},{:.0}) rel={:.1}deg dist={:.0}m",
+            "reaper: {} {name} projector {what} -> {kind:?} at ({:.0},{:.0}) rel={:.1}deg dist={:.0}m",
             self.class.tag, pos[0], pos[1], rel.to_degrees(), dist
         ));
     }
@@ -1597,6 +1744,17 @@ impl Controller {
         }
     }
 
+    /// Projector `idx` stops firing and cools down.
+    fn end_burst(&mut self, idx: usize, cfg: &Config) {
+        let jitter = 0.6 + 0.8 * self.next_rand();
+        let g = &mut self.guns[idx];
+        g.state = GunState::Ready;
+        g.t = 0.0;
+        g.afterburn = 1.0;
+        g.cooldown_t = cfg.beam_interval_s.max(4.0) * jitter;
+        g.target = [0, 0];
+    }
+
     /// Runs every projector for this frame: auto-trigger, charge, fire, lights and explosions.
     fn update_guns(&mut self, dt: f32, origins: [[f32; 3]; MAX_GUNS], ped: Entity, ped_pos: [f32; 3], can_fire: bool, cfg: &Config) {
         let near_player = dist3(self.world_pos, ped_pos) < 700.0 * self.s;
@@ -1630,7 +1788,8 @@ impl Controller {
                     let g = self.guns[idx];
                     let progress = (g.t / g.charge_s).clamp(0.0, 1.0);
                     let pulse = 0.85 + 0.15 * (g.t * 24.0).sin();
-                    natives::draw_light(self.host, origin, 255, 28, 36, 220.0, (420.0 + 1850.0 * progress) * pulse);
+                    let power = if g.charged { CHARGED_GAIN } else { 1.0 };
+                    natives::draw_light(self.host, origin, 255, 28, 36, 220.0 * power, (420.0 + 1850.0 * progress) * pulse * power);
                     let pre = g.prelock();
                     if pre > 0.01 {
                         natives::draw_light(
@@ -1642,9 +1801,11 @@ impl Controller {
                         );
                     }
                     if dist3(origin, ped_pos) < 520.0 * self.s && progress > 0.45 {
-                        natives::shake_gameplay_cam(self.host, (progress - 0.45) * 0.35);
+                        natives::shake_gameplay_cam(self.host, (progress - 0.45) * 0.35 * power);
                     }
-                    if g.t >= g.charge_s && self.beam_blocked(origin, g.aim_center) {
+                    // A charged shot waits until it has planted its feet and drawn back
+                    let ready = g.t >= g.charge_s && (!g.charged || self.lunge_t >= LUNGE_BACK_S);
+                    if ready && self.beam_blocked(origin, g.aim_center) {
                         // The target moved behind a leg while charging: stand down instead of firing through it
                         let name = g.name;
                         let gm = &mut self.guns[idx];
@@ -1654,7 +1815,7 @@ impl Controller {
                         gm.cooldown_t = 0.75;
                         gm.target = [0, 0];
                         self.note_leg_block(&format!("{name} projector stands down"));
-                    } else if g.t >= g.charge_s {
+                    } else if ready {
                         let gm = &mut self.guns[idx];
                         gm.state = GunState::Firing;
                         gm.t = 0.0;
@@ -1664,22 +1825,48 @@ impl Controller {
                         gm.last_clear_hit = gm.aim_center;
                         let first = gm.hit;
                         let name = gm.name;
+                        self.shots_left = if g.charged { self.shots_until_charged() } else { self.shots_left - 1 };
+                        let what = if g.charged { "charged shot" } else { "projector" };
                         let len = Self::horiz_dist(origin, first).hypot(first[2] - origin[2]);
                         log::info(&format!(
-                            "reaper: {} {name} projector fires: muzzle ({:.1}, {:.1}, {:.1}) -> ({:.1}, {:.1}, {:.1}), {len:.0} m",
+                            "reaper: {} {name} {what} fires: muzzle ({:.1}, {:.1}, {:.1}) -> ({:.1}, {:.1}, {:.1}), {len:.0} m",
                             self.class.tag, origin[0], origin[1], origin[2], first[0], first[1], first[2]
                         ));
                         for clip in self.class.fire_clips {
-                            emit_audio(self.host, clip, origin, 260.0, 2400.0, cfg.audio_volume);
+                            emit_audio(self.host, clip, origin, 260.0, 2400.0, cfg.audio_volume * power);
                         }
                         natives::force_lightning_flash(self.host);
-                        natives::add_explosion(self.host, first, 0, 3.6, 1.1);
+                        natives::add_explosion(self.host, first, 0, 3.6 * power, 1.1);
                         natives::start_script_fire(self.host, first);
+                        if let Some(c) = self.class.charged.as_ref().filter(|_| g.charged) {
+                            // It lands with a ring of blasts, and the ground shakes a long way off
+                            for i in 0..CHARGED_RING {
+                                let a = i as f32 / CHARGED_RING as f32 * std::f32::consts::TAU;
+                                let r = CHARGED_RING_320 * self.s;
+                                natives::add_explosion(self.host, [first[0] + a.cos() * r, first[1] + a.sin() * r, first[2]], 2, 1.9 * c.blast, 0.4);
+                            }
+                            let d = dist3(first, ped_pos).min(dist3(origin, ped_pos));
+                            natives::shake_gameplay_cam(self.host, 1.8 * (1.0 - d / 900.0).max(0.0));
+                        }
                     }
                 }
                 GunState::Firing => {
                     self.track_target(idx, origin);
                     let g = self.guns[idx];
+                    // Fired on the move, it can walk past its target or turn away from it round a tower
+                    if self.class.planned_steps && !g.charged {
+                        let (dx, dy) = (g.hit[0] - origin[0], g.hit[1] - origin[1]);
+                        let off_bow = wrap_angle((-dx).atan2(dy) - self.world_yaw).abs();
+                        if off_bow > MOVING_SHOT_MAX_RAD || dx.hypot(dy) < MOVING_SHOT_MIN_320 * self.s {
+                            log::info(&format!(
+                                "reaper: {} breaks off its shot after {:.1} s: the target is {:.0} deg off its bow, {:.0} m away",
+                                self.class.tag, g.t, off_bow.to_degrees(), dx.hypot(dy)
+                            ));
+                            self.guns[idx].t = g.fire_s;
+                            self.end_burst(idx, cfg);
+                            continue;
+                        }
+                    }
                     let progress = (g.t / g.fire_s).clamp(0.0, 1.0);
                     let off = lerp(-g.sweep_half, g.sweep_half, progress);
                     let aim = [
@@ -1721,8 +1908,9 @@ impl Controller {
                     self.guns[idx].hit = hit;
 
                     let flicker = 0.88 + 0.12 * (self.clock_t * 47.0 + idx as f32 * 1.7).sin();
-                    natives::draw_light(self.host, origin, 255, 34, 48, 250.0, 2300.0 * flicker);
-                    natives::draw_light(self.host, [hit[0], hit[1], hit[2] + 5.0], 255, 70, 28, 195.0, 2600.0 * flicker);
+                    let blast = self.class.charged.as_ref().filter(|_| g.charged).map_or(1.0, |c| c.blast);
+                    natives::draw_light(self.host, origin, 255, 34, 48, 250.0 * blast, 2300.0 * flicker * blast);
+                    natives::draw_light(self.host, [hit[0], hit[1], hit[2] + 5.0], 255, 70, 28, 195.0 * blast, 2600.0 * flicker * blast);
 
                     let gm = &mut self.guns[idx];
                     gm.explosion_tick_t -= dt;
@@ -1735,7 +1923,7 @@ impl Controller {
                             1 => 2,
                             _ => 3,
                         };
-                        let scale = if (seq % 3) == 0 { 2.8 } else { 1.9 };
+                        let scale = blast * if (seq % 3) == 0 { 2.8 } else { 1.9 };
                         natives::add_explosion(self.host, hit, exp_type, scale, 0.55);
                         natives::start_script_fire(self.host, hit);
                         let s1 = if (seq & 1) == 0 { 3.8 } else { -3.8 };
@@ -1743,20 +1931,14 @@ impl Controller {
                         natives::start_script_fire(self.host, [hit[0] + s1, hit[1] + s2, hit[2]]);
                         natives::start_script_fire(self.host, [hit[0] - s2, hit[1] + s1, hit[2]]);
                         let d_hit = dist3(hit, ped_pos);
-                        if d_hit < 360.0 {
-                            natives::shake_gameplay_cam(self.host, (1.0 - d_hit / 360.0) * 0.8);
+                        let far = 360.0 * blast;
+                        if d_hit < far {
+                            natives::shake_gameplay_cam(self.host, (1.0 - d_hit / far) * 0.8 * blast);
                         }
                     }
 
                     if g.t >= g.fire_s {
-                        let interval = cfg.beam_interval_s.max(4.0);
-                        let jitter = 0.6 + 0.8 * self.next_rand();
-                        let gm = &mut self.guns[idx];
-                        gm.state = GunState::Ready;
-                        gm.t = 0.0;
-                        gm.afterburn = 1.0;
-                        gm.cooldown_t = interval * jitter;
-                        gm.target = [0, 0];
+                        self.end_burst(idx, cfg);
                     }
                 }
             }
@@ -2069,11 +2251,12 @@ impl Controller {
             if glow > 0.01 || firing || prelock > 0.01 {
                 s = self.build_stream_2d(cam, origins[idx], g.hit, firing || prelock > 0.01);
                 if firing {
-                    s.hit_dist_m = dist3(cam, g.hit).max(1.0);
+                    let hit = at_the_surface(origins[idx], g.hit);
+                    s.hit_dist_m = dist3(cam, hit).max(1.0);
                     // Test 3 m above the impact: the hit point sits on the surface, so a ray to it grazes
                     // the ground at low camera angles and hid the impact orb
-                    let hit_up = [g.hit[0], g.hit[1], g.hit[2] + 3.0];
-                    if let Some([sx, sy]) = natives::world_to_screen(self.host, g.hit) {
+                    let hit_up = [hit[0], hit[1], hit[2] + 3.0];
+                    if let Some([sx, sy]) = natives::world_to_screen(self.host, hit) {
                         if self.has_los(cam, hit_up) {
                             s.hit_visible = true;
                             s.hit_sx = sx;
@@ -2085,6 +2268,7 @@ impl Controller {
             s.glow = glow;
             s.firing = firing;
             s.prelock = prelock;
+            s.width = self.class.model.charged_beam.filter(|_| g.charged).map_or(1.0, |b| b.width);
             s.charge = if g.state == GunState::Charging { (g.t / g.charge_s).clamp(0.0, 1.0) } else { 0.0 };
             fx.beams[idx] = s;
         }
@@ -2160,6 +2344,10 @@ impl Controller {
                 Command::TriggerBeam => {
                     // Charges the next Ready projector on this frame's update
                     self.force_fire = true;
+                }
+                Command::TriggerCharged => {
+                    self.force_fire = true;
+                    self.force_charged = self.class.charged.is_some();
                 }
             }
         }
@@ -2329,9 +2517,9 @@ impl Controller {
                 // (walk and ground speed scale together, so the feet stay pinned)
                 self.boxed_w = lerp(self.boxed_w, if self.buildings.boxed_in() { 1.0 } else { 0.0 }, (dt * 1.5).min(1.0));
                 let speed_scale = speed_scale * (1.0 - 0.65 * self.boxed_w);
-                // A class that halts to fire eases into its idle (walk and ground speed together, so its
-                // feet stay pinned) while a projector charges or fires, then walks on
-                let halt = self.class.halt_to_fire && self.guns.iter().any(|g| g.state != GunState::Ready);
+                // For a charged shot it eases into its idle (walk and ground speed together, so its feet
+                // stay where they are) until the shot is over and it has straightened up, then walks on
+                let halt = self.lunge_t > 0.0 || self.guns.iter().any(Projector::heavy);
                 let (walk_to, walk_rate) = if halt { (0.0, 1.6) } else { (1.0, 0.65) };
                 self.walk_blend = lerp(self.walk_blend, walk_to, (dt * walk_rate).min(1.0));
 
@@ -2386,9 +2574,18 @@ impl Controller {
                 // Where it wants to go and how fast it may turn: round the other Reaper, else the
                 // hunt, else the patrol. Then round any tower in the way, turning twice as fast.
                 let turn_fast = (step * self.class.turn_rate / (100.0 * self.s)).min(0.06 * self.class.turn_rate * dt);
+                // Firing straight ahead on the move, it walks at what it is shooting; at the ground, only
+                // if that would be left too far to one side
+                let aim_yaw = self.guns.iter().find(|g| self.class.planned_steps && g.state != GunState::Ready).and_then(|g| {
+                    let (tx, ty) = (g.aim_center[0] - self.world_pos[0], g.aim_center[1] - self.world_pos[1]);
+                    let yaw = (-tx).atan2(ty);
+                    (g.target != [0, 0] || wrap_angle(yaw - self.world_yaw).abs() > MOVING_SHOT_SLACK_RAD).then_some(yaw)
+                });
                 let mut want: Option<(f32, f32)> = None;
                 if let Some(want_yaw) = self.steer_clear_yaw() {
                     want = Some((want_yaw, turn_fast));
+                } else if let Some(yaw) = aim_yaw {
+                    want = Some((yaw, turn_fast));
                 } else if self.hunt_active {
                     // Engage: close to ~240 m (inside both projector ranges), then hold an arc that keeps
                     // the target in front; swing aside if it gets under the hull, then come back round.
@@ -2477,6 +2674,7 @@ impl Controller {
         let legs = self.class.legs;
         let bank = (self.class.anims)();
         self.graft_fire_head(dt, &mut pose, bank);
+        self.lunge(dt, &mut pose, bank);
         let tips_local = bank.foot_tips_local(&pose, self.s);
         if cfg.buildings && self.phase == Phase::Patrol {
             let feet: Vec<[f32; 3]> = legs
@@ -2689,13 +2887,15 @@ impl Controller {
         // Self-lit 3D rods (emissive shader); the 2D overlay adds glow around them
         let mut firing = [false; MAX_GUNS];
         let mut hits = [[0.0f32; 3]; MAX_GUNS];
+        let mut charged = [false; MAX_GUNS];
         for (i, g) in self.guns.iter().enumerate() {
+            charged[i] = g.charged;
             firing[i] = cfg.beam_3d && g.state == GunState::Firing;
             hits[i] = g.hit;
         }
         let cam = natives::get_gameplay_cam_coord(self.host).unwrap_or(self.world_pos);
         let span = perf::span("beams");
-        self.rig.apply_beams(self.host, firing, &muzzles, &hits, cam, self.clock_t);
+        self.rig.apply_beams(self.host, firing, charged, &muzzles, &hits, cam, self.clock_t);
 
         drop(span);
         let span = perf::span("glows");
@@ -2710,11 +2910,11 @@ impl Controller {
         for g in &self.guns {
             match g.state {
                 GunState::Firing => {
-                    beam_label = "FIRING BEAM";
+                    beam_label = if g.charged { "FIRING CHARGED BEAM" } else { "FIRING BEAM" };
                     beam_progress = beam_progress.max((g.t / g.fire_s).clamp(0.0, 1.0));
                 }
                 GunState::Charging if beam_label.is_empty() => {
-                    beam_label = "Charging Projector";
+                    beam_label = if g.charged { "CHARGING FULL BEAM" } else { "Charging Projector" };
                     beam_progress = beam_progress.max((g.t / g.charge_s).clamp(0.0, 1.0));
                 }
                 _ => {}
@@ -2881,6 +3081,57 @@ pub unsafe extern "C" fn on_key(
         if vk > 0 && vk_code == vk as u32 {
             let cmd = if snaps[class].phase == Phase::Inactive { Command::SpawnPatrol } else { Command::Despawn };
             push_command(class, cmd);
+        }
+    }
+}
+
+/// Where a beam from `from` to `hit` is seen to land: at the sea's surface (z = 0) if it ends on the bed.
+fn at_the_surface(from: [f32; 3], hit: [f32; 3]) -> [f32; 3] {
+    if hit[2] >= 0.0 || from[2] <= 0.0 {
+        return hit;
+    }
+    let t = from[2] / (from[2] - hit[2]);
+    std::array::from_fn(|i| from[i] + (hit[i] - from[i]) * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn beams_into_the_sea_land_on_it() {
+        assert_eq!(at_the_surface([0.0, 0.0, 40.0], [100.0, 50.0, -10.0]), [80.0, 40.0, 0.0]);
+        assert_eq!(at_the_surface([0.0, 0.0, 40.0], [100.0, 50.0, 3.0]), [100.0, 50.0, 3.0]);
+    }
+
+    /// How often a walking Destroyer's own legs are in the way of a shot, by where in the walk it is and
+    /// how far off the bow it fires (its clip's legs; the planned feet stand within a few metres of them).
+    #[test]
+    #[ignore]
+    fn print_walking_shots() {
+        let class = &CLASSES[crate::model::DESTROYER];
+        let bank = anim::test_destroyer();
+        let s = class.scale();
+        let gun = class.model.guns[0];
+        for deg in [-14.0f32, -10.0, -5.0, 0.0, 5.0, 10.0, 14.0] {
+            let mut row = String::new();
+            for i in 0..24 {
+                let (pose, _) = bank.sample_walk(i as f32 / 24.0 * bank.walk_duration_s(), s);
+                let from = ReaperRig::muzzle_local(&gun, &pose, [0.0, 0.0, 0.0, 1.0]);
+                let hit = [50.0f32, 80.0, 150.0, 300.0].map(|d| {
+                    let to = [from[0] - deg.to_radians().sin() * d, from[1] + deg.to_radians().cos() * d, 0.0];
+                    let l = dist3(from, to);
+                    let start: [f32; 3] = std::array::from_fn(|k| from[k] + (to[k] - from[k]) * class.beam_port_320 * s / l);
+                    class.model.leg_capsules.iter().any(|c| {
+                        let b = pose[c.pose_idx];
+                        let at = |p: [f32; 3]| { let r = anim::quat_rot(b.quat, p); [b.pos[0] + r[0], b.pos[1] + r[1], b.pos[2] + r[2]] };
+                        let r = c.r * 0.7;
+                        seg_seg_dist(from, from, at(c.a), at(c.b)) >= r + 0.5 && seg_seg_dist(start, to, at(c.a), at(c.b)) < r
+                    })
+                });
+                row.push_str(&format!("{}", hit.iter().filter(|h| **h).count()));
+            }
+            println!("{deg:5.0} deg: {row}  (of 4 ranges, over one walk cycle)");
         }
     }
 }

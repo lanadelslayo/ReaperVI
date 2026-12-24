@@ -38,9 +38,11 @@ pub unsafe extern "C" fn on_ui(_user: *mut c_void) {
                 ("Static Preview", Command::SpawnStatic),
                 ("Horn", Command::PlayHorn),
                 ("Fire", Command::TriggerBeam),
+                ("Charged Shot", Command::TriggerCharged),
                 ("Despawn", Command::Despawn),
             ]
             .into_iter()
+            .filter(|(_, cmd)| c.charged.is_some() || !matches!(cmd, Command::TriggerCharged))
             .enumerate()
             {
                 if n > 0 {
@@ -265,7 +267,7 @@ unsafe fn draw_destroyer_beam(
         let inv = inv0 + (inv1 - inv0) * (u0 + u1) * 0.5;
         if rods_3d {
             // The rods draw the body and core (ME3's texture); the overlay adds its glow and aura
-            let rod_px = (2.0 * beam_r_m * inv * h * 0.95).clamp(1.5, 80.0);
+            let rod_px = (2.0 * beam_r_m * s.width * inv * h * 0.95).clamp(1.5, 80.0 * s.width.sqrt());
             unsafe { draw_beam_glow_me3(d, ax, ay, bx, by, rod_px, clock_t, scale) };
             continue;
         }
@@ -498,6 +500,28 @@ unsafe fn draw_charge_me3(d: &ViseDrawApiV1, cx: f32, cy: f32, dist_m: f32, scal
     }
 }
 
+/// Where a beam lands: a red bloom about ten times as wide as the beam (`beam_r`, m) that gets hotter
+/// towards the middle and has no edge anywhere. (A white-hot ball until 2026-12-24.)
+unsafe fn draw_impact_bloom(d: &ViseDrawApiV1, cx: f32, cy: f32, dist_m: f32, beam_r: f32, clock_t: f32) {
+    let Some(rect) = d.draw_rect else { return };
+    let h = d.viewport_height;
+    let ui = h / 1440.0;
+    let pulse = 0.78 + 0.22 * (clock_t * 10.0).sin();
+    let r_out = (9.8 * beam_r * h * 0.95 / dist_m.max(30.0)).clamp(9.0 * ui, 220.0 * ui);
+    let disc = |rad: f32, g: f32, b: f32, a: f32| unsafe { rect(d.ctx, cx - rad, cy - rad, rad * 2.0, rad * 2.0, 1.0, g, b, a * pulse, rad) };
+    const HAZE: usize = 9;
+    for i in 0..HAZE {
+        let t = i as f32 / (HAZE - 1) as f32;
+        disc(r_out * (1.0 - 0.86 * t), 0.08 + 0.30 * t * t, 0.05 + 0.14 * t * t, 0.018 + 0.05 * t);
+    }
+    // Many faint discs, each a little smaller: together a hot middle
+    const HOT: usize = 14;
+    for i in 0..HOT {
+        let t = i as f32 / (HOT - 1) as f32;
+        disc(r_out * (0.34 * (1.0 - t).powf(1.3) + 0.015), 0.22 + 0.38 * t, 0.14 + 0.30 * t, 0.05 + 0.05 * t);
+    }
+}
+
 unsafe fn draw_visual_fx(d: &ViseDrawApiV1, fx: &VisualFxData) {
     let w = d.viewport_width;
     let h = d.viewport_height;
@@ -519,7 +543,7 @@ unsafe fn draw_visual_fx(d: &ViseDrawApiV1, fx: &VisualFxData) {
     let shimmer = 1.0 + 0.08 * (fx.clock_t * 41.0).sin() + 0.05 * (fx.clock_t * 79.0).cos();
 
     // 2. Each projector's Destroyer-style Gaussian crimson/white-pink beam + impact (LOS-tested!)
-    for s in &fx.beams {
+    for (k, s) in fx.beams.iter().enumerate() {
         if s.firing || s.prelock > 0.01 {
             if fx.rods_3d && !fx.glow_2d && s.firing { continue; }
             unsafe { draw_destroyer_beam(d, s, w, h, shimmer, s.prelock, s.firing, fx.rods_3d, fx.scale, fx.beam_r_m, fx.clock_t) };
@@ -537,8 +561,7 @@ unsafe fn draw_visual_fx(d: &ViseDrawApiV1, fx: &VisualFxData) {
             }
         }
         if s.firing && s.hit_visible && !in_minimap(s.hit_sx, s.hit_sy) {
-            let hit_r = ((5.5 / s.hit_dist_m.max(12.0)) * h * 0.95 * shimmer).clamp(8.0, 72.0);
-            unsafe { draw_gaussian_orb(d, s.hit_sx * w, s.hit_sy * h, hit_r, 0.95, false) };
+            unsafe { draw_impact_bloom(d, s.hit_sx * w, s.hit_sy * h, s.hit_dist_m, fx.beam_r_m * s.width, fx.clock_t + 0.2 * k as f32) };
         }
     }
 
@@ -552,11 +575,13 @@ unsafe fn draw_visual_fx(d: &ViseDrawApiV1, fx: &VisualFxData) {
         }
         if !s.firing {
             // Charging (or the afterburn once a beam stops): ME3's charge glow and crackle
-            unsafe { draw_charge_me3(d, s.proj_sx * w, s.proj_sy * h, s.proj_dist_m, fx.scale, s.glow, s.charge, fx.clock_t, k as u32 + 1) };
+            // (bigger for a charged shot, but not by its beam's full extra width)
+            let scale = fx.scale * s.width.sqrt();
+            unsafe { draw_charge_me3(d, s.proj_sx * w, s.proj_sy * h, s.proj_dist_m, scale, s.glow, s.charge, fx.clock_t, k as u32 + 1) };
             continue;
         }
-        let world_r = fx.scale * if s.firing { 2.2 } else { 1.0 + 1.6 * s.glow };
-        let r_px = ((world_r / s.proj_dist_m.max(12.0)) * h * 0.95 * shimmer).clamp(3.0, 40.0);
+        let world_r = fx.scale * s.width.sqrt() * if s.firing { 2.2 } else { 1.0 + 1.6 * s.glow };
+        let r_px = ((world_r / s.proj_dist_m.max(12.0)) * h * 0.95 * shimmer).clamp(3.0, 40.0 * s.width.sqrt());
         unsafe { draw_gaussian_orb(d, s.proj_sx * w, s.proj_sy * h, r_px, s.glow, s.firing) };
     }
 }

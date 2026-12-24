@@ -7,6 +7,10 @@ Every version of ReaperVI, newest first. Only v0.8.0 was published as a [release
 These changes are in the source but not in a release yet, so `Cargo.toml` and the plugin's log still say 0.8.0. The v0.8.0 plugin doesn't work with models built from this source: to use it, build and install both with `setup_reaper.py`.
 
 ### Added
+- **The Destroyer has two kinds of shot.**
+  - Its ordinary shot is now fired on the move. It used to stop for every shot.
+  - After every two or three of those it takes a charged shot. It stops, plants its feet and charges for 6 s. Its body draws back, then lunges forward as it fires, as in Mass Effect 3. The beam is 2.2 times as thick and lasts 5 s, with bigger blasts and a wider sweep.
+  - The VISE menu has a "Charged Shot" button for it.
 - **The Destroyer plans its steps** (`src/gait.rs`).
   - Each foot picks its next foothold as it lifts: a level spot on the street or on a roof, clear of towers and of its other feet, that the leg can reach. If straight ahead won't do, it tries 16 spots around it, or a shorter step.
   - A foot that is down stays exactly where it landed until it lifts again, on turns too.
@@ -32,8 +36,10 @@ These changes are in the source but not in a release yet, so `Cargo.toml` and th
 - **Sovereign's and Harbinger's back thighs poking through their shins** when the knee bent far.
 - **The Destroyer's face and neck cables**, which were drawn inside out.
 - Planted feet no longer twitch slightly.
+- **The Destroyer's longest shots.** Its beam ran out at 280 m, but it can fire at things up to 360 m away. (Found in the code; no shot that long has been seen in game.)
 
 ### Changed
+- Beams land in a soft red glow, sized to the beam, instead of a white ball. On the sea it sits on the water, not on the seabed.
 - Pieces on the same bone are attached to each other, so far fewer are moved each frame.
 - The checks for ground, walls and towers are shared between the Reapers that are out.
 - More parts per Reaper:
@@ -42,7 +48,7 @@ These changes are in the source but not in a release yet, so `Cargo.toml` and th
   |---|---|---|---|---|
   | Sovereign | 107 | 117 | 75 | 85 |
   | Harbinger | 124 | 141 | 75 | 92 |
-  | Destroyer | 76 | 135 | 63 | 122 |
+  | Destroyer | 76 | 154 | 63 | 123 |
 
 - With all three walking, the plugin takes about 3 to 4.5 ms a frame (RTX 3080 test PC). It was 4 to 5 ms in v0.8.0, with far fewer moving parts.
 

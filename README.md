@@ -5,12 +5,14 @@ A **2 km Sovereign-class Reaper**, the **2 km Harbinger** and a **160 m Destroye
 This repository ships **code only**. Every model, texture and sound is rebuilt on your PC from your own copies of *Mass Effect 3 Legendary Edition* and *GTA VI* by the setup script.
 
 ## Features
-- **Destroyer (`F1`): 160 m (its canon size), 120 body parts, 122 add-on models.**
+- **Destroyer (`F1`): 160 m (its canon size), 120 body parts, 123 add-on models.**
   - ME3's destroyer without the cannon on its back, built from its own four meshes, textures and skeleton, with its own BioWare animations (`CB_Idle`, `CB_Walk`, `CB_Fire`, `CB_OpenMouthPose`).
   - **Gliding landing.** It doesn't drop straight down like the others. It comes in folded up for flight, nose down, on a long shallow glide. It flares nose-up as it brakes, and unfolds its legs (ME3's fold, staggered leg by leg) in the last few seconds. Its hind feet touch down first, like an airliner's main gear. Its nose then comes down onto its front feet with a stomp, a crouch and a flash, and it slides to a stop on its planted feet.
   - **Walks on its legs.** Every step is planned (`src/gait.rs`). It walks at 0.4× its canon pace (about 6 m/s on average, in two pushes per 12.5 s cycle), two diagonal feet at a time. As a foot lifts, it picks its next foothold where the body will be when it lands: a level spot on the street or on a roof, clear of towers and of its other feet. A foot that is down stays exactly where it landed until it lifts again, on turns too. The body rises, dips and leans with what its feet stand on, and waits if a leg is near full stretch.
   - **Its feet grip.** The two big claws on each foot stand spread on the ground, each at its own height. They close to a point as the foot lifts, and open again just before it lands, as in ME3. Their hydraulic pistons follow, and so does the dew claw.
-  - **One projector**, behind the four armoured face plates. As it charges (3 s), the plates swing open as in ME3 and bare the glowing emitter, and it slows to a halt. The beam fires straight ahead from the emitter, so the Destroyer turns to face what it shoots. The head lunges forward as the charge completes, the plates close after the burst, and it walks on.
+  - **One projector**, behind the four armoured face plates. As it charges, the plates swing open as in ME3 and bare the glowing emitter. The beam fires straight ahead from the emitter, so the Destroyer turns to face what it shoots.
+    - **Ordinary shots are fired on the move:** a 3 s charge and a 3.4 s burst, without breaking its stride. It breaks off if it walks up to its target or has to turn away from it.
+    - **A charged shot follows every two or three of those.** It stops, plants all four feet and charges for 6 s. Its body draws back, then lunges forward as it fires (ME3's own `CB_Fire` move) while its feet stay where they are. The beam is 2.2× as thick and lasts 5 s, with bigger blasts and a wider sweep. It then straightens up and walks on.
   - Its head proper, the pod below the plates, has five three-segment claws that move with ME3's idle, walk and fire animations.
 - **Harbinger (`F3`): 2,000 m, 141 entities, 92 add-on models.**
   - It's built from its own ME3 mesh (`HarbingerA_MDL`), and walks on four legs with Sovereign's animations enlarged.
@@ -80,7 +82,7 @@ It does the whole job, start to finish:
    - `Prop_Am_Camera_Action_01a.#dr` and `am_electronics.#typ`, the model and archetype templates for the body parts.
    - `le_led_diode_02_red.#dr`, the self-lit shader for the beams and projector cores.
 5. Converts everything:
-   - 299 `.zdr` + 299 `.ztyp` props (Sovereign 85, Harbinger 92, Destroyer 122)
+   - 300 `.zdr` + 300 `.ztyp` props (Sovereign 85, Harbinger 92, Destroyer 123)
    - 16 `.dgtex` textures
    - `src/reaper_anims.bin`, `src/reaper_des_anims.bin`, `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs`
 6. Compiles `ReaperVI.asi`. If a prebuilt `ReaperVI.asi` sits beside the script (a release) and the sizes are the defaults, it uses that instead and needs no Rust.
@@ -144,7 +146,7 @@ Other flags:
 
 ## Controls and configuration
 - **`F8`** spawns or despawns Sovereign, **`F3`** Harbinger and **`F1`** the Destroyer. Change them with `hotkey_vk`, `hotkey_harbinger_vk` and `hotkey_destroyer_vk` in `plugins/ReaperVI.ini`.
-- **VISE menu**, for each Reaper: spawn (patrol or static), despawn, fire a beam, sound the horn.
+- **VISE menu**, for each Reaper: spawn (patrol or static), despawn, fire a beam, sound the horn. The Destroyer also has a button for its charged shot.
 - **`plugins/ReaperVI.ini`** is created on first launch. Its keys:
 
 | Key | What it sets |

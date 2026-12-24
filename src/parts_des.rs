@@ -2,7 +2,7 @@
 //! rebuild the assets instead. Body parts in spawn order, each driven by one pose bone
 //! (`pose_idx`, 0 = Root) with its model origin at `origin` in that bone's frame (RAGE m).
 
-use crate::model::{BodyPart, GunMount, LegCapsule, ReaperModel};
+use crate::model::{BodyPart, ChargedBeam, GunMount, LegCapsule, ReaperModel};
 
 pub static MODEL: ReaperModel = ReaperModel {
     height_m: 160.0,
@@ -11,6 +11,7 @@ pub static MODEL: ReaperModel = ReaperModel {
     beam_name: "reaper_des_beam",
     beam_hash: 0xB54F624FE036A6E3,
     beam_seg_len_m: 20.0,
+    charged_beam: Some(ChargedBeam { name: "reaper_des_beam_heavy", hash: 0x66511BEB64A818A3, seg_len_m: 40.0, width: 2.2 }),
     body_parts: &BODY_PARTS,
     guns: &GUNS,
     leg_capsules: &LEG_CAPSULES,
