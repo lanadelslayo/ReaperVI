@@ -723,6 +723,18 @@ impl AnimBank {
         (len(p[up].pos, p[lo].pos) + len(p[lo].pos, self.foot_tips_local(p, self.scale)[k])) * s / self.scale
     }
 
+    /// The pose bone leg `k`'s foot goes with (its shin's, or its ankle's).
+    pub fn foot_slot(&self, k: usize) -> usize {
+        let (_, lo, ankle, _) = self.chains[k];
+        ankle.unwrap_or(lo)
+    }
+
+    /// Which way is down in the frame of leg `k`'s foot, in `pose`.
+    pub fn foot_down(&self, pose: &Pose, k: usize) -> [f32; 3] {
+        let q = pose[self.foot_slot(k)].quat;
+        quat_rot([-q[0], -q[1], -q[2], q[3]], [0.0, 0.0, -1.0])
+    }
+
     /// Leg `k`'s hip joint in `pose`.
     pub fn hip(&self, pose: &Pose, k: usize) -> [f32; 3] {
         pose[self.chains[k].0].pos

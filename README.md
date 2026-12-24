@@ -13,7 +13,7 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - By default 20 to 45 minutes of free roam lie between two. Start or end one, or turn them off, in the VISE menu.
 - **Destroyer (`F1`): 160 m (its canon size), 120 body parts, 123 add-on models.**
   - ME3's destroyer without the cannon on its back, built from its own four meshes, textures and skeleton, with its own BioWare animations (`CB_Idle`, `CB_Walk`, `CB_Fire`, `CB_OpenMouthPose`).
-  - **Gliding landing.** It doesn't drop straight down like the others. It comes in folded up for flight, nose down, on a long shallow glide. It flares nose-up as it brakes, and unfolds its legs (ME3's fold, staggered leg by leg) in the last few seconds. Its hind feet touch down first, like an airliner's main gear. Its nose then comes down onto its front feet with a stomp, a crouch and a flash, and it slides to a stop on its planted feet.
+  - **Gliding landing.** It doesn't drop straight down like the others. It picks a way in with few buildings in it, and comes in folded up for flight, nose down, on a long glide. It flares nose-up as it brakes, unfolds its legs (ME3's fold, staggered leg by leg) in the last few seconds, and sinks onto them. Its hind feet touch down first, like an airliner's main gear. Its nose then comes down onto its front feet with a stomp, a crouch and a flash, and it slides to a stop on its planted feet.
   - **Walks on its legs.** Every step is planned (`src/gait.rs`). It walks at 0.4× its canon pace (about 6 m/s on average, in two pushes per 12.5 s cycle), two diagonal feet at a time. As a foot lifts, it picks its next foothold where the body will be when it lands: a level spot on the street or on a roof, clear of towers and of its other feet. A foot that is down stays exactly where it landed until it lifts again, on turns too. The body rises, dips and leans with what its feet stand on, and waits if a leg is near full stretch.
   - **Its feet grip.** The two big claws on each foot stand spread on the ground, each at its own height. They close to a point as the foot lifts, and open again just before it lands, as in ME3. Their hydraulic pistons follow, and so does the dew claw.
   - **One projector**, behind the four armoured face plates. As it charges, the plates swing open as in ME3 and bare the glowing emitter. The beam fires straight ahead from the emitter, so the Destroyer turns to face what it shoots.
@@ -40,8 +40,10 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
 - **The Reaper horn.**
   - ME3's iconic horn sounds once as it lands (a London horn).
   - While it hunts, it plays one of 7 takes from Tuchanka, London and the Earth prologue, chosen at random every 22–34 s.
-  - Its range scales with the Reaper, so you hear it across the map. Footstep stomps, servo whine and beam charge/sweep sounds play too, all positioned in 3D through VISE's XAudio2 audio (`scripts/reaper_vi_audio.luau`).
-- **Solid bodies.** Every body part, hull to feet, carries 16 collision boxes fitted to its mesh, so vehicles, aircraft and people can hit it. The Reapers themselves move by script: nothing can push them over.
+  - The Destroyer has its own horns, calls, landing roar, footsteps, servos and laser, from its fights on Rannoch and Tuchanka.
+  - Sovereign and Harbinger have the capital ships' touchdown, footsteps, servos and take-off, and the ground tears where their beams hit. Sovereign's voice and laser are those of the Reapers on Earth.
+  - Its range scales with the Reaper, as the other sounds' do, so you hear it across the map. Footstep stomps, servo whine and beam charge/sweep sounds play too, all positioned in 3D through VISE's XAudio2 audio (`scripts/reaper_vi_audio.luau`).
+- **Solid bodies.** Every body part, hull to feet, carries 16 to 72 collision boxes fitted to its mesh, so vehicles, aircraft and people can hit it. The Reapers themselves move by script: nothing can push them over.
 - **Several at once.** Each part of a Reaper takes a slot in a few of the game's fixed-size lists, and GTA VI stops when one is full. ReaperVI asks for bigger lists in memory while the game starts (`src/pools.rs`), and doesn't send a Reaper there is no room for.
 - **Buildings.** It scans ahead for buildings too tall to walk on and walks round them, choosing the clear heading nearest its goal. If it is boxed in, it slows down while it turns out. Its feet plant on lower roofs: up to 112 m for Sovereign and Harbinger, and 35 m (about 11 storeys) for the Destroyer, whose hips stand only 27–35 m up. A swinging foot rises before it reaches the wall. Legs that still go into a building set off a blast, a crash and camera shake.
 - **Storm weather and lightning** as it arrives (optional).
@@ -83,7 +85,7 @@ It does the whole job, start to finish:
 
 1. Installs Pillow. Downloads the open-source tools: VISE, OpenRAGE, UE Viewer (`umodel`) and `vgmstream-cli`.
 2. Extracts Sovereign's mesh, animations and 4K textures from ME3 LE (`BioD_Cat002_080Reapers.pcc`), Harbinger's mesh (`BioD_End001_900Facility.pcc`), and the Destroyer's meshes and textures (`BioD_Gth002_999Reaper.pcc`) and animations (`BioD_Kro002_875Reaper.pcc`).
-3. Extracts and decodes the Reaper audio from ME3 LE: the landing horn, 7 hunting horns, stomp, beam charge/sweep, servos, and Harbinger's laser and growls.
+3. Extracts and decodes the Reaper audio from ME3 LE: the landing horn, 7 hunting horns, beam charge, Harbinger's laser and growls, the Destroyer's own set (24 clips from Rannoch and Tuchanka), and the capital ships' set (46 clips from the Earth prologue, Thessia and London).
 4. Extracts 3 stock GTA VI files with OpenRAGE:
    - `Prop_Am_Camera_Action_01a.#dr` and `am_electronics.#typ`, the model and archetype templates for the body parts.
    - `le_led_diode_02_red.#dr`, the self-lit shader for the beams and projector cores.
@@ -148,7 +150,7 @@ Other flags:
    - `target/release/reaper_vi.dll` goes to `plugins/ReaperVI.asi`.
    - The `.zdr`/`.ztyp` files go to `plugins/ReaperVI_assets/`, and so do `src/reaper_anims.bin`, `src/reaper_des_anims.bin` and the three `src/reaper_*_shape.bin` files (without those, beam glows near a leg can start late).
    - The `.dgtex` files go to `mods/textures/reaper_vi/`.
-   - `scripts/reaper_vi_audio.luau` goes to `scripts/`, and the 22 `.wav` clips to `scripts/reaper_vi_audio/`.
+   - `scripts/reaper_vi_audio.luau` goes to `scripts/`, and the 92 `.wav` clips to `scripts/reaper_vi_audio/`.
 
 ## Controls and configuration
 - **`F8`** spawns or despawns Sovereign, **`F3`** Harbinger and **`F1`** the Destroyer. During an invasion each key sends away every Reaper of its class. Change them with `hotkey_vk`, `hotkey_harbinger_vk` and `hotkey_destroyer_vk` in `plugins/ReaperVI.ini`.

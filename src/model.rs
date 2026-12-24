@@ -80,6 +80,54 @@ pub struct ChargedShot {
     pub sweep: f32,
 }
 
+/// A class's audio clips, by their names in `scripts/reaper_vi_audio.luau` (a name there is one WAV or
+/// a set the script picks from at random).
+pub struct Sounds {
+    /// Its call as it lands, its feet hitting the ground, and its engines as it takes off.
+    pub land: &'static str,
+    pub touchdown: &'static str,
+    pub leave: Option<&'static str>,
+    /// One of these at random per hunting call.
+    pub hunt: &'static [&'static str],
+    /// A foot coming down as it walks.
+    pub step: &'static str,
+    /// Its joints as it walks, and the seconds between two of them (least and most).
+    pub servo: &'static str,
+    pub servo_s: [f32; 2],
+    pub servo_gain: f32,
+    /// Played together as a projector starts to charge, and as it fires.
+    pub charge: &'static [&'static str],
+    pub fire: &'static [&'static str],
+    /// Seconds after which `fire` plays again while the beam still burns, for clips shorter than it.
+    pub fire_again_s: Option<f32>,
+    /// The ground tearing where a beam runs over it.
+    pub rip: Option<&'static str>,
+    /// The same for its charged shot (unused by a class without one).
+    pub charged_charge: &'static [&'static str],
+    pub charged_fire: &'static [&'static str],
+}
+
+/// The big two share ME3's capital-ship sounds: London's horn as they come in and the Earth prologue's
+/// landing as they touch down, Tuchanka's, London's and Earth's horns while hunting, the footfalls and
+/// servos of Earth, Thessia and London, and Earth's laser.
+const BIG_SOUNDS: Sounds = Sounds {
+    land: "horn_land",
+    touchdown: "big_land",
+    leave: Some("big_leave"),
+    hunt: &["horn", "sov_vox"],
+    step: "big_step",
+    servo: "big_servo",
+    servo_s: [6.0, 12.0],
+    // (Recorded about 12 dB quieter than the Destroyer's)
+    servo_gain: 2.0,
+    charge: &["beam_charge"],
+    fire: &["sov_fire", "sov_laser_a", "sov_laser_b"],
+    fire_again_s: None,
+    rip: Some("big_rip"),
+    charged_charge: &["beam_charge"],
+    charged_fire: &["sov_fire", "sov_laser_a", "sov_laser_b"],
+};
+
 /// How one class behaves. Distances named `_320` are for a 320 m Reaper and are multiplied by
 /// [`ReaperClass::scale`].
 pub struct ReaperClass {
@@ -104,6 +152,8 @@ pub struct ReaperClass {
     pub bow_gun: bool,
     /// Buildings up to this tall (m at 320 m) are walked on: feet plant on their roofs.
     pub step_on_320: f32,
+    /// How far its feet reach round their middles (m at 320 m), from its meshes (`gait.rs` `print_foot_sizes`).
+    pub foot_r_320: f32,
     /// Buildings taller than this (m at 320 m) are walked round. Between the two, legs smash in.
     pub tower_z_320: f32,
     /// Walk playback: `None` follows `patrol_speed_mps`; `Some(r)` plays the walk at `r` x its
@@ -140,13 +190,15 @@ pub struct ReaperClass {
     /// Radius of its beam rods (m at 320 m), as the builder makes them; the overlay's glow and aura
     /// are sized from it.
     pub beam_r_320: f32,
-    /// Audio clips (see `scripts/reaper_vi_audio.luau`): one of `hunt_clips` at random per call.
-    pub hunt_clips: &'static [&'static str],
-    /// Clips played together when a projector fires.
-    pub fire_clips: &'static [&'static str],
+    pub sounds: Sounds,
 }
 
 impl ReaperClass {
+    /// What its feet can stand on.
+    pub fn sole(&self) -> crate::buildings::Sole {
+        crate::buildings::Sole { step_on: self.step_on_320 * self.scale(), r: (self.foot_r_320 * self.scale()).min(9.0) }
+    }
+
     /// Size relative to the 320 m build every hand-tuned constant was set at.
     pub fn scale(&self) -> f32 {
         self.model.height_m / 320.0
@@ -171,6 +223,7 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         gait: &crate::gait::HEAVY,
         bow_gun: false,
         step_on_320: 18.0,
+        foot_r_320: 10.0,
         tower_z_320: 66.0,
         walk_rate: None,
         turn_rate: 1.0,
@@ -196,8 +249,7 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         glide_landing: false,
         muzzle_flare: false,
         beam_r_320: 0.7,
-        hunt_clips: &["horn"],
-        fire_clips: &["beam_sweep"],
+        sounds: BIG_SOUNDS,
     },
     // No front leg: its three muzzles sit on the front plate, ahead of its legs, so it can face
     // its target and shoot closer to its feet.
@@ -213,6 +265,7 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         gait: &crate::gait::HEAVY,
         bow_gun: false,
         step_on_320: 18.0,
+        foot_r_320: 10.0,
         tower_z_320: 66.0,
         walk_rate: None,
         turn_rate: 1.0,
@@ -230,8 +283,13 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         glide_landing: false,
         muzzle_flare: true,
         beam_r_320: 0.7,
-        hunt_clips: &["horn", "har_vox"],
-        fire_clips: &["har_laser_attack", "har_laser_a", "har_laser_b"],
+        // Its own calls, and the laser of ME3's finale (a start and two layers of beam)
+        sounds: Sounds {
+            hunt: &["horn", "har_vox"],
+            fire: &["har_laser_attack", "har_laser_a", "har_laser_b"],
+            charged_fire: &["har_laser_attack", "har_laser_a", "har_laser_b"],
+            ..BIG_SOUNDS
+        },
     },
     // ME3's destroyer without the back cannon, at its codex 160 m. Its own skeleton and animations
     // (CB_Idle, CB_Walk, CB_Fire). One projector, deep in the head, fires straight ahead through
@@ -255,10 +313,12 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         // 35 m: its hips stand 27-35 m up on 23 + 51 m legs, so it can plant a foot on an
         // 11-storey roof; anything taller it walks round
         step_on_320: 70.0,
+        foot_r_320: 18.0,
         tower_z_320: 70.0,
-        // 0.4 x its canon pace (17.65 m/s at 160 m; the user found it far too quick, 2026-12-22):
-        // about 7 m/s, a 12.5 s step cycle
-        walk_rate: Some(0.4),
+        // 0.4 x its canon pace (17.65 m/s at 160 m; the user found it far too quick, 2026-12-22), about
+        // 7 m/s, until its stride was cut from 80 to 75 m (2026-12-24): 0.425 keeps its speed, with an
+        // 11.8 s step cycle
+        walk_rate: Some(0.425),
         // 4.0 until 2026-12-22: up to 14 degrees/s (27 on detours) while walking 6 m/s spun it on the spot
         // with its planted feet dragged round; 1.25 is 4.3 degrees/s (8.6 on detours), which its legs
         // can follow with catch-up steps.
@@ -280,8 +340,27 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         glide_landing: true,
         muzzle_flare: false,
         beam_r_320: 1.12,
-        hunt_clips: &["horn"],
-        fire_clips: &["beam_sweep"],
+        // Its own sounds from ME3's Rannoch fight (2026-12-24): the roar it rises with for the landing,
+        // Rannoch's horns and calls, footfalls and servos, and the laser cover opening as it charges.
+        // The shot on the move is Tuchanka's Destroyer laser; the charged one is Rannoch's stationary
+        // laser, which ME3 also gives Harbinger (hence the clips' names).
+        sounds: Sounds {
+            land: "des_land",
+            touchdown: "stomp",
+            leave: None,
+            hunt: &["des_horn", "des_call"],
+            step: "des_step",
+            servo: "des_servo",
+            servo_s: [8.0, 14.0],
+            servo_gain: 0.55,
+            charge: &["des_open"],
+            // These last 2.0-2.6 s and fade from 1.5 s on; the beam burns 3.4 s
+            fire: &["des_laser"],
+            fire_again_s: Some(1.6),
+            rip: None,
+            charged_charge: &["des_open", "beam_charge"],
+            charged_fire: &["har_laser_attack", "har_laser_a", "har_laser_b"],
+        },
     },
 ];
 

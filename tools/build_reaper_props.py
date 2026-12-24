@@ -686,14 +686,14 @@ def inflate_all_drawable_bounds(zdr_bytes: bytes, sym_extent: float) -> bytes:
 
 
 def make_solid(zdr_bytes: bytes, mesh_obj, name: str) -> bytes:
-    """Replaces the donor's collision shapes with 16 boxes fitted to the mesh."""
-    _, _, sf, _ = struct.unpack_from("<4I", zdr_bytes, 0)
+    """Replaces the donor's collision shapes with boxes fitted to the mesh."""
+    _, _, sf, gf = struct.unpack_from("<4I", zdr_bytes, 0)
     r = vzdr.Resource(zdr_bytes[rsc8.HEADER_SIZE:], sf & rsc8.SYSTEM_SIZE_MASK)
     ph = r.sp(0xC8)
     assert ph is not None, f"{name}: the donor has no collision composite"
     boxes = collision_boxes.fit_boxes([tuple(p) for p in mesh_obj.pos], [tuple(t) for t in mesh_obj.tris])
-    collision_boxes.write_boxes(r.sys, ph, r.sp, boxes)
-    return bytes(zdr_bytes[:rsc8.HEADER_SIZE]) + bytes(r.sys) + bytes(r.gfx)
+    collision_boxes.write_boxes(r.sys, ph, r.sp, boxes, vzdr.SYS)
+    return rsc8.resource(r.sys, r.gfx, sf, gf)
 
 
 def patch_archetype_bounds(typ_bytes: bytes, model_name: str, sym_extent: float, lod_dist: float, hd_dist: float) -> bytes:

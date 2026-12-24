@@ -11,14 +11,41 @@ local CLIPS: { [string]: string } = {
     har_laser_attack = "reaper_vi_audio/har_laser_attack.wav",
     har_laser_a = "reaper_vi_audio/har_laser_a.wav",
     har_laser_b = "reaper_vi_audio/har_laser_b.wav",
+    -- The Destroyer's own (Rannoch): the roar it rises with, and its laser cover opening
+    des_land = "reaper_vi_audio/des_land.wav",
+    des_open = "reaper_vi_audio/des_open.wav",
+    -- The capital ships' own: landing and firing on Earth, and a Reaper taking off from London
+    big_land = "reaper_vi_audio/big_land.wav",
+    big_leave = "reaper_vi_audio/big_leave.wav",
+    sov_fire = "reaper_vi_audio/sov_fire.wav",
+    sov_laser_a = "reaper_vi_audio/sov_laser_a.wav",
+    sov_laser_b = "reaper_vi_audio/sov_laser_b.wav",
 }
 
 -- These pick one of `<file>_1..n` at random, never the same one twice running: "horn" (hunting,
--- and the menu's horn button) and Harbinger's growls. The landing has its own clip, "horn_land".
+-- and the menu's horn button), Harbinger's growls and the Destroyer's sets. The landing has its own
+-- clip, "horn_land" ("des_land" for the Destroyer).
 local RANDOM_CLIPS: { [string]: { file: string, n: number, last: number } } = {
     horn = { file = "horn_hunt", n = 7, last = 0 },
     har_vox = { file = "har_vox", n = 7, last = 0 },
+    -- The Destroyer's own: Rannoch's horns, calls, footfalls and servos, and Tuchanka's laser
+    des_horn = { file = "des_horn", n = 3, last = 0 },
+    des_call = { file = "des_call", n = 5, last = 0 },
+    des_step = { file = "des_step", n = 5, last = 0 },
+    des_servo = { file = "des_servo", n = 5, last = 0 },
+    des_laser = { file = "des_laser", n = 4, last = 0 },
+    -- The capital ships' own: footfalls and servos, the ground tearing under a beam, and the voices of
+    -- the Reapers on Earth
+    big_step = { file = "big_step", n = 13, last = 0 },
+    big_servo = { file = "big_servo", n = 14, last = 0 },
+    big_rip = { file = "big_rip", n = 5, last = 0 },
+    sov_vox = { file = "sov_vox", n = 9, last = 0 },
 }
+
+-- Calls that are logged each time they play; of any other clip, the first 8 each session
+local LOGGED: { [string]: boolean } =
+    { horn = true, horn_land = true, har_vox = true, sov_vox = true, des_horn = true, des_call = true, des_land = true, big_land = true, big_leave = true }
+local other_logs = {}
 
 local function pick_clip(name: string): string?
     local r = RANDOM_CLIPS[name]
@@ -286,7 +313,10 @@ vise.events.on("reaper_vi:audio", function(payload: any)
         if not played and fail_logs < 20 then
             fail_logs += 1
             vise.log(string.format("reaper_vi_audio: %s did not play (%s) at %s", tostring(payload.clip), tostring(id), dist))
-        elseif played and (payload.clip == "horn" or payload.clip == "horn_land" or payload.clip == "har_vox") then
+        elseif played and (LOGGED[tostring(payload.clip)] or (other_logs[tostring(payload.clip)] or 0) < 8) then
+            if not LOGGED[tostring(payload.clip)] then
+                other_logs[tostring(payload.clip)] = (other_logs[tostring(payload.clip)] or 0) + 1
+            end
             vise.log(string.format("reaper_vi_audio: %s id=%d at %s (near %.0f, far %.0f, vol %.2f)", clip, id, dist, near, far, vol))
         end
         if played then

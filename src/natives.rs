@@ -79,7 +79,6 @@ pub mod hash {
     pub const GET_SHAPE_TEST_RESULT: u64 = 0xAEF7_04E2_1217_5383;
 
     pub const ADD_EXPLOSION: u64 = 0x6256_DACF_8290_A709;
-    pub const START_SCRIPT_FIRE: u64 = 0xFBAF_C777_947C_9E81;
     pub const DRAW_LIGHT_WITH_RANGE: u64 = 0xF206_D80B_2D26_1FB3;
 
     pub const SET_CURR_WEATHER_STATE: u64 = 0x5E21_92A2_05C1_C357;
@@ -148,7 +147,6 @@ pub fn name_of(h: u64) -> &'static str {
         hash::START_EXPENSIVE_SYNC_LOS_PROBE => "START_EXPENSIVE_SYNC_LOS_PROBE",
         hash::GET_SHAPE_TEST_RESULT => "GET_SHAPE_TEST_RESULT",
         hash::ADD_EXPLOSION => "ADD_EXPLOSION",
-        hash::START_SCRIPT_FIRE => "START_SCRIPT_FIRE",
         hash::DRAW_LIGHT_WITH_RANGE => "DRAW_LIGHT_WITH_RANGE",
         hash::SET_CURR_WEATHER_STATE => "SET_CURR_WEATHER_STATE",
         hash::SET_WEATHER_TYPE_FROZEN => "SET_WEATHER_TYPE_FROZEN",
@@ -554,11 +552,13 @@ pub fn has_collision_loaded_around(host: HostPtr, pos: [f32; 3]) -> bool {
 /// The game keeps a table of the whole map's heights, loaded or not: for each square of this many metres,
 /// its highest and lowest point (in steps of 2.77 m, rounded outwards). Measured 2026-12-24 against the
 /// real collision at 2,444 points round Bayfront: the street is `STREET_UP_M` over the lowest point, the
-/// seabed `BED_UP_M`, and a roof `ROOF_DOWN_M` under the highest (medians).
+/// seabed `BED_UP_M`, and a roof `ROOF_DOWN_M` under the highest (medians). A bridge's road is `DECK_DOWN_M`
+/// under it (0.6-2.1 m at four spots, 2026-12-24).
 pub const HEIGHT_CELL_M: f32 = 8.0;
 const STREET_UP_M: f32 = 2.1;
 const BED_UP_M: f32 = 1.0;
 const ROOF_DOWN_M: f32 = 3.4;
+const DECK_DOWN_M: f32 = 1.2;
 /// A roof no higher than this over the street still counts as ground.
 const LOW_ROOF_M: f32 = 10.0;
 
@@ -574,21 +574,29 @@ pub fn height_cell(host: HostPtr, x: f32, y: f32) -> Option<[f32; 2]> {
     Some([high, ask(hash::PATH_GET_APPROX_FLOOR_FOR_POINT).unwrap_or(high).min(high)])
 }
 
-/// The tops of the map's squares, as they are asked for: the square's numbers and its highest point. The map
+/// What is known of the map's squares, as they are asked for: the square's numbers, and that. The map
 /// doesn't change, and a sight line crosses up to 200 squares. A square shares its place with those 1024 away.
-struct Tops(Vec<([i32; 2], f32)>);
+struct Squares<T>(Vec<([i32; 2], T)>);
 
-impl Tops {
+/// Their highest and lowest points.
+static CELLS: Mutex<Squares<[f32; 2]>> = Mutex::new(Squares::new());
+
+/// Like `height_cell`, remembering what it was told.
+pub fn known_cell(host: HostPtr, x: f32, y: f32) -> Option<[f32; 2]> {
+    CELLS.lock().unwrap_or_else(|p| p.into_inner()).at(x, y, || height_cell(host, x, y))
+}
+
+impl<T: Copy + Default> Squares<T> {
     const SIDE: i32 = 1024;
 
     const fn new() -> Self {
         Self(Vec::new())
     }
 
-    /// The top of the square at (x, y), by `ask` the first time. One that has no answer yet is asked again.
-    fn at(&mut self, x: f32, y: f32, ask: impl FnOnce() -> Option<f32>) -> Option<f32> {
+    /// The square at (x, y), by `ask` the first time. One that has no answer yet is asked again.
+    fn at(&mut self, x: f32, y: f32, ask: impl FnOnce() -> Option<T>) -> Option<T> {
         if self.0.is_empty() {
-            self.0 = vec![([i32::MIN; 2], 0.0); (Self::SIDE * Self::SIDE) as usize];
+            self.0 = vec![([i32::MIN; 2], T::default()); (Self::SIDE * Self::SIDE) as usize];
         }
         let sq = [(x / HEIGHT_CELL_M).floor() as i32, (y / HEIGHT_CELL_M).floor() as i32];
         let kept = &mut self.0[(sq[0].rem_euclid(Self::SIDE) + sq[1].rem_euclid(Self::SIDE) * Self::SIDE) as usize];
@@ -645,9 +653,7 @@ fn first_over_line(from: [f32; 3], to: [f32; 3], mut top: impl FnMut(f32, f32) -
 /// Whether a building or hill hides `to` from `from` where the map isn't loaded, so that no ray meets it: the
 /// game only loads what is solid within some 200 m of the player. By the tops of the map's squares.
 fn hidden_by_far_map(host: HostPtr, from: [f32; 3], to: [f32; 3]) -> bool {
-    static TOPS: Mutex<Tops> = Mutex::new(Tops::new());
-    let mut tops = TOPS.lock().unwrap_or_else(|p| p.into_inner());
-    let top = |x: f32, y: f32| tops.at(x, y, || height_cell(host, x, y).map(|c| c[0]));
+    let top = |x: f32, y: f32| known_cell(host, x, y).map(|c| c[0]);
     first_over_line(from, to, top, |p| has_collision_loaded_around(host, p)).is_some()
 }
 
@@ -695,6 +701,55 @@ fn settle(cell: Option<[f32; 2]>, hit: Option<f32>, hint_z: f32, around: impl Fn
     let street = low + if bed { BED_UP_M } else { STREET_UP_M };
     let top = hit.unwrap_or_else(|| if high - low < 3.0 { street } else { (high.min(around()) - ROOF_DOWN_M).max(street) });
     Surface { street: if top - street < 2.0 { top } else { street }, top }
+}
+
+/// Something over water with open water this near (squares) on both sides of it is a bridge.
+const DECK_HALF: i32 = 5;
+
+/// The deck of a bridge over water in square `at`, if there is one. `cell`: a square's highest and lowest point.
+fn deck_of(at: [i32; 2], cell: &mut dyn FnMut([i32; 2]) -> Option<[f32; 2]>) -> Option<f32> {
+    let [high, low] = cell(at)?;
+    if high < 4.0 || low >= -2.0 {
+        return None;
+    }
+    let mut water = |d: [i32; 2]| (1..=DECK_HALF).any(|n| cell([at[0] + d[0] * n, at[1] + d[1] * n]).is_some_and(|c| c[0] < 4.0 && c[1] < -2.0));
+    [[1, 0], [0, 1], [1, 1], [1, -1]].iter().any(|d| water(*d) && water([-d[0], -d[1]])).then_some(high - DECK_DOWN_M)
+}
+
+/// The deck of a bridge within `r` of (x, y): the middle one of its squares' heights (a pylon or a lamp
+/// stands out over it). Not of a post or a buoy, a square or two.
+fn deck_within(x: f32, y: f32, r: f32, cell: &mut dyn FnMut([i32; 2]) -> Option<[f32; 2]>) -> Option<f32> {
+    const M: f32 = HEIGHT_CELL_M;
+    let sq = |v: f32| (v / M).floor() as i32;
+    let mut decks = Vec::new();
+    for i in sq(x - r)..=sq(x + r) {
+        for j in sq(y - r)..=sq(y + r) {
+            // Its nearest point
+            let off = |v: f32, i: i32| (v - v.clamp(i as f32 * M, (i + 1) as f32 * M)).abs();
+            if off(x, i).hypot(off(y, j)) <= r {
+                decks.extend(deck_of([i, j], cell));
+            }
+        }
+    }
+    decks.sort_by(f32::total_cmp);
+    (decks.len() >= 3).then(|| decks[decks.len() / 2])
+}
+
+/// The deck of a bridge over water within `r` of (x, y), loaded or not.
+pub fn deck_under(host: HostPtr, x: f32, y: f32, r: f32) -> Option<f32> {
+    let mid = |i: i32| (i as f32 + 0.5) * HEIGHT_CELL_M;
+    deck_within(x, y, r, &mut |c| known_cell(host, mid(c[0]), mid(c[1])))
+}
+
+/// What `surface` and `deck_under` say where no map is loaded, by a table of the squares' heights.
+#[cfg(test)]
+pub fn by_table(x: f32, y: f32, r: f32, cell: &mut dyn FnMut([i32; 2]) -> Option<[f32; 2]>) -> (Surface, Option<f32>) {
+    let [i, j] = [x, y].map(|v| (v / HEIGHT_CELL_M).floor() as i32);
+    let mut least = f32::MAX;
+    for (a, b) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+        least = least.min(cell([i + a, j + b]).map_or(f32::MAX, |c| c[0]));
+    }
+    (settle(cell([i, j]), None, 0.0, || least), deck_within(x, y, r, cell))
 }
 
 /// The ground at (x, y): the street, or a low roof on it.
@@ -865,17 +920,6 @@ pub fn add_explosion(host: HostPtr, pos: [f32; 3], exp_type: i32, scale: f32, ca
     c.push_bool(false); // visible
     c.push_f32(cam_shake);
     let _ = host.call_native(hash::ADD_EXPLOSION, &mut c);
-}
-
-pub fn start_script_fire(host: HostPtr, pos: [f32; 3]) {
-    if !finite3(pos, "start_script_fire") { return; }
-    let mut c = ViseNativeCtxV1::new();
-    c.push_vec3(pos);
-    c.push_f32(20.0);
-    c.push_u64(0);
-    c.push_f32(1.0);
-    c.push_i32(0);
-    let _ = host.call_native(hash::START_SCRIPT_FIRE, &mut c);
 }
 
 pub fn draw_light(host: HostPtr, pos: [f32; 3], r: i32, g: i32, b: i32, range: f32, intensity: f32) {
@@ -1064,13 +1108,13 @@ pub fn remove_blip(host: HostPtr, mut blip: i32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{first_over_line, settle, stands_at, Surface, Tops, HEIGHT_CELL_M};
+    use super::{deck_within, first_over_line, settle, stands_at, Squares, Surface, HEIGHT_CELL_M};
 
     #[test]
     fn a_far_tower_hides_what_is_behind_it() {
         // Streets at 5 m, and one tower of 120 m on two squares by two, 400 m out
         let tower = |x: f32, y: f32| (400.0..416.0).contains(&x) && (-8.0..8.0).contains(&y);
-        let (mut tops, mut asked) = (Tops::new(), 0);
+        let (mut tops, mut asked) = (Squares::new(), 0);
         let mut meets = |from: [f32; 3], to: [f32; 3], loaded: bool| {
             let top = |x: f32, y: f32| {
                 tops.at(x, y, || {
@@ -1133,5 +1177,31 @@ mod tests {
         assert_eq!(at(2.5, -8.5, Some(-8.0), 2.5), [-8.0, -8.0]);
         // Off the map
         assert_eq!(settle(None, None, 7.0, || 0.0), Surface { street: 7.0, top: 7.0 });
+    }
+
+    #[test]
+    fn finds_bridges_under_a_foot() {
+        // A bridge two squares wide over a bay running north, its deck about 17 m up, with a pylon; a town on
+        // the shore from square 40 east; a buoy
+        let mut map = |c: [i32; 2]| {
+            Some(match c {
+                [0..=1, 7] => [60.0, -9.0],
+                [0..=1, _] => [20.0, -9.0],
+                [-20, 3] => [6.0, -9.0],
+                [40, _] => [50.0, -4.0],
+                [x, _] if x > 40 => [50.0, 1.0],
+                _ => [0.5, -9.0],
+            })
+        };
+        let mut under = |x: f32, y: f32, r: f32| deck_within(x, y, r, &mut map);
+        // On it, and with only an edge of the foot on it
+        for (x, r) in [(8.0, 9.0), (8.0, 62.0), (-50.0, 62.0), (70.0, 62.0)] {
+            assert!(under(x, 40.0, r).is_some_and(|z| (z - 18.8).abs() < 0.1), "{x} {r}: {:?}", under(x, 40.0, r));
+        }
+        assert_eq!(under(-80.0, 40.0, 62.0), None);
+        assert_eq!(under(30.0, 40.0, 9.0), None);
+        // Neither the buoy nor the houses at the water's edge
+        assert_eq!(under(-156.0, 28.0, 40.0), None);
+        assert_eq!(under(330.0, 40.0, 62.0), None);
     }
 }
