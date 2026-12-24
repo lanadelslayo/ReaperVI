@@ -17,6 +17,7 @@ use std::ffi::{CString, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::log;
 
@@ -64,8 +65,6 @@ const RVA_REQUEST_OBJECT: usize = 0x0013_6980;
 const RVA_HAS_PENDING_ARCHETYPES: usize = 0x077A_CCD0;
 
 const RAW_VT_OFF_GET_ENTRY_INDEX: usize = 0x2A8;
-const RAW_VT_OFF_GET_HASH32: usize = 0x2B0;
-const RAW_VT_OFF_GET_HASH64: usize = 0x2B8;
 const RAW_VT_OFF_GET_FILE_TYPE_ID: usize = 0x2C0;
 const RAW_VT_OFF_IS_RESOURCE: usize = 0x308;
 const RAW_VT_OFF_GET_RESOURCE_INFO: usize = 0x318;
@@ -88,8 +87,6 @@ struct MapTypesRequestLookup {
 }
 
 type RawGetEntryIndexFn = unsafe extern "C" fn(self_ptr: *mut u8, filename: *const i8) -> u16;
-type RawGetHash32Fn = unsafe extern "C" fn(self_ptr: *mut u8, handle: u32) -> u32;
-type RawGetHash64Fn = unsafe extern "C" fn(self_ptr: *mut u8, handle: u32) -> u64;
 type RawGetFileTypeIdFn = unsafe extern "C" fn(self_ptr: *mut u8, handle: u32) -> u32;
 type RawIsResourceFn = unsafe extern "C" fn(self_ptr: *mut u8, handle: u32) -> u8;
 type RawGetResourceInfoFn = unsafe extern "C" fn(self_ptr: *mut u8, out_info: *mut u32, handle: u32) -> *mut u8;
@@ -115,6 +112,28 @@ struct TrackedState {
     stage: u32,
 }
 
+/// The registration under way: every `.zdr` first, then every `.ztyp`, a few a frame.
+struct Pending {
+    base: usize,
+    raw_ptr: usize,
+    mod_ptr: usize,
+    base_index: u32,
+    pool_id: u32,
+    prefix: String,
+    models: Vec<&'static str>,
+    /// Next file: `0..n` are the drawables, `n..2n` the archetypes.
+    next: usize,
+    zdr_ok: u32,
+    tracked: Vec<(&'static str, u32)>,
+    frames: u32,
+    worst: Duration,
+}
+
+/// Game-thread time a frame may spend registering files. All 426 at once froze the game for
+/// 290-390 ms on the first spawn of a session (2026-12-23).
+const PUMP_BUDGET: Duration = Duration::from_millis(3);
+
+static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
 static REQUESTED_ONCE: AtomicBool = AtomicBool::new(false);
 static CACHED_GAME_BASE: AtomicUsize = AtomicUsize::new(0);
 static PLUGIN_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -252,8 +271,8 @@ unsafe fn log_slot_state(
     }
 }
 
-/// Registers all 8 standalone `.zdr` drawables and 8 `.ztyp` archetypes from
-/// `plugins/ReaperVI_assets/` via a non-`g:` path and submits permanent `MapTypesStore` loads.
+/// Starts registering every add-on `.zdr` drawable and `.ztyp` archetype in
+/// `plugins/ReaperVI_assets/` (through a path form that isn't `g:`). `pump` does the work.
 pub fn request_reaper_addons_once() {
     if REQUESTED_ONCE.swap(true, Ordering::AcqRel) {
         return;
@@ -296,15 +315,10 @@ pub fn request_reaper_addons_once() {
         }
 
         let fn_get_idx: RawGetEntryIndexFn = std::mem::transmute(*((rvt + RAW_VT_OFF_GET_ENTRY_INDEX) as *const usize));
-        let fn_get_h32: RawGetHash32Fn = std::mem::transmute(*((rvt + RAW_VT_OFF_GET_HASH32) as *const usize));
-        let fn_get_h64: RawGetHash64Fn = std::mem::transmute(*((rvt + RAW_VT_OFF_GET_HASH64) as *const usize));
         let fn_get_tid: RawGetFileTypeIdFn = std::mem::transmute(*((rvt + RAW_VT_OFF_GET_FILE_TYPE_ID) as *const usize));
         let fn_is_res: RawIsResourceFn = std::mem::transmute(*((rvt + RAW_VT_OFF_IS_RESOURCE) as *const usize));
         let fn_res_info: RawGetResourceInfoFn = std::mem::transmute(*((rvt + RAW_VT_OFF_GET_RESOURCE_INFO) as *const usize));
-        let fn_reg_file: RegisterStreamingFileFn = std::mem::transmute(base + RVA_REGISTER_STREAMING_FILE);
         let get_module: GetStreamingModuleFn = std::mem::transmute(base + RVA_GET_STREAMING_MODULE);
-        let get_slot: GetModuleSlotFn = std::mem::transmute(base + RVA_GET_MODULE_SLOT);
-        let request_perm: RequestPermanentMapTypesFn = std::mem::transmute(base + RVA_REQUEST_PERMANENT_MAP_TYPES);
 
         let mod_ptr = get_module(MAP_TYPES_FILE_TYPE_ID);
         if mod_ptr.is_null() {
@@ -355,106 +369,109 @@ pub fn request_reaper_addons_once() {
         };
         log::info(&format!("maptypes: selected path scheme [{win_label}] prefix='{win_prefix}'"));
 
-        let models = crate::model::all_models();
-        let model_total = models.len();
-        // Step 1: Register all unique companion .zdr drawables FIRST
-        let mut zdr_ok = 0u32;
-        for &name in &models {
-            let path = format!("{win_prefix}\\{}.zdr", name);
-            let Ok(cpath) = CString::new(path.as_bytes()) else { continue };
-            let raw_idx = fn_get_idx(raw_ptr, cpath.as_ptr());
-            if raw_idx == INVALID_RAW_ENTRY_INDEX {
-                log::warn(&format!("maptypes: .zdr GetEntryIndex failed for {}", name));
-                continue;
-            }
-            let is_res = fn_is_res(raw_ptr, raw_idx as u32);
-            let mut str_idx = u32::MAX;
-            let _ = fn_reg_file(&mut str_idx, raw_idx as u32);
-            if str_idx < GAME_INVALID_STR_INDEX {
-                zdr_ok += 1;
-                if name == "reaper_sov_hull" {
-                    let h32 = fn_get_h32(raw_ptr, raw_idx as u32);
-                    let h64 = fn_get_h64(raw_ptr, raw_idx as u32);
-                    log::info(&format!(
-                        "maptypes: registered {}.zdr rawIdx={raw_idx} is_res={is_res} strIdx={str_idx} h32={h32:#010x} h64={h64:#018x}",
-                        name
-                    ));
-                }
-            } else {
-                log::warn(&format!(
-                    "maptypes: RegisterStreamingFile failed for {}.zdr (rawIdx={raw_idx} is_res={is_res} strIdx={str_idx:#x})",
-                    name
-                ));
-            }
-        }
-        log::info(&format!("maptypes: registered {zdr_ok}/{model_total} .zdr drawables"));
-
-        // Step 2: Register all unique standalone .ztyp archetypes and submit permanent MapTypesStore requests
-        let mut ztyp_ok = 0u32;
-        let mut tracked_list: Vec<(&'static str, u32)> = Vec::new();
-        for &name in &models {
-            let path = format!("{win_prefix}\\{}.ztyp", name);
-            let Ok(cpath) = CString::new(path.as_bytes()) else { continue };
-            let raw_idx = fn_get_idx(raw_ptr, cpath.as_ptr());
-            if raw_idx == INVALID_RAW_ENTRY_INDEX {
-                log::warn(&format!("maptypes: .ztyp GetEntryIndex failed for {}", name));
-                continue;
-            }
-            let is_res = fn_is_res(raw_ptr, raw_idx as u32);
-            let mut str_idx = u32::MAX;
-            let _ = fn_reg_file(&mut str_idx, raw_idx as u32);
-            if str_idx >= GAME_INVALID_STR_INDEX || str_idx < base_index {
-                log::warn(&format!(
-                    "maptypes: RegisterStreamingFile failed for {}.ztyp (rawIdx={raw_idx} is_res={is_res} strIdx={str_idx:#x})",
-                    name
-                ));
-                continue;
-            }
-
-            let local_idx = str_idx - base_index;
-            let store_index = ((pool_id & 0x3F) << 22) | local_idx;
-            let slot = get_slot(mod_ptr, store_index);
-            if slot.is_null() {
-                log::warn(&format!("maptypes: null MapTypesStore slot for {} (storeIdx={store_index:#x})", name));
-                continue;
-            }
-
-            *slot.add(0x0C) |= 1;
-            let request_flags: u16 = 2;
-            let mut lookup = MapTypesRequestLookup {
-                table: 0,
-                capacity: 0,
-                slot: 0,
-                inserted: 0xFF,
-                _pad: [0; 7],
-            };
-            request_perm(&mut lookup, &store_index, &str_idx, &request_flags);
-            if lookup.inserted <= 1 {
-                ztyp_ok += 1;
-                tracked_list.push((name, str_idx));
-                log::info(&format!(
-                    "maptypes: registered & requested {}.ztyp (rawIdx={raw_idx} is_res={is_res} local={local_idx} strIdx={str_idx} inserted={})",
-                    name, lookup.inserted
-                ));
-            } else {
-                log::warn(&format!(
-                    "maptypes: request_perm failed for {}.ztyp (strIdx={str_idx} inserted={})",
-                    name, lookup.inserted
-                ));
-            }
-        }
-        log::info(&format!("maptypes: standalone addon setup complete (zdr={zdr_ok}/{model_total}, ztyp={ztyp_ok}/{model_total})"));
-
-        if let Ok(mut g) = TRACKED.lock() {
-            *g = Some(TrackedState {
+        if let Ok(mut g) = PENDING.lock() {
+            *g = Some(Pending {
                 base,
+                raw_ptr: raw_ptr as usize,
                 mod_ptr: mod_addr,
                 base_index,
                 pool_id,
-                requested_str_indices: tracked_list,
-                elapsed: 0.0,
-                stage: 0,
+                prefix: win_prefix,
+                models: crate::model::all_models(),
+                next: 0,
+                zdr_ok: 0,
+                tracked: Vec::new(),
+                frames: 0,
+                worst: Duration::ZERO,
             });
+        }
+    }
+}
+
+/// Whether files are still waiting to be registered.
+pub fn registering() -> bool {
+    PENDING.lock().map_or(false, |g| g.is_some())
+}
+
+/// Registers files for up to `PUMP_BUDGET`. Called every tick; does nothing unless a registration
+/// is under way.
+pub fn pump() {
+    let Ok(mut guard) = PENDING.lock() else { return };
+    let Some(p) = guard.as_mut() else { return };
+    let _span = crate::perf::span("register");
+    let t0 = Instant::now();
+    let n = p.models.len();
+    while p.next < 2 * n && t0.elapsed() < PUMP_BUDGET {
+        let (name, archetype) = (p.models[p.next % n], p.next >= n);
+        unsafe { p.register(name, archetype) };
+        p.next += 1;
+    }
+    p.frames += 1;
+    p.worst = p.worst.max(t0.elapsed());
+    if p.next < 2 * n {
+        return;
+    }
+    log::info(&format!(
+        "maptypes: registered {}/{n} .zdr and {}/{n} .ztyp over {} frames (longest {:.1} ms)",
+        p.zdr_ok, p.tracked.len(), p.frames, p.worst.as_secs_f64() * 1000.0
+    ));
+    if let Ok(mut g) = TRACKED.lock() {
+        *g = Some(TrackedState {
+            base: p.base,
+            mod_ptr: p.mod_ptr,
+            base_index: p.base_index,
+            pool_id: p.pool_id,
+            requested_str_indices: std::mem::take(&mut p.tracked),
+            elapsed: 0.0,
+            stage: 0,
+        });
+    }
+    *guard = None;
+}
+
+impl Pending {
+    /// Registers one file with the streamer; an archetype is also requested for good.
+    unsafe fn register(&mut self, name: &'static str, archetype: bool) {
+        unsafe {
+            let raw_ptr = self.raw_ptr as *mut u8;
+            let rvt = *(raw_ptr as *const usize);
+            let fn_get_idx: RawGetEntryIndexFn = std::mem::transmute(*((rvt + RAW_VT_OFF_GET_ENTRY_INDEX) as *const usize));
+            let fn_reg_file: RegisterStreamingFileFn = std::mem::transmute(self.base + RVA_REGISTER_STREAMING_FILE);
+            let ext = if archetype { "ztyp" } else { "zdr" };
+            let Ok(cpath) = CString::new(format!("{}\\{name}.{ext}", self.prefix)) else { return };
+            let raw_idx = fn_get_idx(raw_ptr, cpath.as_ptr());
+            if raw_idx == INVALID_RAW_ENTRY_INDEX {
+                log::warn(&format!("maptypes: GetEntryIndex failed for {name}.{ext}"));
+                return;
+            }
+            let mut str_idx = u32::MAX;
+            let _ = fn_reg_file(&mut str_idx, raw_idx as u32);
+            if str_idx >= GAME_INVALID_STR_INDEX || (archetype && str_idx < self.base_index) {
+                log::warn(&format!("maptypes: RegisterStreamingFile failed for {name}.{ext} (rawIdx={raw_idx} strIdx={str_idx:#x})"));
+                return;
+            }
+            if !archetype {
+                self.zdr_ok += 1;
+                return;
+            }
+
+            let get_slot: GetModuleSlotFn = std::mem::transmute(self.base + RVA_GET_MODULE_SLOT);
+            let request_perm: RequestPermanentMapTypesFn = std::mem::transmute(self.base + RVA_REQUEST_PERMANENT_MAP_TYPES);
+            let store_index = ((self.pool_id & 0x3F) << 22) | (str_idx - self.base_index);
+            let slot = get_slot(self.mod_ptr as *mut u8, store_index);
+            if slot.is_null() {
+                log::warn(&format!("maptypes: null MapTypesStore slot for {name} (storeIdx={store_index:#x})"));
+                return;
+            }
+            *slot.add(0x0C) |= 1;
+            let request_flags: u16 = 2;
+            let mut lookup = MapTypesRequestLookup { table: 0, capacity: 0, slot: 0, inserted: 0xFF, _pad: [0; 7] };
+            request_perm(&mut lookup, &store_index, &str_idx, &request_flags);
+            if lookup.inserted <= 1 {
+                self.tracked.push((name, str_idx));
+            } else {
+                log::warn(&format!("maptypes: request_perm failed for {name}.ztyp (strIdx={str_idx} inserted={})", lookup.inserted));
+            }
         }
     }
 }

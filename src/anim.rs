@@ -7,17 +7,19 @@
 //! - Sovereign (`reaper_anims.bin`, RVI2): `SOV_Idle` (6.67 s), `SOV_Walk` (47.1 s, 10 exact
 //!   foot-plant stomp events, per-frame zero-slip planted-foot velocity) and the custom
 //!   `LandingDescend` pose. Harbinger plays the same bank enlarged.
-//! - Destroyer (`reaper_des_anims.bin`, RVI5): `CB_Idle`, `CB_Walk`, `CB_Fire`, a landing pose
+//! - Destroyer (`reaper_des_anims.bin`, RVI6): `CB_Idle`, `CB_Walk`, `CB_Fire`, a landing pose
 //!   (folded for flight), an open-face-plates clip (from `CB_OpenMouthPose`) and an unfold clip
-//!   (legs from Rannoch's `Idle_In_Hole` to `CB_Idle`), with its own leg chains in the file.
+//!   (legs from Rannoch's `Idle_In_Hole` to `CB_Idle`), with its own leg chains and feet (their claws,
+//!   and when each lifts and lands in the walk) in the file.
 //!
-//! Sovereign's bank drives 14 rigid body parts; the Destroyer's drives 38 (the same 14 plus its face
-//! plates and mouth claws). Poses blend with SLERP + LERP.
+//! Sovereign's bank drives 26 bones: the hull and legs (14), then its upper body, shoulders, hips and
+//! upper claws. The Destroyer's drives 82 (the same 14, its face plates and mouth claws, and 11 parts in
+//! each foot). Poses blend with SLERP + LERP.
 
 use std::sync::OnceLock;
 
 /// Pose slots a bank may use. Slots past a bank's own count stay at the identity and are unused.
-pub const POSE_SLOTS: usize = 40;
+pub const POSE_SLOTS: usize = 84;
 /// Zero-slip SOV_Walk speed at 320 m.
 pub const BIOWARE_BASE_WALK_SPEED_320: f32 = 1.70;
 
@@ -26,10 +28,10 @@ pub const DES_BANK_FILE: &str = "reaper_des_anims.bin";
 static RAW_SOV: OnceLock<Vec<u8>> = OnceLock::new();
 static RAW_DES: OnceLock<Vec<u8>> = OnceLock::new();
 
-/// A bank file that is there and starts like one (`RVI2`..`RVI5`, at least 28 bytes).
+/// A bank file that is there and starts like one (`RVI2`..`RVI6`, at least 28 bytes).
 fn read_bank(path: &std::path::Path) -> Option<Vec<u8>> {
     let b = std::fs::read(path).ok()?;
-    (b.len() >= 28 && &b[0..3] == b"RVI" && (b'2'..=b'5').contains(&b[3])).then_some(b)
+    (b.len() >= 28 && &b[0..3] == b"RVI" && (b'2'..=b'6').contains(&b[3])).then_some(b)
 }
 
 /// Reads both banks from `assets_dir` (once). Returns which ones are usable.
@@ -92,6 +94,30 @@ impl PartTransform {
 
 pub type Pose = [PartTransform; POSE_SLOTS];
 
+/// Parts in a foot, in the bank's order: the two big claws it stands on (hinge piece and claw each),
+/// the three-piece dew claw, then the big claws' two pistons (cylinder on the shin, rod on the claw).
+pub const FOOT_PARTS: usize = 11;
+/// Per big claw: its hinge piece, the claw, and the piston rod and cylinder that work it.
+const BIG_CLAWS: [[usize; 4]; 2] = [[0, 1, 10, 8], [2, 3, 9, 7]];
+
+/// One foot of an RVI6 bank.
+#[derive(Clone, Copy)]
+pub struct FootRig {
+    pub slots: [usize; FOOT_PARTS],
+    /// Each big claw's point in its own slot's frame (at 320 m).
+    pub tips: [[f32; 3]; 2],
+    /// When in the walk cycle (0..1) it lifts and lands.
+    pub lift: f32,
+    pub land: f32,
+}
+
+impl FootRig {
+    /// The middle of its stance (0..1).
+    pub fn mid_stance(&self) -> f32 {
+        (self.land + 0.5 * (self.lift - self.land).rem_euclid(1.0)).rem_euclid(1.0)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct StompEvent {
     pub time_s: f32,
@@ -123,6 +149,8 @@ pub struct AnimBank {
     /// Unfold clip, folded for flight (frame 0) to standing (last frame = idle frame 0) (Destroyer
     /// RVI5; empty otherwise).
     unfold: Vec<Pose>,
+    /// One per leg chain (Destroyer RVI6; empty otherwise).
+    pub feet: Vec<FootRig>,
 }
 
 static SOV: OnceLock<AnimBank> = OnceLock::new();
@@ -170,9 +198,11 @@ pub fn destroyer() -> &'static AnimBank {
 
 /// Reads an RVI2 bank (baked at `scale`, Sovereign's chains), an RVI3 bank (its height, leg
 /// chains and `CB_Fire` in the file), an RVI4 bank (RVI3 plus the head's child slots, the plate
-/// slots and the open-plates clip) or an RVI5 bank (RVI4 plus the unfold clip).
+/// slots and the open-plates clip), an RVI5 bank (RVI4 plus the unfold clip) or an RVI6 bank (RVI5
+/// plus the feet).
 fn parse(b: &[u8], scale: f32) -> AnimBank {
-    let v5 = b.len() >= 28 && &b[0..4] == b"RVI5";
+    let v6 = b.len() >= 28 && &b[0..4] == b"RVI6";
+    let v5 = v6 || (b.len() >= 28 && &b[0..4] == b"RVI5");
     let v4 = v5 || (b.len() >= 28 && &b[0..4] == b"RVI4");
     let v3 = v4 || (b.len() >= 28 && &b[0..4] == b"RVI3");
     assert!(b.len() >= 24 && (v3 || &b[0..4] == b"RVI2"), "corrupt Reaper animation bank");
@@ -207,6 +237,16 @@ fn parse(b: &[u8], scale: f32) -> AnimBank {
         assert!(head_kids.iter().chain(&plates).all(|&k| (2..n).contains(&k)), "bad head slot in the animation bank");
     }
     let unfold_n = if v5 { read_u32(b, &mut o) as usize } else { 0 };
+    let mut feet = Vec::new();
+    if v6 {
+        assert_eq!(read_u32(b, &mut o) as usize, FOOT_PARTS, "the animation bank's feet have other parts");
+        for _ in 0..chains.len() {
+            let slots: [usize; FOOT_PARTS] = std::array::from_fn(|_| read_u32(b, &mut o) as usize);
+            assert!(slots.iter().all(|&k| (14..n).contains(&k)), "bad foot slot in the animation bank");
+            let tips = std::array::from_fn(|_| std::array::from_fn(|_| read_f32(b, &mut o)));
+            feet.push(FootRig { slots, tips, lift: read_f32(b, &mut o), land: read_f32(b, &mut o) });
+        }
+    }
 
     let landing = read_pose(b, &mut o, n);
     let mut idle = Vec::with_capacity(idle_n);
@@ -237,7 +277,7 @@ fn parse(b: &[u8], scale: f32) -> AnimBank {
     } else {
         BIOWARE_BASE_WALK_SPEED_320
     };
-    AnimBank { fps, scale, base_walk_320, chains, landing, idle, walk_vel, walk, stomps, fire, open, head_kids, plates, unfold }
+    AnimBank { fps, scale, base_walk_320, chains, landing, idle, walk_vel, walk, stomps, fire, open, head_kids, plates, unfold, feet }
 }
 
 #[inline]
@@ -461,9 +501,8 @@ pub fn quat_from_two_vecs(from: [f32; 3], to: [f32; 3]) -> [f32; 4] {
     let a = [from[0] / fl, from[1] / fl, from[2] / fl];
     let b = [to[0] / tl, to[1] / tl, to[2] / tl];
     let dot = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).clamp(-1.0, 1.0);
-    if dot > 0.99999 {
-        return [0.0, 0.0, 0.0, 1.0];
-    }
+    // (Turns under 0.26 degrees used to be skipped: that is 0.2 m at the end of a Destroyer's leg and over
+    // a metre at the end of a 2 km Reaper's, so a planted foot twitched.)
     if dot < -0.99999 {
         let ortho = if a[0].abs() < 0.8 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
         let cx = a[1] * ortho[2] - a[2] * ortho[1];
@@ -475,6 +514,66 @@ pub fn quat_from_two_vecs(from: [f32; 3], to: [f32; 3]) -> [f32; 4] {
     let cy = a[2] * b[0] - a[0] * b[2];
     let cz = a[0] * b[1] - a[1] * b[0];
     quat_norm([cx, cy, cz, 1.0 + dot])
+}
+
+/// Bends a two-piece limb (joint `h`, middle joint `k0`, end `f0`) so its end goes to `f1`, keeping the
+/// plane it bends in. Returns the upper piece's turn, the new middle joint, the lower piece's turn and
+/// how far short of `f1` it ends (m), or `None` if a piece has no length. `spare`: how far it stays from
+/// folding flat and from locking straight (m).
+#[allow(clippy::type_complexity)]
+fn two_bone(h: [f32; 3], k0: [f32; 3], f0: [f32; 3], f1: [f32; 3], spare: [f32; 2]) -> Option<([f32; 4], [f32; 3], [f32; 4], f32)> {
+    let hk0 = [k0[0] - h[0], k0[1] - h[1], k0[2] - h[2]];
+    let kf0 = [f0[0] - k0[0], f0[1] - k0[1], f0[2] - k0[2]];
+    let l1 = (hk0[0] * hk0[0] + hk0[1] * hk0[1] + hk0[2] * hk0[2]).sqrt();
+    let l2 = (kf0[0] * kf0[0] + kf0[1] * kf0[1] + kf0[2] * kf0[2]).sqrt();
+    if l1 < 0.5 || l2 < 0.5 {
+        return None;
+    }
+
+    let hf0 = [f0[0] - h[0], f0[1] - h[1], f0[2] - h[2]];
+    let hf1_raw = [f1[0] - h[0], f1[1] - h[1], f1[2] - h[2]];
+    let d_raw = (hf1_raw[0] * hf1_raw[0] + hf1_raw[1] * hf1_raw[1] + hf1_raw[2] * hf1_raw[2]).sqrt();
+    if d_raw < 0.5 {
+        return None;
+    }
+    let d_min = (l1 - l2).abs() + spare[0];
+    let d_max = (l1 + l2) - spare[1];
+    let d = d_raw.clamp(d_min, d_max);
+    let axis1 = [hf1_raw[0] / d_raw, hf1_raw[1] / d_raw, hf1_raw[2] / d_raw];
+    let got = [h[0] + axis1[0] * d, h[1] + axis1[1] * d, h[2] + axis1[2] * d];
+
+    // Preserve exact anatomical knee-bend plane from BioWare's animation
+    let d0 = (hf0[0] * hf0[0] + hf0[1] * hf0[1] + hf0[2] * hf0[2]).sqrt().max(1e-5);
+    let axis0 = [hf0[0] / d0, hf0[1] / d0, hf0[2] / d0];
+    let proj0 = hk0[0] * axis0[0] + hk0[1] * axis0[1] + hk0[2] * axis0[2];
+    let bend0 = [hk0[0] - axis0[0] * proj0, hk0[1] - axis0[1] * proj0, hk0[2] - axis0[2] * proj0];
+    let q_axis = quat_from_two_vecs(axis0, axis1);
+    let bend_rot = quat_rot(q_axis, bend0);
+    let proj1 = bend_rot[0] * axis1[0] + bend_rot[1] * axis1[1] + bend_rot[2] * axis1[2];
+    let bend1_raw = [
+        bend_rot[0] - axis1[0] * proj1,
+        bend_rot[1] - axis1[1] * proj1,
+        bend_rot[2] - axis1[2] * proj1,
+    ];
+    let bl = (bend1_raw[0] * bend1_raw[0] + bend1_raw[1] * bend1_raw[1] + bend1_raw[2] * bend1_raw[2]).sqrt();
+    if bl < 1e-4 {
+        return None;
+    }
+    let bend1 = [bend1_raw[0] / bl, bend1_raw[1] / bl, bend1_raw[2] / bl];
+
+    let cos_a = ((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d)).clamp(-1.0, 1.0);
+    let sin_a = (1.0 - cos_a * cos_a).max(0.0).sqrt();
+    let k1 = [
+        h[0] + axis1[0] * (l1 * cos_a) + bend1[0] * (l1 * sin_a),
+        h[1] + axis1[1] * (l1 * cos_a) + bend1[1] * (l1 * sin_a),
+        h[2] + axis1[2] * (l1 * cos_a) + bend1[2] * (l1 * sin_a),
+    ];
+
+    let hk1 = [k1[0] - h[0], k1[1] - h[1], k1[2] - h[2]];
+    let kf1 = [got[0] - k1[0], got[1] - k1[1], got[2] - k1[2]];
+    let q_up = quat_from_two_vecs(hk0, hk1);
+    let q_lo = quat_from_two_vecs(kf0, kf1);
+    Some((q_up, k1, q_lo, (d_raw - d).abs()))
 }
 
 impl AnimBank {
@@ -514,10 +613,8 @@ impl AnimBank {
             return;
         }
         for &k in legs {
-            let (up_i, lo_i, ank_opt, tip_off) = self.chains[k];
+            let (_, lo_i, ank_opt, tip_off) = self.chains[k];
             let tip_off = [tip_off[0] * scale, tip_off[1] * scale, tip_off[2] * scale];
-            let h = pose[up_i].pos;
-            let k0 = pose[lo_i].pos;
             let foot_i = ank_opt.unwrap_or(lo_i);
             let tip_r = quat_rot(pose[foot_i].quat, tip_off);
             let f0 = [
@@ -545,68 +642,137 @@ impl AnimBank {
                 continue;
             }
 
-            let hk0 = [k0[0] - h[0], k0[1] - h[1], k0[2] - h[2]];
-            let kf0 = [f0[0] - k0[0], f0[1] - k0[1], f0[2] - k0[2]];
-            let l1 = (hk0[0] * hk0[0] + hk0[1] * hk0[1] + hk0[2] * hk0[2]).sqrt();
-            let l2 = (kf0[0] * kf0[0] + kf0[1] * kf0[1] + kf0[2] * kf0[2]).sqrt();
-            if l1 < 2.0 || l2 < 2.0 {
-                continue;
+            self.solve_leg(pose, k, f0, [f0[0] + dx, f0[1] + dy, f0[2] + dz]);
+        }
+    }
+
+    /// Bends leg `k` so its foot point, now at `f0`, goes to `f1` (both Reaper-local), keeping the
+    /// animation's knee plane; its foot's parts go with the shin. Stops at the leg's reach. Returns how
+    /// far short of `f1` the foot ended up (m).
+    fn solve_leg(&self, pose: &mut Pose, k: usize, f0: [f32; 3], f1: [f32; 3]) -> f32 {
+        let (up_i, lo_i, ank_opt, _) = self.chains[k];
+        let h = pose[up_i].pos;
+        let k0 = pose[lo_i].pos;
+        let Some((q_up, k1, q_lo, short)) = two_bone(h, k0, f0, f1, [1.6, 0.5]) else {
+            return ((f1[0] - f0[0]).powi(2) + (f1[1] - f0[1]).powi(2) + (f1[2] - f0[2]).powi(2)).sqrt();
+        };
+        let shin = pose[lo_i];
+        pose[up_i].quat = quat_norm(quat_mul(q_up, pose[up_i].quat));
+        pose[lo_i].pos = k1;
+        pose[lo_i].quat = quat_norm(quat_mul(q_lo, pose[lo_i].quat));
+
+        if let Some(ank_i) = ank_opt {
+            let ank_rel = [pose[ank_i].pos[0] - k0[0], pose[ank_i].pos[1] - k0[1], pose[ank_i].pos[2] - k0[2]];
+            let ank_rot = quat_rot(q_lo, ank_rel);
+            pose[ank_i].pos = [k1[0] + ank_rot[0], k1[1] + ank_rot[1], k1[2] + ank_rot[2]];
+            pose[ank_i].quat = quat_norm(quat_mul(q_lo, pose[ank_i].quat));
+        }
+        if let Some(foot) = self.feet.get(k) {
+            for &i in &foot.slots {
+                pose[i] = pose[lo_i].compose(&shin.relative(&pose[i]));
             }
+        }
+        short
+    }
 
-            let hf0 = [f0[0] - h[0], f0[1] - h[1], f0[2] - h[2]];
-            let hf1_raw = [hf0[0] + dx, hf0[1] + dy, hf0[2] + dz];
-            let d_raw = (hf1_raw[0] * hf1_raw[0] + hf1_raw[1] * hf1_raw[1] + hf1_raw[2] * hf1_raw[2]).sqrt();
-            if d_raw < 2.0 {
-                continue;
+    /// Puts leg `k`'s foot point at `target` (Reaper-local, m). Returns how far short it fell (m).
+    pub fn place_foot(&self, pose: &mut Pose, k: usize, target: [f32; 3], s: f32) -> f32 {
+        let f0 = self.foot_tips_local(pose, s)[k];
+        self.solve_leg(pose, k, f0, target)
+    }
+
+    /// Length of the walk cycle at its own pace (s).
+    pub fn walk_duration_s(&self) -> f32 {
+        self.walk.len() as f32 / self.fps
+    }
+
+    /// The walk's speed in each of its frames (only the shape of it matters to the planned steps).
+    pub fn walk_speeds(&self) -> &[f32] {
+        &self.walk_vel
+    }
+
+    /// Hip joint to knee plus knee to foot point: how far leg `k` can reach (m).
+    pub fn leg_reach(&self, k: usize, s: f32) -> f32 {
+        let (up, lo, _, _) = self.chains[k];
+        let p = &self.walk[0];
+        let len = |a: [f32; 3], b: [f32; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+        (len(p[up].pos, p[lo].pos) + len(p[lo].pos, self.foot_tips_local(p, self.scale)[k])) * s / self.scale
+    }
+
+    /// Leg `k`'s hip joint in `pose`.
+    pub fn hip(&self, pose: &Pose, k: usize) -> [f32; 3] {
+        pose[self.chains[k].0].pos
+    }
+
+    /// Where foot `k`'s two big claw points are in `pose` (Reaper-local, m).
+    pub fn claw_points(&self, pose: &Pose, k: usize, s: f32) -> [[f32; 3]; 2] {
+        let foot = &self.feet[k];
+        std::array::from_fn(|j| {
+            let c = pose[foot.slots[BIG_CLAWS[j][1]]];
+            let r = quat_rot(c.quat, foot.tips[j].map(|v| v * s));
+            [c.pos[0] + r[0], c.pos[1] + r[1], c.pos[2] + r[2]]
+        })
+    }
+
+    /// Shapes foot `k`'s parts on whatever shin the pose has: as the walk has them midway through that
+    /// foot's stance (its claws spread wide), or `w` of the way to how they are at `phase` (0..1) of the
+    /// cycle (closing to a point while the foot is up).
+    pub fn set_claws(&self, pose: &mut Pose, k: usize, phase: f32, w: f32, s: f32) {
+        let Some(foot) = self.feet.get(k) else { return };
+        let lo = self.chains[k].1;
+        let g = s / self.scale;
+        let (l0, l1, lf) = self.frame_at(foot.mid_stance() * self.walk_duration_s(), self.walk.len(), true);
+        let (i0, i1, f) = self.frame_at(phase * self.walk_duration_s(), self.walk.len(), true);
+        let (shin_a, shin_b) = (self.walk[l0][lo].lerp(&self.walk[l1][lo], lf), self.walk[i0][lo].lerp(&self.walk[i1][lo], f));
+        for &i in &foot.slots {
+            let mut r = shin_a.relative(&self.walk[l0][i].lerp(&self.walk[l1][i], lf));
+            if w > 0.0 {
+                r = r.lerp(&shin_b.relative(&self.walk[i0][i].lerp(&self.walk[i1][i], f)), w);
             }
-            let d_min = (l1 - l2).abs() + 1.6;
-            let d_max = (l1 + l2) - 0.5;
-            let d = d_raw.clamp(d_min, d_max);
-            let axis1 = [hf1_raw[0] / d_raw, hf1_raw[1] / d_raw, hf1_raw[2] / d_raw];
-            let f1 = [h[0] + axis1[0] * d, h[1] + axis1[1] * d, h[2] + axis1[2] * d];
+            r.pos = r.pos.map(|v| v * g);
+            pose[i] = pose[lo].compose(&r);
+        }
+    }
 
-            // Preserve exact anatomical knee-bend plane from BioWare's animation
-            let d0 = (hf0[0] * hf0[0] + hf0[1] * hf0[1] + hf0[2] * hf0[2]).sqrt().max(1e-5);
-            let axis0 = [hf0[0] / d0, hf0[1] / d0, hf0[2] / d0];
-            let proj0 = hk0[0] * axis0[0] + hk0[1] * axis0[1] + hk0[2] * axis0[2];
-            let bend0 = [hk0[0] - axis0[0] * proj0, hk0[1] - axis0[1] * proj0, hk0[2] - axis0[2] * proj0];
-            let q_axis = quat_from_two_vecs(axis0, axis1);
-            let bend_rot = quat_rot(q_axis, bend0);
-            let proj1 = bend_rot[0] * axis1[0] + bend_rot[1] * axis1[1] + bend_rot[2] * axis1[2];
-            let bend1_raw = [
-                bend_rot[0] - axis1[0] * proj1,
-                bend_rot[1] - axis1[1] * proj1,
-                bend_rot[2] - axis1[2] * proj1,
-            ];
-            let bl = (bend1_raw[0] * bend1_raw[0] + bend1_raw[1] * bend1_raw[1] + bend1_raw[2] * bend1_raw[2]).sqrt();
-            if bl < 1e-4 {
-                continue;
-            }
-            let bend1 = [bend1_raw[0] / bl, bend1_raw[1] / bl, bend1_raw[2] / bl];
+    /// Turns foot `k`'s claws together about the length of its shin (anticlockwise seen from above, rad).
+    pub fn turn_foot(&self, pose: &mut Pose, k: usize, angle: f32) {
+        let Some(foot) = self.feet.get(k) else { return };
+        if angle.abs() < 1e-4 {
+            return;
+        }
+        // Its middle is between the two hinges; the shin runs up from there
+        let (a, b) = (pose[foot.slots[BIG_CLAWS[0][0]]].pos, pose[foot.slots[BIG_CLAWS[1][0]]].pos);
+        let c: [f32; 3] = std::array::from_fn(|i| (a[i] + b[i]) * 0.5);
+        let knee = pose[self.chains[k].1].pos;
+        let d: [f32; 3] = std::array::from_fn(|i| knee[i] - c[i]);
+        let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-3);
+        let (sn, cs) = (angle * 0.5).sin_cos();
+        let q = [d[0] / l * sn, d[1] / l * sn, d[2] / l * sn, cs];
+        for &i in &foot.slots {
+            let r = quat_rot(q, std::array::from_fn(|j| pose[i].pos[j] - c[j]));
+            pose[i].pos = std::array::from_fn(|j| c[j] + r[j]);
+            pose[i].quat = quat_norm(quat_mul(q, pose[i].quat));
+        }
+    }
 
-            let cos_a = ((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d)).clamp(-1.0, 1.0);
-            let sin_a = (1.0 - cos_a * cos_a).max(0.0).sqrt();
-            let k1 = [
-                h[0] + axis1[0] * (l1 * cos_a) + bend1[0] * (l1 * sin_a),
-                h[1] + axis1[1] * (l1 * cos_a) + bend1[1] * (l1 * sin_a),
-                h[2] + axis1[2] * (l1 * cos_a) + bend1[2] * (l1 * sin_a),
-            ];
-
-            let hk1 = [k1[0] - h[0], k1[1] - h[1], k1[2] - h[2]];
-            let kf1 = [f1[0] - k1[0], f1[1] - k1[1], f1[2] - k1[2]];
-            let q_up = quat_from_two_vecs(hk0, hk1);
-            let q_lo = quat_from_two_vecs(kf0, kf1);
-
-            pose[up_i].quat = quat_norm(quat_mul(q_up, pose[up_i].quat));
-            pose[lo_i].pos = k1;
-            pose[lo_i].quat = quat_norm(quat_mul(q_lo, pose[lo_i].quat));
-
-            if let Some(ank_i) = ank_opt {
-                let ank_rel = [pose[ank_i].pos[0] - k0[0], pose[ank_i].pos[1] - k0[1], pose[ank_i].pos[2] - k0[2]];
-                let ank_rot = quat_rot(q_lo, ank_rel);
-                pose[ank_i].pos = [k1[0] + ank_rot[0], k1[1] + ank_rot[1], k1[2] + ank_rot[2]];
-                pose[ank_i].quat = quat_norm(quat_mul(q_lo, pose[ank_i].quat));
-            }
+    /// Bends foot `k`'s big claws, each at its hinge and its middle joint, until their points are at
+    /// `at` (Reaper-local); their pistons follow.
+    pub fn place_claws(&self, pose: &mut Pose, k: usize, at: [[f32; 3]; 2], s: f32) {
+        let Some(foot) = self.feet.get(k).copied() else { return };
+        let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let tips = self.claw_points(pose, k, s);
+        for j in 0..2 {
+            let [base, claw, rod, cyl] = BIG_CLAWS[j].map(|p| foot.slots[p]);
+            let (hinge, before, rod0) = (pose[base].pos, pose[claw], pose[rod]);
+            let Some((q_up, mid, q_lo, _)) = two_bone(hinge, before.pos, tips[j], at[j], [0.6 * s, 0.2 * s]) else { continue };
+            pose[base].quat = quat_norm(quat_mul(q_up, pose[base].quat));
+            pose[claw] = PartTransform { pos: mid, quat: quat_norm(quat_mul(q_lo, before.quat)) };
+            pose[rod] = pose[claw].compose(&before.relative(&rod0));
+            // The cylinder and its rod keep pointing at each other
+            let c = pose[cyl].pos;
+            let q = quat_from_two_vecs(sub(rod0.pos, c), sub(pose[rod].pos, c));
+            pose[cyl].quat = quat_norm(quat_mul(q, pose[cyl].quat));
+            pose[rod].quat = quat_norm(quat_mul(q, rod0.quat));
         }
     }
 
@@ -634,6 +800,12 @@ impl AnimBank {
         }
         None
     }
+}
+
+/// The Destroyer's bank as the builder wrote it, for tests elsewhere.
+#[cfg(test)]
+pub fn test_destroyer() -> AnimBank {
+    parse(&std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(DES_BANK_FILE)).unwrap(), 0.0)
 }
 
 #[cfg(test)]
@@ -667,11 +839,44 @@ mod tests {
         }
     }
 
+    /// How far each joint of Sovereign's legs turns from the shape its mesh was cut in: in the clips,
+    /// and with the feet lifted onto roofs.
+    #[test]
+    #[ignore]
+    fn print_leg_bends() {
+        let s = crate::parts_gen::MODEL.height_m / 320.0;
+        let b = parse(&test_bank(SOV_BANK_FILE), s);
+        let bend = |p: &Pose, up: usize, lo: usize| {
+            let (a, c) = (p[up].quat, p[lo].quat);
+            let d: f32 = (0..4).map(|i| a[i] * c[i]).sum();
+            2.0 * d.abs().min(1.0).acos().to_degrees()
+        };
+        let joints = [("fc hip", 1, 2, 0), ("fc knee", 2, 3, 0), ("fl hip", 0, 4, 1), ("fl knee", 4, 5, 1), ("fr hip", 0, 6, 2), ("fr knee", 6, 7, 2),
+            ("bl hip", 0, 8, 3), ("bl knee", 8, 9, 3), ("bl ankle", 9, 10, 3), ("br hip", 0, 11, 4), ("br knee", 11, 12, 4), ("br ankle", 12, 13, 4)];
+        for (name, up, lo, k) in joints {
+            let over = |lift: f32, reach: [f32; 2]| {
+                let (mut lo_a, mut hi_a) = (f32::MAX, 0.0f32);
+                for i in 0..b.walk.len() {
+                    let (mut p, _) = b.sample_walk(i as f32 / b.fps, s);
+                    let (mut dz, mut dxy) = ([0.0; 5], [[0.0; 2]; 5]);
+                    (dz[k], dxy[k]) = (lift, reach);
+                    b.apply_foot_3d_ik(&mut p, dz, dxy, 1.0, s, 15.0 * s, 12.0 * s, &[k]);
+                    let a = bend(&p, up, lo);
+                    (lo_a, hi_a) = (lo_a.min(a), hi_a.max(a));
+                }
+                format!("{lo_a:.0}-{hi_a:.0}")
+            };
+            println!("{name:9} idle {:.0}  walk {}  pinned {} / {}  lift 30 m {}  60 m {}  most {}",
+                bend(&b.sample_idle(0.0, s), up, lo), over(0.0, [0.0; 2]), over(0.0, [0.0, 12.0 * s]), over(0.0, [0.0, -12.0 * s]),
+                over(30.0, [0.0; 2]), over(60.0, [0.0; 2]), over(f32::MAX, [0.0; 2]));
+        }
+    }
+
     #[test]
     fn sovereign_bank_unchanged() {
         let b = parse(&test_bank(SOV_BANK_FILE), 2.0);
         assert!(b.head_kids.is_empty() && b.plates.is_empty() && b.open.is_empty() && b.fire.is_empty());
-        assert!(b.idle.iter().all(|p| p[14..].iter().all(|t| t.quat == [0.0, 0.0, 0.0, 1.0])));
+        assert!(b.idle.iter().all(|p| p[26..].iter().all(|t| t.quat == [0.0, 0.0, 0.0, 1.0])));
     }
 
     #[test]
@@ -742,6 +947,32 @@ mod tests {
                 assert!((rel(&on) - rel(&plain)).abs() < 0.01, "u {u} leg slot {k} came loose from the body");
             }
         }
+    }
+
+    #[test]
+    fn sovereign_upper_body_moves_and_stays_on() {
+        let b = parse(&test_bank(SOV_BANK_FILE), 2000.0 / 320.0);
+        let s = b.scale;
+        let stand = b.idle[0];
+        let rel = |p: &Pose, k: usize| p[0].relative(&p[k]);
+        // It lands in its standing shape
+        for k in 14..26 {
+            let (a, l) = (rel(&stand, k), rel(&b.sample_landing(s), k));
+            assert!(dist(a.pos, l.pos) < 0.05, "slot {k} is {:.2} m off while landing", dist(a.pos, l.pos));
+        }
+        let mut turned = [0.0f32; 26];
+        for p in &b.walk {
+            for k in 14..26 {
+                let (a, w) = (rel(&stand, k), rel(p, k));
+                let dot: f32 = (0..4).map(|i| a.quat[i] * w.quat[i]).sum();
+                turned[k] = turned[k].max(2.0 * dot.abs().min(1.0).acos().to_degrees());
+                // Every joint but the spire's sits on the hull, so its pivot stays put
+                assert!(k == 15 || dist(a.pos, w.pos) < 0.1, "slot {k} left its socket: {:.2} m", dist(a.pos, w.pos));
+            }
+        }
+        // ... and in the walk they all move (spire, shoulders and hips the most)
+        assert!(turned[14] > 8.0 && turned[16] > 30.0 && turned[17] > 30.0 && turned[19] > 20.0, "{turned:?}");
+        assert!(turned[20..].iter().all(|&t| t > 1.0), "{turned:?}");
     }
 
     fn sovereign_has_no_unfold() -> bool {

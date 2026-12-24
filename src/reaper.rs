@@ -10,10 +10,12 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use crate::gait::{Gait, Stand};
 use crate::buildings::{self, Buildings};
-use crate::anim::{self, Pose};
+use crate::anim::{self, AnimBank, Pose};
 use crate::config::{self, Config};
 use crate::log;
+use crate::perf;
 use crate::natives::{self, Entity};
 use crate::model::{CLASS_COUNT, CLASSES, MAX_EYES, MAX_GUNS, ReaperClass};
 use crate::rig::{Aim, ReaperRig};
@@ -240,6 +242,8 @@ struct Controller {
     s: f32,
     /// The other Reaper's position and scale while it's out (refreshed every tick).
     other: Option<([f32; 3], f32)>,
+    /// Script entity slots the other Reapers' parts have yet to take (refreshed every tick).
+    slots_spoken_for: usize,
     rig: ReaperRig,
     phase: Phase,
     want_static: bool,
@@ -261,6 +265,11 @@ struct Controller {
     ground_z: f32,
     foot_ground_z: [f32; 5],
     ground_probe_t: f32,
+    /// Index into the class's legs of the foot whose ground is probed next.
+    next_foot: usize,
+    check_t: f32,
+    /// Steering probes it may make this frame: its share of `buildings::PROBES_PER_TICK`.
+    probe_share: usize,
 
     /// Per-foot world-space (X, Y) ground pin state so planted feet never slide sideways when turning.
     foot_pin_xy: [[f32; 2]; 5],
@@ -280,12 +289,14 @@ struct Controller {
     glide_tips: [[f32; 3]; 5],
     /// Its front feet have touched down after the derotation.
     glide_front_done: bool,
-    /// Catch-up steps: progress 0..1 per foot (-1 when not stepping) and where each began; how many
-    /// were taken and how long feet were dragged at their slack since the last report.
-    foot_step_p: [f32; 5],
-    foot_step_from: [[f32; 2]; 5],
-    catchup_count: u32,
-    drag_t: f32,
+    /// The planned walk (`gait.rs`) in patrol, the body's place over the ground, and where its feet were
+    /// shown as its landing ended (world).
+    gait: Option<Gait>,
+    walk_at: [f32; 2],
+    shown_feet: [[f32; 3]; 5],
+    /// How far the body gives and rolls as its feet land, eased.
+    dip: f32,
+    kick: f32,
     step_log_t: f32,
 
     /// Atmospheric entry & landing red lightning timer/state
@@ -347,6 +358,11 @@ static STORM_ON: AtomicBool = AtomicBool::new(false);
 static STORM_LANDING: AtomicU32 = AtomicU32::new(0);
 
 /// The bit of `class` in `STORM_LANDING`.
+/// Seconds between ground probes of the same foot.
+const FOOT_PROBE_S: f32 = 0.16;
+/// How far into its patrol (s) the timing log checks a Reaper's parts.
+const PART_CHECK_T: f32 = 20.0;
+
 fn storm_bit(class: &ReaperClass) -> u32 {
     1 << CLASSES.iter().position(|c| c.tag == class.tag).unwrap_or(31)
 }
@@ -391,6 +407,7 @@ fn new_controller(host: HostPtr, class: &'static ReaperClass) -> Controller {
         class,
         s,
         other: None,
+        slots_spoken_for: 0,
         // The longest shot (380 m x scale, probed 18% past its target, plus the drop) with a rod to spare
         rig: ReaperRig::new(class.model, 560.0 * s),
         phase: Phase::Inactive,
@@ -411,6 +428,9 @@ fn new_controller(host: HostPtr, class: &'static ReaperClass) -> Controller {
         ground_z: 20.0,
         foot_ground_z: [20.0; 5],
         ground_probe_t: 0.0,
+        next_foot: 0,
+        check_t: 0.0,
+        probe_share: buildings::PROBES_PER_TICK,
         foot_pin_xy: [[0.0; 2]; 5],
         foot_pin_active: [false; 5],
         foot_pin_weight: [0.0; 5],
@@ -421,10 +441,11 @@ fn new_controller(host: HostPtr, class: &'static ReaperClass) -> Controller {
         glide_pivot: [0.0; 3],
         glide_tips: [[0.0; 3]; 5],
         glide_front_done: false,
-        foot_step_p: [-1.0; 5],
-        foot_step_from: [[0.0; 2]; 5],
-        catchup_count: 0,
-        drag_t: 0.0,
+        gait: None,
+        walk_at: [0.0; 2],
+        shown_feet: [[0.0; 3]; 5],
+        dip: 0.0,
+        kick: 0.0,
         step_log_t: 30.0,
         entry_lightning_cd: 0.0,
         entry_bolt_seed: 1,
@@ -536,6 +557,16 @@ fn wrap_angle(mut a: f32) -> f32 {
     a
 }
 
+/// What a foot of the planned walk would stand on.
+fn underfoot(host: HostPtr, on_buildings: bool, x: f32, y: f32, hint: f32, step_on: f32, up: f32) -> Stand {
+    let g = if on_buildings {
+        buildings::stand_at(host, x, y, hint, step_on)
+    } else {
+        Stand { z: natives::get_ground_z(host, x, y, hint), tall: false }
+    };
+    Stand { z: g.z + up, ..g }
+}
+
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t.clamp(0.0, 1.0)
 }
@@ -624,15 +655,6 @@ const BRACE_SLIDE_DECAY: f32 = 1.3;
 /// How long the brace lasts after its front feet are down.
 const BRACE_AFTER_S: f32 = 2.6;
 
-// Catch-up steps (`ReaperClass::catchup_steps`): a planted foot whose pin lags more than CATCHUP_START of
-// its slack behind its animated spot (the body turned or walked on over it) lifts CATCHUP_LIFT (m at
-// 320 m) and swings to its spot, CATCHUP_LEAD of the lag past it, over CATCHUP_STEP_S. One foot at a
-// time, or two diagonal ones, so it always stands on the other two. 0.75 of the Destroyer's 13 m slack
-// is 9.75 m, beyond the 9.4 m its own walk slips at worst, so walking straight takes none.
-const CATCHUP_START: f32 = 0.75;
-const CATCHUP_STEP_S: f32 = 0.75;
-const CATCHUP_LIFT_320: f32 = 14.0;
-const CATCHUP_LEAD: f32 = 0.35;
 /// Seconds between one projector's impact explosions.
 const EXPLOSION_STEP_S: f32 = 0.11;
 
@@ -804,18 +826,64 @@ impl Controller {
         self.glide_put(ground_z, -slide, -crouch, [pitch, roll], 1.0);
     }
 
-    /// A catch-up step may start on foot `k` if no other foot is stepping, or only its diagonal
-    /// partner (FL with BR, FR with BL), so it always stands on two feet at least.
-    fn may_start_step(&self, k: usize, legs: &[usize]) -> bool {
-        let partner = match k {
-            1 => 4,
-            4 => 1,
-            2 => 3,
-            3 => 2,
-            _ => usize::MAX,
-        };
-        legs.iter().all(|&j| j == k || j == partner || self.foot_step_p[j] < 0.0)
-            && (partner == usize::MAX || self.foot_step_p[partner] < 0.0 || legs.iter().filter(|&&j| self.foot_step_p[j] >= 0.0).count() < 2)
+    /// Starts the planned walk from where its feet stand at the end of its landing.
+    fn start_gait(&mut self, bank: &AnimBank, cfg: &Config) {
+        let mut g = Gait::new(bank, self.class.legs, self.s);
+        let (host, hint, step_on, up) = (self.host, self.ground_z, self.class.step_on_320 * self.s, cfg.hover_clearance_m);
+        let mut ground = |x: f32, y: f32| underfoot(host, cfg.buildings, x, y, hint, step_on, up);
+        self.walk_at = g.begin(&self.shown_feet, self.world_pos, self.world_yaw, self.world_pitch_roll, &mut ground);
+        self.gait = Some(g);
+    }
+
+    /// The planned walk's feet and body for this frame: `step` m on, `turned` rad round.
+    #[allow(clippy::too_many_arguments)]
+    fn walk_planned(&mut self, dt: f32, bank: &AnimBank, step: f32, turned: f32, halt: bool, ped_pos: [f32; 3], cfg: &Config) {
+        let Some(mut g) = self.gait.take() else { return };
+        let (host, hint, step_on, up) = (self.host, self.ground_z, self.class.step_on_320 * self.s, cfg.hover_clearance_m);
+        let span = perf::span("feet");
+        let mut ground = |x: f32, y: f32| underfoot(host, cfg.buildings, x, y, hint, step_on, up);
+        let landed = g.step(bank, dt, self.walk_at, self.world_yaw, step, turned, halt, &mut ground);
+        drop(span);
+        for l in landed {
+            self.stomp_recoil = -2.4;
+            self.stomp_roll_kick = if ReaperRig::reaper_local_to_world([0.0; 3], -self.world_yaw, [0.0; 2], [l.pos[0] - self.walk_at[0], l.pos[1] - self.walk_at[1], 0.0])[0] >= 0.0 { 0.022 } else { -0.022 };
+            // Its feet come down in pairs, one just after the other: the second is quieter
+            let vol = if self.stomp_audio_cd <= 0.0 { 0.95 } else { 0.5 };
+            self.stomp_audio_cd = 1.5;
+            emit_audio(self.host, "stomp", l.pos, 240.0, 1800.0, cfg.audio_volume * vol);
+            let d = dist3(l.pos, ped_pos);
+            if d < 520.0 * self.s {
+                natives::shake_gameplay_cam(self.host, (1.0 - d / (520.0 * self.s)) * 1.15 * vol);
+            }
+            if perf::enabled() {
+                log::info(&format!("reaper: {} foot {} down at ({:.0},{:.0},{:.0}), {:+.0} m", self.class.tag, l.leg, l.pos[0], l.pos[1], l.pos[2], l.climb));
+            }
+        }
+        // The body gives a little as they land
+        self.dip = lerp(self.dip, self.stomp_recoil, (dt * 3.0).min(1.0));
+        self.kick = lerp(self.kick, self.stomp_roll_kick, (dt * 5.0).min(1.0));
+        let pr = g.pitch_roll();
+        self.world_pitch_roll = [pr[0], pr[1] + self.kick];
+        self.world_pos = g.origin(self.walk_at, self.world_yaw);
+        self.world_pos[2] += self.dip;
+        self.ground_z = lerp(self.ground_z, g.support_z() - up, (dt * 2.0).min(1.0));
+        let legs = self.class.legs;
+        for &k in legs {
+            if g.standing(k) {
+                self.foot_ground_z[k] = g.foot_pos(k)[2] - up;
+            }
+        }
+        // On roofs: how high its feet stand over its lowest one
+        self.roof_log_t -= dt;
+        if self.roof_log_t <= 0.0 {
+            let low = legs.iter().map(|&k| self.foot_ground_z[k]).fold(f32::MAX, f32::min);
+            let up_on: Vec<f32> = legs.iter().filter(|&&k| g.standing(k)).map(|&k| self.foot_ground_z[k] - low).filter(|&z| z > 4.0).collect();
+            if !up_on.is_empty() {
+                self.roof_log_t = 6.0;
+                log::info(&format!("reaper: {} standing on roofs or steps: {} feet, up to {:.0} m above its lowest foot", self.class.tag, up_on.len(), up_on.iter().fold(0.0f32, |a, &b| a.max(b))));
+            }
+        }
+        self.gait = Some(g);
     }
 
     /// Places the gliding Reaper's body centre `d` short of the touchdown spot (past it when negative)
@@ -850,6 +918,18 @@ impl Controller {
                 self.class.tag
             ));
             return;
+        }
+        // Every part takes one of the game's script entity slots, and the game stops when they run out
+        let need = self.rig.part_count();
+        if let Some(free) = crate::pools::free_slots().map(|n| n.saturating_sub(self.slots_spoken_for)) {
+            if free < need {
+                log::warn(&format!(
+                    "reaper: no room for {}: it needs {need} script entity slots and {free} are free",
+                    self.class.tag
+                ));
+                vise_abi::show_toast("ReaperVI", &format!("No room for {} right now. Send another Reaper away first.", self.class.label));
+                return;
+            }
         }
         // Straight ahead of the player, unless the other Reaper is standing there. 300 m out at 320 m
         // tall, but no further than `spawn_dist_max_m`, so a 2 km Reaper doesn't land 1.9 km off, lost
@@ -901,10 +981,10 @@ impl Controller {
         self.glide_h = 0.0;
         self.glide_v = 0.0;
         self.glide_front_done = false;
-        self.foot_step_p = [-1.0; 5];
-        self.catchup_count = 0;
-        self.drag_t = 0.0;
+        self.gait = None;
         self.step_log_t = 30.0;
+        self.dip = 0.0;
+        self.kick = 0.0;
         if self.class.glide_landing && !static_mode {
             // Comes in along its heading from GLIDE_DIST behind the touchdown spot (from beyond it, as
             // the player sees it) and lands there facing the player
@@ -1457,8 +1537,9 @@ impl Controller {
         if !cfg.buildings {
             return None;
         }
+        let _span = perf::span("steer");
         let target = if self.hunt_active { Self::horiz_dist(self.world_pos, self.hunt_pos) } else { f32::MAX };
-        self.buildings.steer(self.host, dt, self.world_pos, goal_yaw, self.s, self.ground_z, self.class.tower_z_320 * self.s, target)
+        self.buildings.steer(self.host, dt, self.world_pos, goal_yaw, self.s, self.ground_z, self.class.tower_z_320 * self.s, target, self.probe_share)
     }
 
     /// Blast, crash sound and shake where a leg goes into a building.
@@ -2106,10 +2187,19 @@ impl Controller {
             Phase::Spawning => {
                 let bank = (self.class.anims)();
                 pose = if self.want_static { bank.sample_idle(0.0, self.s) } else { bank.sample_landing(self.s) };
+                // The first spawn of a session registers the models over a few seconds; the wait
+                // for the parts starts after that
+                if crate::maptypes::registering() {
+                    self.phase_t = 0.0;
+                }
                 // Up to 8 s, or 0.1 s a part for the big rigs (124 parts at 2 km)
                 let wait_s = (0.1 * self.rig.part_count() as f32).max(8.0);
                 if hull_ready && (self.rig.all_ready() || self.phase_t > wait_s) {
                     self.rig.reveal(self.host);
+                    self.check_t = 0.0;
+                    if cfg.attach_parts {
+                        self.rig.attach_parts();
+                    }
                     if self.want_static {
                         self.phase = Phase::StaticPreview;
                     } else {
@@ -2245,13 +2335,26 @@ impl Controller {
                 let (walk_to, walk_rate) = if halt { (0.0, 1.6) } else { (1.0, 0.65) };
                 self.walk_blend = lerp(self.walk_blend, walk_to, (dt * walk_rate).min(1.0));
 
+                // The planned walk paces itself by its feet (`gait.rs`)
+                let mut planned = 0.0;
+                if self.class.planned_steps {
+                    if self.gait.is_none() {
+                        self.start_gait(bank, &cfg);
+                    }
+                    if let Some(g) = &mut self.gait {
+                        planned = g.advance(bank, dt, speed_scale * self.walk_blend / bank.walk_duration_s(), halt).travel;
+                        self.walk_t = g.phase * bank.walk_duration_s();
+                    }
+                }
                 let prev_walk_t = self.walk_t;
-                self.walk_t += dt * speed_scale * self.walk_blend;
+                if !self.class.planned_steps {
+                    self.walk_t += dt * speed_scale * self.walk_blend;
+                }
                 let (walk_pose, base_vel_mps) = bank.sample_walk(self.walk_t, self.s);
                 let idle_pose = (self.class.anims)().sample_idle(self.idle_t, self.s);
                 pose = anim::blend_pose(&idle_pose, &walk_pose, self.walk_blend);
 
-                if self.walk_blend > 0.5 {
+                if self.walk_blend > 0.5 && !self.class.planned_steps {
                     if let Some(foot_local) = bank.check_stomp(prev_walk_t, self.walk_t, self.s, self.class.legs) {
                         let foot_world = ReaperRig::reaper_local_to_world(
                             self.world_pos,
@@ -2274,9 +2377,12 @@ impl Controller {
 
                 // Sweeping district patrol heading + foot-pinned step-turning
                 let forward_speed = base_vel_mps * speed_scale * self.walk_blend;
-                let step = forward_speed * dt;
+                let step = if self.class.planned_steps { planned } else { forward_speed * dt };
 
-                self.update_hunt(dt, ped, ped_pos, &cfg);
+                {
+                    let _span = perf::span("hunt");
+                    self.update_hunt(dt, ped, ped_pos, &cfg);
+                }
                 // Where it wants to go and how fast it may turn: round the other Reaper, else the
                 // hunt, else the patrol. Then round any tower in the way, turning twice as fast.
                 let turn_fast = (step * self.class.turn_rate / (100.0 * self.s)).min(0.06 * self.class.turn_rate * dt);
@@ -2315,21 +2421,31 @@ impl Controller {
                 if let Some(detour) = self.tower_detour(dt, &cfg, goal) {
                     want = Some((detour, turn_fast * 2.0));
                 }
+                let mut turned = 0.0;
                 if let Some((want_yaw, max_turn)) = want {
                     let dyaw = wrap_angle(want_yaw - self.world_yaw);
-                    self.world_yaw = wrap_angle(self.world_yaw + dyaw.clamp(-max_turn, max_turn));
+                    turned = match &self.gait {
+                        Some(g) => g.turn_by(dyaw, step),
+                        None => dyaw.clamp(-max_turn, max_turn),
+                    };
+                    self.world_yaw = wrap_angle(self.world_yaw + turned);
                 }
 
                 let fx = -self.world_yaw.sin();
                 let fy = self.world_yaw.cos();
-                self.world_pos[0] += fx * step;
-                self.world_pos[1] += fy * step;
-                self.world_pos[2] = lerp(
-                    self.world_pos[2],
-                    target_ground_z + self.stomp_recoil,
-                    (dt * 3.0).min(1.0),
-                );
-                self.world_pitch_roll = [0.0, self.stomp_roll_kick];
+                if self.class.planned_steps {
+                    self.walk_at = [self.walk_at[0] + fx * step, self.walk_at[1] + fy * step];
+                    self.walk_planned(dt, bank, step, turned, halt, ped_pos, &cfg);
+                } else {
+                    self.world_pos[0] += fx * step;
+                    self.world_pos[1] += fy * step;
+                    self.world_pos[2] = lerp(
+                        self.world_pos[2],
+                        target_ground_z + self.stomp_recoil,
+                        (dt * 3.0).min(1.0),
+                    );
+                    self.world_pitch_roll = [0.0, self.stomp_roll_kick];
+                }
 
                 if self.class.spine_lights {
                     let spine_hi = ReaperRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, [0.0, -14.0 * self.s, 210.0 * self.s]);
@@ -2369,50 +2485,51 @@ impl Controller {
                 .collect();
             self.buildings.report_collision(self.host, dt, self.class.tag, &feet);
         }
-        self.ground_probe_t += dt;
-        if self.ground_probe_t >= 0.16 {
-            self.ground_probe_t = 0.0;
-            let mut sum_gz = 0.0f32;
-            let mut valid_cnt = 0.0f32;
-            for &k in legs {
-                let fw = ReaperRig::reaper_local_to_world(
-                    self.world_pos,
-                    self.world_yaw,
-                    self.world_pitch_roll,
-                    tips_local[k],
-                );
-                let step_on = self.class.step_on_320 * self.s;
-                let gz = if cfg.buildings {
-                    if self.foot_pin_active[k] {
-                        // A planted foot stands where it is pinned, so look there
-                        let at = self.foot_pin_xy[k];
-                        buildings::foothold_z(self.host, at[0], at[1], self.foot_ground_z[k], step_on)
-                    } else {
-                        // A swinging foot also looks a stride ahead, so it rises before the wall
-                        let (fx, fy) = (-self.world_yaw.sin(), self.world_yaw.cos());
-                        let ahead = 12.0 * self.s;
-                        let here = buildings::foothold_z(self.host, fw[0], fw[1], self.foot_ground_z[k], step_on);
-                        let next = buildings::foothold_z(self.host, fw[0] + fx * ahead, fw[1] + fy * ahead, self.foot_ground_z[k], step_on);
-                        here.max(next)
-                    }
+        // One foot at a time, each every `FOOT_PROBE_S`: all of them in one frame was a spike. (The
+        // planned walk knows what its feet stand on.)
+        let walking = self.class.planned_steps && self.phase == Phase::Patrol;
+        let foot_gap = FOOT_PROBE_S / legs.len() as f32;
+        self.ground_probe_t = (self.ground_probe_t + dt).min(FOOT_PROBE_S);
+        let mut round_done = false;
+        while !walking && self.ground_probe_t >= foot_gap && !round_done {
+            let _span = perf::span("feet");
+            self.ground_probe_t -= foot_gap;
+            let k = legs[self.next_foot];
+            self.next_foot = (self.next_foot + 1) % legs.len();
+            round_done = self.next_foot == 0;
+            let fw = ReaperRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, tips_local[k]);
+            let step_on = self.class.step_on_320 * self.s;
+            let gz = if cfg.buildings {
+                if self.foot_pin_active[k] {
+                    // A planted foot stands where it is pinned, so look there
+                    let at = self.foot_pin_xy[k];
+                    buildings::foothold_z(self.host, at[0], at[1], self.foot_ground_z[k], step_on)
                 } else {
-                    natives::get_ground_z(self.host, fw[0], fw[1], self.foot_ground_z[k])
-                };
-                if (gz - self.ground_z).abs() < (36.0 * self.s).max(step_on + 10.0 * self.s) {
-                    self.foot_ground_z[k] = lerp(self.foot_ground_z[k], gz, 0.55);
+                    // A swinging foot also looks a stride ahead, so it rises before the wall
+                    let (fx, fy) = (-self.world_yaw.sin(), self.world_yaw.cos());
+                    let ahead = 12.0 * self.s;
+                    let here = buildings::foothold_z(self.host, fw[0], fw[1], self.foot_ground_z[k], step_on);
+                    let next = buildings::foothold_z(self.host, fw[0] + fx * ahead, fw[1] + fy * ahead, self.foot_ground_z[k], step_on);
+                    here.max(next)
                 }
-                sum_gz += self.foot_ground_z[k];
-                valid_cnt += 1.0;
+            } else {
+                natives::get_ground_z(self.host, fw[0], fw[1], self.foot_ground_z[k])
+            };
+            if (gz - self.ground_z).abs() < (36.0 * self.s).max(step_on + 10.0 * self.s) {
+                self.foot_ground_z[k] = lerp(self.foot_ground_z[k], gz, 0.55);
             }
+        }
+        if round_done {
+            let mean_gz = legs.iter().map(|&k| self.foot_ground_z[k]).sum::<f32>() / legs.len() as f32;
             // A gliding lander's feet are still far short of its touchdown spot, over whatever it flies
             // across, so the spot's own height (probed at spawn) holds until they are nearly there
             let gliding_far = self.phase == Phase::OrbitDescend && self.class.glide_landing && self.glide_d > 40.0 * self.s;
-            if valid_cnt > 0.0 && !gliding_far {
-                self.ground_z = lerp(self.ground_z, sum_gz / valid_cnt, 0.35);
+            if !gliding_far {
+                self.ground_z = lerp(self.ground_z, mean_gz, 0.35);
             }
             // How high its feet stand over its lowest one: on roofs when that is more than a storey
             // (the game's street height can be the roof itself, so the feet are compared instead)
-            self.roof_log_t -= 0.16;
+            self.roof_log_t -= FOOT_PROBE_S;
             let low = legs.iter().map(|&k| self.foot_ground_z[k]).fold(f32::MAX, f32::min);
             let (mut on_roofs, mut highest) = (0, 0.0f32);
             for &k in legs {
@@ -2438,7 +2555,11 @@ impl Controller {
             }
             _ => 0.0,
         };
-        if ik_strength > 0.01 {
+        if walking {
+            if let Some(g) = &mut self.gait {
+                g.place_feet(bank, &mut pose, self.world_pos, self.world_yaw, self.world_pitch_roll);
+            }
+        } else if ik_strength > 0.01 {
             let mut foot_dz = [0.0f32; 5];
             let mut foot_pin_dxy = [[0.0f32; 2]; 5];
             let cos_y = self.world_yaw.cos();
@@ -2479,43 +2600,14 @@ impl Controller {
                     if !self.foot_pin_active[k] {
                         self.foot_pin_xy[k] = [fw[0], fw[1]];
                         self.foot_pin_active[k] = true;
-                        self.foot_step_p[k] = -1.0;
                     }
                     self.foot_pin_weight[k] = lerp(self.foot_pin_weight[k], 1.0, (dt * 10.0).min(1.0));
                 } else {
                     self.foot_pin_active[k] = false;
-                    self.foot_step_p[k] = -1.0;
                     self.foot_pin_weight[k] = lerp(self.foot_pin_weight[k], 0.0, (dt * 5.0).min(1.0));
                 }
 
                 let slack = self.class.pin_slack_320 * self.s;
-                // Catch-up step: a planted foot twisted or left far behind its spot lifts and swings
-                // back under the body (CATCHUP_LEAD past the spot), so a turn is walked, not spun
-                if self.class.catchup_steps && self.foot_pin_active[k] && self.phase == Phase::Patrol {
-                    let lag = (self.foot_pin_xy[k][0] - fw[0]).hypot(self.foot_pin_xy[k][1] - fw[1]);
-                    if self.foot_step_p[k] < 0.0 && lag > CATCHUP_START * slack && self.may_start_step(k, legs) {
-                        self.foot_step_p[k] = 0.0;
-                        self.foot_step_from[k] = self.foot_pin_xy[k];
-                        self.catchup_count += 1;
-                    }
-                    if self.foot_step_p[k] >= 0.0 {
-                        self.foot_step_p[k] = (self.foot_step_p[k] + dt / CATCHUP_STEP_S).min(1.0);
-                        let p = self.foot_step_p[k];
-                        let from = self.foot_step_from[k];
-                        let to = [fw[0] + (fw[0] - from[0]) * CATCHUP_LEAD, fw[1] + (fw[1] - from[1]) * CATCHUP_LEAD];
-                        let e = smoothstep(p);
-                        self.foot_pin_xy[k] = [lerp(from[0], to[0], e), lerp(from[1], to[1], e)];
-                        foot_dz[k] += CATCHUP_LIFT_320 * self.s * (std::f32::consts::PI * p).sin();
-                        if p >= 1.0 {
-                            self.foot_step_p[k] = -1.0;
-                            if self.stomp_audio_cd <= 0.0 {
-                                self.stomp_audio_cd = 0.9;
-                                emit_audio(self.host, "stomp", fw, 200.0, 1400.0, cfg.audio_volume * 0.5);
-                            }
-                        }
-                    }
-                }
-
                 if self.foot_pin_weight[k] > 0.01 {
                     let wdx = self.foot_pin_xy[k][0] - fw[0];
                     let wdy = self.foot_pin_xy[k][1] - fw[1];
@@ -2524,9 +2616,6 @@ impl Controller {
                         let d = d2.sqrt();
                         self.foot_pin_xy[k][0] = fw[0] + wdx * (slack / d);
                         self.foot_pin_xy[k][1] = fw[1] + wdy * (slack / d);
-                        if self.foot_step_p[k] < 0.0 {
-                            self.drag_t += dt;
-                        }
                     }
                     let fdx = self.foot_pin_xy[k][0] - fw[0];
                     let fdy = self.foot_pin_xy[k][1] - fw[1];
@@ -2542,20 +2631,23 @@ impl Controller {
         } else {
             self.foot_pin_active = [false; 5];
             self.foot_pin_weight = [0.0; 5];
-            self.foot_step_p = [-1.0; 5];
         }
-        // How its feet coped with its turning, every 30 s of patrol (catch-up steps taken, and how long
-        // any foot was dragged at its slack)
-        if self.class.catchup_steps && self.phase == Phase::Patrol {
+        if self.class.planned_steps && self.phase == Phase::LandedBrace {
+            // The planned walk sets off from here
+            let tips = bank.foot_tips_local(&pose, self.s);
+            self.shown_feet = tips.map(|p| ReaperRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, p));
+        }
+        // How its feet are doing, every 30 s of patrol
+        if walking {
             self.step_log_t -= dt;
             if self.step_log_t <= 0.0 {
                 self.step_log_t = 30.0;
-                log::info(&format!(
-                    "reaper: {} feet: {} catch-up steps, dragged {:.1} foot-s in the last 30 s",
-                    self.class.tag, self.catchup_count, self.drag_t
-                ));
-                self.catchup_count = 0;
-                self.drag_t = 0.0;
+                if let Some(st) = self.gait.as_mut().map(|g| g.take_stats()) {
+                    log::info(&format!(
+                        "reaper: {} feet: {} steps in the last 30 s ({} to another spot than straight ahead, {} up or down, {:.0} m at most), legs at most {:.0}% stretched, feet {:.2} m and claws {:.2} m off their spots, waited {:.1} s",
+                        self.class.tag, st.steps, st.picked, st.climbs, st.highest, st.stretch * 100.0, st.miss, st.claw_miss, st.waited
+                    ));
+                }
             }
         }
 
@@ -2565,6 +2657,7 @@ impl Controller {
         // glow) are kept hidden: the user disliked them, 2026-12-22. The overlay draws ME3's charge-up
         // (a pulsing red glow and electric crackle) in their place.
         let eyes_visible = false;
+        let span = perf::span("place");
         self.rig.apply_anim_pose(
             self.host,
             self.world_pos,
@@ -2575,13 +2668,24 @@ impl Controller {
             eyes_visible,
             &self.proj_aim,
         );
+        drop(span);
+        // With perf_log on, checks once that its parts are in place and solid
+        if perf::enabled() && self.phase == Phase::Patrol && self.check_t < PART_CHECK_T {
+            self.check_t += dt;
+            if self.check_t >= PART_CHECK_T {
+                self.rig.check_parts(self.host, self.world_pos, self.world_yaw, self.world_pitch_roll, &pose, self.class.tag);
+            }
+        }
         let muzzles = self.rig.projector_world_positions(self.world_pos, self.world_yaw, self.world_pitch_roll, &pose, &self.proj_aim);
         let can_fire = matches!(self.phase, Phase::Patrol | Phase::StaticPreview | Phase::LandedBrace);
         self.update_leg_caps(&pose);
         if cfg.buildings && self.phase == Phase::Patrol {
+            let _span = perf::span("legs");
             self.smash_buildings(dt, ped_pos, &cfg);
         }
+        let span = perf::span("guns");
         self.update_guns(dt, muzzles, ped, ped_pos, can_fire, &cfg);
+        drop(span);
         // Self-lit 3D rods (emissive shader); the 2D overlay adds glow around them
         let mut firing = [false; MAX_GUNS];
         let mut hits = [[0.0f32; 3]; MAX_GUNS];
@@ -2590,9 +2694,13 @@ impl Controller {
             hits[i] = g.hit;
         }
         let cam = natives::get_gameplay_cam_coord(self.host).unwrap_or(self.world_pos);
+        let span = perf::span("beams");
         self.rig.apply_beams(self.host, firing, &muzzles, &hits, cam, self.clock_t);
 
+        drop(span);
+        let span = perf::span("glows");
         let mut fx = self.build_visual_fx(muzzles, &pose, dt);
+        drop(span);
         fx.rods_3d = cfg.beam_3d;
         fx.glow_2d = cfg.beam_2d_glow;
 
@@ -2720,8 +2828,16 @@ fn dist3(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 pub unsafe extern "C" fn on_tick(_user: *mut std::ffi::c_void, dt_seconds: f64) {
     let Ok(mut guard) = slot().try_lock() else { return };
+    let frame = perf::enabled().then(std::time::Instant::now);
+    crate::pools::tick();
+    crate::maptypes::pump();
+    // The steering probes are shared, so more Reapers out don't mean more probes a frame
+    let walking = guard.iter().filter(|c| c.phase == Phase::Patrol).count().max(1);
+    let to_come: Vec<usize> = guard.iter().map(|c| if c.phase == Phase::Inactive { 0 } else { c.rig.parts_to_come() }).collect();
     for i in 0..guard.len() {
         guard[i].other = other_of(&guard, i);
+        guard[i].slots_spoken_for = to_come.iter().sum::<usize>() - to_come[i];
+        guard[i].probe_share = (buildings::PROBES_PER_TICK / walking).max(2);
         guard[i].tick(dt_seconds);
     }
     if let Some(c) = guard.first() {
@@ -2734,6 +2850,9 @@ pub unsafe extern "C" fn on_tick(_user: *mut std::ffi::c_void, dt_seconds: f64) 
             c.host.emit_event("reaper_vi:audio", &format!(r#"{{"cmd":"cloud_lift","above_m":{above:.0}}}"#));
             log::info(&format!("reaper: cloud base kept above {above:.0} m (tallest Reaper out {tallest:.0} m)"));
         }
+    }
+    if let Some(t) = frame.filter(|_| guard.iter().any(|c| c.phase != Phase::Inactive)) {
+        perf::end_frame(t);
     }
 }
 

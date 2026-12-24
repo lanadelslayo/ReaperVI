@@ -5,22 +5,23 @@ A **2 km Sovereign-class Reaper**, the **2 km Harbinger** and a **160 m Destroye
 This repository ships **code only**. Every model, texture and sound is rebuilt on your PC from your own copies of *Mass Effect 3 Legendary Edition* and *GTA VI* by the setup script.
 
 ## Features
-- **Destroyer (`F1`): 160 m (its canon size), 61 body parts, 63 add-on models.**
+- **Destroyer (`F1`): 160 m (its canon size), 120 body parts, 122 add-on models.**
   - ME3's destroyer without the cannon on its back, built from its own four meshes, textures and skeleton, with its own BioWare animations (`CB_Idle`, `CB_Walk`, `CB_Fire`, `CB_OpenMouthPose`).
   - **Gliding landing.** It doesn't drop straight down like the others. It comes in folded up for flight, nose down, on a long shallow glide. It flares nose-up as it brakes, and unfolds its legs (ME3's fold, staggered leg by leg) in the last few seconds. Its hind feet touch down first, like an airliner's main gear. Its nose then comes down onto its front feet with a stomp, a crouch and a flash, and it slides to a stop on its planted feet.
-  - **Walks on its legs.** It walks at 0.4× its canon pace (about 7 m/s), with its planted feet pinned to the ground. It turns in wide arcs. When a planted foot falls too far behind, it lifts and takes a quick catch-up step to its new spot, one foot or one diagonal pair at a time.
+  - **Walks on its legs.** Every step is planned (`src/gait.rs`). It walks at 0.4× its canon pace (about 6 m/s on average, in two pushes per 12.5 s cycle), two diagonal feet at a time. As a foot lifts, it picks its next foothold where the body will be when it lands: a level spot on the street or on a roof, clear of towers and of its other feet. A foot that is down stays exactly where it landed until it lifts again, on turns too. The body rises, dips and leans with what its feet stand on, and waits if a leg is near full stretch.
+  - **Its feet grip.** The two big claws on each foot stand spread on the ground, each at its own height. They close to a point as the foot lifts, and open again just before it lands, as in ME3. Their hydraulic pistons follow, and so does the dew claw.
   - **One projector**, behind the four armoured face plates. As it charges (3 s), the plates swing open as in ME3 and bare the glowing emitter, and it slows to a halt. The beam fires straight ahead from the emitter, so the Destroyer turns to face what it shoots. The head lunges forward as the charge completes, the plates close after the burst, and it walks on.
   - Its head proper, the pod below the plates, has five three-segment claws that move with ME3's idle, walk and fire animations.
-- **Harbinger (`F3`): 2,000 m, 124 entities, 75 add-on models.**
+- **Harbinger (`F3`): 2,000 m, 141 entities, 92 add-on models.**
   - It's built from its own ME3 mesh (`HarbingerA_MDL`), and walks on four legs with Sovereign's animations enlarged.
   - Three beams fire from the front plate, each with its own cone, target and timer.
   - Its six amber eyes glow in any light, with the long horizontal lens streaks they have in ME3.
   - It uses its own laser sounds, and mixes its growls with the horns while it hunts.
   - All three can be out at once. They steer around each other.
-- **Sovereign (`F8`): 2,000 m, 107 entities, 75 add-on models.**
-  - The body has 19 rigid parts: the hull, crest, claws, FrontClav (which carries the two projector arms) and 12 leg segments. They're driven by BioWare's own *Mass Effect 3* `SOV_Idle` and `SOV_Walk` animations, plus a descent-and-unfold landing.
+- **Sovereign (`F8`): 2,000 m, 117 entities, 85 add-on models.**
+  - The body moves on 26 bones: the hull, FrontClav (which carries the two projector arms), 12 leg segments, the two-part spire, the shoulders, the hips and the six upper claws. They're driven by BioWare's own *Mass Effect 3* `SOV_Idle` and `SOV_Walk` animations, plus a descent-and-unfold landing.
   - Sizes are set at build time (`--height`, `--harbinger-height`, `--destroyer-height`). `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs` are generated to match.
-  - They are built at canon size by default (ME3's own meshes are 2 km tall). At that size each splits into 73 body pieces (the 19 rigid parts, cut so no piece reaches past the game's streaming limit), all shown at once, and is drawn and textured from up to 10 km away. Smaller builds still work, e.g. `--height 640 --harbinger-height 960`.
+  - They are built at canon size by default (ME3's own meshes are 2 km tall). At that size Sovereign splits into 83 body pieces and Harbinger into 90 (cut so no piece reaches past the game's streaming limit), all shown at once, and is drawn and textured from up to 10 km away. Smaller builds still work, e.g. `--height 640 --harbinger-height 960`.
 - **Real ME3 textures.** Sovereign's 2K diffuse and 1K normal maps stream at runtime through `vise-textures.asi` (`.dgtex`), with no `.rpf` repacking.
 - **Terrain IK and foot pinning.** Each leg uses a two-bone IK that fits its foot to slopes, and planted feet stay pinned while the others step.
 - **Sovereign's twin beams.**
@@ -33,6 +34,7 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - While it hunts, it plays one of 7 takes from Tuchanka, London and the Earth prologue, chosen at random every 22–34 s.
   - Its range scales with the Reaper, so you hear it across the map. Footstep stomps, servo whine and beam charge/sweep sounds play too, all positioned in 3D through VISE's XAudio2 audio (`scripts/reaper_vi_audio.luau`).
 - **Solid bodies.** Every body part, hull to feet, carries 16 collision boxes fitted to its mesh, so vehicles, aircraft and people can hit it. The Reapers themselves move by script: nothing can push them over.
+- **Several at once.** Each part of a Reaper takes a slot in a few of the game's fixed-size lists, and GTA VI stops when one is full. ReaperVI asks for bigger lists in memory while the game starts (`src/pools.rs`), and doesn't send a Reaper there is no room for.
 - **Buildings.** It scans ahead for buildings too tall to walk on and walks round them, choosing the clear heading nearest its goal. If it is boxed in, it slows down while it turns out. Its feet plant on lower roofs: up to 36 m for Sovereign, 54 m for Harbinger and 35 m (about 11 storeys) for the Destroyer, whose hips stand only 27–35 m up. A swinging foot rises before it reaches the wall. Legs that still go into a building set off a blast, a crash and camera shake.
 - **Storm weather and lightning** as it arrives (optional).
   - While the storm is in, its rain fog and far haze are held down, so you can see the Reaper from a long way off.
@@ -78,7 +80,7 @@ It does the whole job, start to finish:
    - `Prop_Am_Camera_Action_01a.#dr` and `am_electronics.#typ`, the model and archetype templates for the body parts.
    - `le_led_diode_02_red.#dr`, the self-lit shader for the beams and projector cores.
 5. Converts everything:
-   - 111 `.zdr` + 111 `.ztyp` props (Sovereign 23 of each, Harbinger 25, Destroyer 63)
+   - 299 `.zdr` + 299 `.ztyp` props (Sovereign 85, Harbinger 92, Destroyer 122)
    - 16 `.dgtex` textures
    - `src/reaper_anims.bin`, `src/reaper_des_anims.bin`, `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs`
 6. Compiles `ReaperVI.asi`. If a prebuilt `ReaperVI.asi` sits beside the script (a release) and the sizes are the defaults, it uses that instead and needs no Rust.
@@ -161,8 +163,10 @@ Other flags:
 | `audio_volume` | Volume of all its sounds |
 | `show_blip`, `show_hud` | Map blip and on-screen info |
 | `hover_clearance_m` | Static-preview height |
+| `attach_parts` | Attach the pieces that share a bone to one of them, so far fewer are moved each frame (on; read when it spawns) |
+| `perf_log` | Logs where the plugin's time goes every 10 s, and checks each Reaper's parts once, for testing (off; read at start-up) |
 
-Logs go to `plugins/ReaperVI.log` and `vise.log`. The full development history, with offsets, hashes and fixes, is in [`MODLOG.md`](MODLOG.md).
+Logs go to `plugins/ReaperVI.log` and `vise.log`. What changed in each version is in [`CHANGELOG.md`](CHANGELOG.md). The full development history, with offsets, hashes and fixes, is in [`MODLOG.md`](MODLOG.md).
 
 ## Uninstall
 ```powershell

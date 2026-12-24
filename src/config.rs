@@ -51,6 +51,11 @@ pub struct Config {
     pub solid_body: bool,
     /// Legs smash into buildings, feet land on low roofs, and it steers round towers.
     pub buildings: bool,
+    /// Parts that ride the same bone are attached to one of them, so far fewer are moved each frame.
+    /// Read when it spawns.
+    pub attach_parts: bool,
+    /// Logs where the plugin's time goes every 10 s (`perf.rs`). Read at start-up.
+    pub perf_log: bool,
 }
 
 impl Default for Config {
@@ -81,6 +86,8 @@ impl Default for Config {
             beam_2d_glow: true,
             solid_body: true,
             buildings: true,
+            attach_parts: true,
+            perf_log: false,
         }
     }
 }
@@ -145,6 +152,8 @@ pub fn load_or_create(dir: &Path) -> Config {
                 "beam_2d_glow" => cfg.beam_2d_glow = v.eq_ignore_ascii_case("true") || v == "1",
                 "solid_body" => cfg.solid_body = v.eq_ignore_ascii_case("true") || v == "1",
                 "buildings" => cfg.buildings = v.eq_ignore_ascii_case("true") || v == "1",
+                "attach_parts" => cfg.attach_parts = v.eq_ignore_ascii_case("true") || v == "1",
+                "perf_log" => cfg.perf_log = v.eq_ignore_ascii_case("true") || v == "1",
                 _ => {}
             }
         }
@@ -189,7 +198,9 @@ follow_player_district = {}\n\
 beam_3d = {}\n\
 beam_2d_glow = {}\n\
 solid_body = {}\n\
-buildings = {}\n",
+buildings = {}\n\
+attach_parts = {}\n\
+perf_log = {}\n",
         c.hotkey_vk,
         c.hotkey_harbinger_vk,
         c.hotkey_destroyer_vk,
@@ -215,6 +226,8 @@ buildings = {}\n",
         c.beam_2d_glow,
         c.solid_body,
         c.buildings,
+        c.attach_parts,
+        c.perf_log,
     );
     let _ = std::fs::write(path, content);
 }

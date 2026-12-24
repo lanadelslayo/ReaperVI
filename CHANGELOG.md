@@ -1,0 +1,145 @@
+# Changelog
+
+Every version of ReaperVI, newest first. Only v0.8.0 was published as a [release](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
+
+## Unreleased (after v0.8.0)
+
+These changes are in the source but not in a release yet, so `Cargo.toml` and the plugin's log still say 0.8.0. The v0.8.0 plugin doesn't work with models built from this source: to use it, build and install both with `setup_reaper.py`.
+
+### Added
+- **The Destroyer plans its steps** (`src/gait.rs`).
+  - Each foot picks its next foothold as it lifts: a level spot on the street or on a roof, clear of towers and of its other feet, that the leg can reach. If straight ahead won't do, it tries 16 spots around it, or a shorter step.
+  - A foot that is down stays exactly where it landed until it lifts again, on turns too.
+  - The body rises, dips and leans with what its feet stand on, and slows down when a leg is near full stretch.
+  - Footstep sounds, camera shake and the body's dip now come from real landings.
+- **The Destroyer's feet grip.** The claws on each foot stand spread on the ground, close as the foot lifts, and open again just before it lands, as in Mass Effect 3. The dew claws and hydraulic pistons move too.
+- **Sovereign and Harbinger move more of their bodies.** The spire, shoulders, hips and upper claws were frozen to the hull. They now follow BioWare's animations.
+- **Room for several Reapers** (`src/pools.rs`). GTA VI keeps script-made objects in lists of a fixed size and crashes when one is full. With their new moving parts, all three Reapers together need more than the first list holds. The plugin asks for bigger lists in memory while the game starts, then puts the game's code back. No game files are changed.
+
+  | List | GTA VI | With ReaperVI |
+  |---|---|---|
+  | Script-made objects (`CScriptEntityExtension`) | 400 | 4,000 |
+  | `0x3EEA2DA9` | 500 | 4,000 |
+  | `0x89F23F04` | 2,000 | 6,000 |
+
+- A Reaper is refused, with a message on screen, if the game has no room left for all of its parts. This hasn't been seen in game yet.
+- `ReaperVI.ini`: `attach_parts` (on) and `perf_log` (off, for testing). See the README.
+
+### Fixed
+- **A freeze of about 0.3 s the first time a Reaper was called.** The models are now registered a few at a time.
+- **Slow frames while a Reaper was being built:** about 2 ms a frame, was about 15 ms.
+- **Feet standing in the air over open water.** They now go down to the seabed.
+- **Sovereign's and Harbinger's back thighs poking through their shins** when the knee bent far.
+- **The Destroyer's face and neck cables**, which were drawn inside out.
+- Planted feet no longer twitch slightly.
+
+### Changed
+- Pieces on the same bone are attached to each other, so far fewer are moved each frame.
+- The checks for ground, walls and towers are shared between the Reapers that are out.
+- More parts per Reaper:
+
+  | | Entities before | Entities now | Models before | Models now |
+  |---|---|---|---|---|
+  | Sovereign | 107 | 117 | 75 | 85 |
+  | Harbinger | 124 | 141 | 75 | 92 |
+  | Destroyer | 76 | 135 | 63 | 122 |
+
+- With all three walking, the plugin takes about 3 to 4.5 ms a frame (RTX 3080 test PC). It was 4 to 5 ms in v0.8.0, with far fewer moving parts.
+
+### Known issues
+- One crash seen on v0.8.0 with three Reapers out is not explained. It came from a different full list and hasn't come back.
+- Single slow frames of up to 31 ms with three Reapers out, cause not found yet.
+- A foot can still stand too high at the water's edge, where a building shares the same patch of map.
+- Sovereign's and Harbinger's feet sink into roofs higher than their legs can lift (about 94 m).
+- The pistons on Sovereign's centre front leg can hang loose when that leg swings back.
+- A beam's glow can start late when a leg is close to your line of sight.
+- The Destroyer can land up to 1.8 km away if it's called while a bigger Reaper stands near you.
+
+## v0.8.0 (2026-12-23)
+
+The first published release: code only, with a setup app.
+
+### Added
+- **`ReaperVI Setup.exe`**, a Windows app that installs and uninstalls the mod. It finds the game folders and shows its progress.
+- **A prebuilt `ReaperVI.asi`.** Setup at the default sizes no longer needs Rust or Visual Studio.
+- `setup_reaper.py`: `--detect` and `--build-from-source`.
+
+### Changed
+- The Reapers' animations are built on your PC and read when the plugin loads. They are no longer compiled into the plugin, so it carries no game content.
+- If the animations are missing, the plugin says so in its log and doesn't spawn a Reaper.
+
+## v0.7.0 (2026-12-23)
+
+### Added
+- **The clouds stay above the Reapers.** The game's cloud layer used to hide the upper body of a 2 km Reaper (`cloud_lift`, `cloud_lift_margin_m`).
+
+### Changed
+- **Sovereign and Harbinger are 2,000 m tall by default**, their canon size.
+- If Kerosene or another trainer changes the weather during the storm, ReaperVI stops managing the weather.
+
+## v0.6.0 (2026-12-22)
+
+### Added
+- **Canon-size (2 km) builds.** All the pieces of a Reaper now appear at once.
+- **A storm that clears naturally**, over about two minutes, into the weather you had before. It used to snap back.
+- The storm's rain fog and haze are held down while a Reaper lands, so you can see it from further away.
+- `ReaperVI.ini`: `storm_clear_s`, `storm_rain_fog_keep`, `storm_aerosol_max`, `storm_fog_density` and `spawn_dist_max_m`.
+
+### Changed
+- **Sovereign fires from the round ports on its projector arms**, with new firing angles that keep the beams off its legs.
+- A Reaper called with a hotkey lands at most 1,100 m away where it can. A second one takes the nearest clear spot.
+
+## v0.5.0 (2026-12-22)
+
+Includes v0.4.0, which was never pushed by itself.
+
+### Added
+- **The Destroyer** (`F1`, 160 m), from Mass Effect 3's own model, textures and animations.
+  - It glides in folded up, unfolds late and lands on its hind feet first.
+  - Its armoured face plates open to bare one projector. It stops, charges for 3 s and fires.
+  - The claws under its head move.
+  - Its planted feet stay pinned to the ground, and it turns with its legs.
+- **Solid bodies.** Vehicles, aircraft, people and bullets hit the Reapers.
+- **Buildings.** The Reapers walk round towers and stand on low roofs. A leg that goes into a building sets off a blast.
+- **Beams in the style of Mass Effect 3**: its beam texture, glow and charge-up crackle, and a flare at Harbinger's guns.
+
+### Removed
+- The glowing balls that showed at the guns all the time.
+
+## v0.3.0 (2026-12-21)
+
+### Added
+- **Harbinger** (`F3`, 960 m in this version), with four legs, three beams from its front plate, six glowing amber eyes with lens streaks, and its own sounds.
+- Sovereign and Harbinger can be out together. They steer around each other.
+
+## v0.2.0 (2026-12-20)
+
+### Added
+- **Mass Effect 3's Reaper horns**: one while landing, and seven others at random while it hunts.
+- **Projector arms that aim** at the target. Each one has its own target and timing.
+- **Hunting.** Sovereign goes after you, vehicles and people instead of patrolling a set area.
+
+### Changed
+- Sovereign is 640 m tall, up from 320 m.
+- The beams light themselves, so the weather no longer turns them brown. They are also thinner and darker.
+- The beams no longer fire through Sovereign's own legs.
+- The setup script rebuilds the whole mod from your own games.
+
+### Fixed
+- Beams that vanished when both ends were off the screen.
+
+## v0.1.1 (2026-12-20)
+
+### Added
+- `setup_reaper.py`, which extracts, converts, builds and installs the mod in one go.
+
+## v0.1.0 (2026-12-19)
+
+The first version: a 320 m Sovereign (`F8`) that comes down out of the clouds in a storm.
+
+### Added
+- Mass Effect 3's own model, 2K textures and walk animations.
+- Feet that follow the ground.
+- Two beams that set off explosions and fires.
+- Positional sound.
+- Nothing in the base game is replaced: the models and textures load as add-ons.

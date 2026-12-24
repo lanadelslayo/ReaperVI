@@ -141,7 +141,10 @@ HARBINGER_EYE_RADIUS_320 = 1.0   # x DrawScale; BioWare's glow sprite is 1500 cm
 ANIM_BAKE_FPS = 10.0
 CREASE_ANGLE_DEG = 32.0
 
-# 14 animated BioWare FK bones baked into reaper_anims.bin (Pose14)
+# The animated BioWare bones baked into reaper_anims.bin, one pose slot each: (part, bone that drives
+# it, bones whose mesh rides it). The first 14 are the hull and legs. The other 12 are the upper body
+# (ME3's "tail", which sways), shoulders, hips and the outer two joints of the six upper claws, which
+# used to be frozen into the hull at SOV_Idle frame 0 (until 2026-12-23).
 ANIM_BONE_SPECS = [
     ("reaper_sov_hull",    "Root",       None),
     ("reaper_sov_fc_clav", "FrontClav",  {"FrontClav"}),
@@ -157,7 +160,28 @@ ANIM_BONE_SPECS = [
     ("reaper_sov_br_up",   "RightLeg01", {"RightLeg01"}),
     ("reaper_sov_br_mid",  "RightLeg02", {"RightLeg02"}),
     ("reaper_sov_br_lo",   "RightLeg03", {"RightLeg03"}),
+    ("reaper_sov_tail1",   "Tail01",     {"Tail01"}),
+    ("reaper_sov_tail2",   "Tail02",     {"Tail02"}),
+    ("reaper_sov_sho_l",   "LeftClav",   {"LeftClav"}),
+    ("reaper_sov_sho_r",   "RigthClav",  {"RigthClav"}),  # BioWare's spelling
+    ("reaper_sov_hip_l",   "LeftHip",    {"LeftHip"}),
+    ("reaper_sov_hip_r",   "RightHip",   {"RightHip"}),
+    ("reaper_sov_claw_l1", "LeftClaw02", {"LeftClaw02", "LeftClaw03"}),
+    ("reaper_sov_claw_l2", "LeftClaw05", {"LeftClaw05", "LeftClaw06"}),
+    ("reaper_sov_claw_l3", "LeftClaw08", {"LeftClaw08", "LeftClaw09"}),
+    ("reaper_sov_claw_r1", "RightClaw02", {"RightClaw02", "RightClaw03"}),
+    ("reaper_sov_claw_r2", "RightClaw05", {"RightClaw05", "RightClaw06"}),
+    ("reaper_sov_claw_r3", "RightClaw08", {"RightClaw08", "RightClaw09"}),
 ]
+N_LEG_SLOTS = 14  # the slots before the upper body's
+# Parts whose faces use both textures; the Legs-material ones become a second part on the same bone
+TWO_TEX_PARTS = {"reaper_sov_sho_l", "reaper_sov_sho_r", "reaper_sov_hip_l", "reaper_sov_hip_r"}
+# Body joints whose edges drift up to 21 m apart at 2 km. Each side also carries a copy of the other
+# side's faces along the joint: a strip that starts on its own edge and slopes down under the other side,
+# JOINT_SINK_320 deep at its far end JOINT_REACH_320 away. So nothing shows through the gap.
+BODY_JOINTS = (("Root", "Tail01"), ("Tail01", "Tail02"))
+JOINT_SINK_320 = 2.0
+JOINT_REACH_320 = 6.0
 
 # Rigid +90 deg Z quaternion mapping UE3 (+X fwd, +Y left, +Z up) -> RAGE (+X right, +Y fwd, +Z up)
 Q_UE3_TO_RAGE = (0.0, 0.0, math.sin(math.pi * 0.25), math.cos(math.pi * 0.25))
@@ -551,25 +575,12 @@ def build_dgtex_suite(out_dgtex_dir: pathlib.Path, work_png_dir: pathlib.Path, d
 
 def build_textured_warship_mesh(verts, uvs, tris):
     """Build crisp hard-edged (32 deg crease split) mesh preserving Sovereign's ORIGINAL ME3 UVs
-    and verifying outward triangle winding + spatial cluster sorting.
+    and spatial cluster sorting. The triangles keep the winding they come with (outward, as ME3's). Until
+    2026-12-23 each piece was turned round if it seemed to face its own centre, which turned hollow
+    pieces inside out: the game then draws nothing there and the sky shows through the hull.
     """
     if not tris:
         return vmesh.Mesh()
-
-    # Verify outward winding
-    cx = sum(v[0] for v in verts) / len(verts)
-    cy = sum(v[1] for v in verts) / len(verts)
-    cz = sum(v[2] for v in verts) / len(verts)
-    outward_score = 0.0
-    for a, b, c in tris:
-        va, vb, vc = verts[a], verts[b], verts[c]
-        ux, uy, uz = vb[0]-va[0], vb[1]-va[1], vb[2]-va[2]
-        vx, vy, vz = vc[0]-va[0], vc[1]-va[1], vc[2]-va[2]
-        nx, ny, nz = uy*vz - uz*vy, uz*vx - ux*vz, ux*vy - uy*vx
-        mx, my, mz = (va[0]+vb[0]+vc[0])/3.0 - cx, (va[1]+vb[1]+vc[1])/3.0 - cy, (va[2]+vb[2]+vc[2])/3.0 - cz
-        outward_score += nx*mx + ny*my + nz*mz
-    if outward_score < 0.0:
-        tris = [(a, c, b) for a, b, c in tris]
 
     face_nrm = []
     face_area = []
@@ -940,7 +951,7 @@ def make_molten_beam_mesh(length: float = 80.0, radius: float = 1.05):
 
 # ---- BioWare animation baking at target height ---------------------------------------------------
 
-def build_landing_descend_pose(bones, rwp, rwr, bone_idx, scale: float):
+def build_landing_descend_pose(bones, rwp, rwr, bone_idx, scale: float, idle_wp, idle_wr):
     extra_world_rot = {
         "FrontClav":  qaxis_angle((0, 1, 0), math.radians(14.0)),
         "FrontArm01": qaxis_angle((0, 1, 0), math.radians(24.0)),
@@ -970,6 +981,15 @@ def build_landing_descend_pose(bones, rwp, rwr, bone_idx, scale: float):
         else:
             lwr[i] = qnorm(qmul(p_wdelta, rwr[i]))
 
+    # The upper body, shoulders, hips and claws hold their standing shape (idle frame 0) on the Root
+    root = bone_idx["Root"]
+    turn = qnorm(qmul(lwr[root], qconj(idle_wr[root])))
+    for _, drive_bone, _ in ANIM_BONE_SPECS[N_LEG_SLOTS:]:
+        bi = bone_idx[drive_bone]
+        v = qrot(turn, tuple(idle_wp[bi][k] - idle_wp[root][k] for k in range(3)))
+        lwp[bi] = tuple(lwp[root][k] + v[k] for k in range(3))
+        lwr[bi] = qnorm(qmul(turn, idle_wr[bi]))
+
     foot_bones = ["Foot06", "Foot04", "Foot03", "LeftLeg03", "RightLeg03"]
     min_z = min(lwp[bone_idx[fb]][2] for fb in foot_bones)
     root_x = lwp[bone_idx["Root"]][0]
@@ -980,6 +1000,91 @@ def build_landing_descend_pose(bones, rwp, rwr, bone_idx, scale: float):
         q_delta_ue3 = qnorm(qmul(lwr[bi], qconj(rwr[bi])))
         poses.append((ue3_to_rage_vec(p), ue3_to_rage_quat(q_delta_ue3)))
     return poses
+
+
+# The back legs' thighs end in two prongs that reach 12 m (at 320 m) past the knee, inside the shin's
+# shell. Bent past about 80 degrees, as BioWare's walk does and a foot on a roof does more, they came
+# out through the back of the shin (seen in game 2026-12-23; ME3's own mesh does it too). So what lies
+# more than this far past the knee, along the shin, rides the shin instead, held where it is when the
+# Reaper stands (idle frame 0), so it looks the same at rest and stays in the shell as the knee bends.
+PRONG_CUT_320 = 2.9
+
+
+def move_knee_prongs(pts, wedges, faces, best_w, bone_idx, rwp, rwr, idle_wp, idle_wr, scale_320, cut_320=PRONG_CUT_320):
+    """Cuts each back thigh's faces across the shin's axis, `cut_320` m past the knee, and gives the far
+    side to the shin. Appends to `pts`, `wedges` and `best_w`; returns the new face list."""
+    out = list(faces)
+    for thigh, shin, ankle in (("LeftLeg01", "LeftLeg02", "LeftLeg03"), ("RightLeg01", "RightLeg02", "RightLeg03")):
+        if any(b not in bone_idx for b in (thigh, shin, ankle)):
+            continue
+        t_i, s_i, knee = bone_idx[thigh], bone_idx[shin], rwp[bone_idx[shin]]
+        axis = [rwp[bone_idx[ankle]][k] - knee[k] for k in range(3)]
+        length = math.sqrt(sum(a * a for a in axis))
+        axis = [a / length for a in axis]
+        limit = cut_320 / scale_320
+        moved = {}
+        turn_t = qnorm(qmul(idle_wr[t_i], qconj(rwr[t_i])))
+        turn_s = qnorm(qmul(idle_wr[s_i], qconj(rwr[s_i])))
+
+        def held(p):
+            """Where on the (bind pose) shin a thigh point lies when it stands."""
+            v = qrot(turn_t, tuple(p[k] - rwp[t_i][k] for k in range(3)))
+            v = qrot(qconj(turn_s), tuple(idle_wp[t_i][k] + v[k] - idle_wp[s_i][k] for k in range(3)))
+            return tuple(knee[k] + v[k] for k in range(3))
+
+        def side(w):
+            return sum((pts[wedges[w][0]][k] - knee[k]) * axis[k] for k in range(3)) - limit
+
+        def on_bone(w, bone):
+            """A copy of wedge `w` that rides `bone`."""
+            pi = wedges[w][0]
+            if bone == t_i and best_w.get(pi, (0.0, 0))[1] == t_i:
+                return w
+            if (w, bone) not in moved:
+                if (pi, bone, "p") not in moved:
+                    moved[(pi, bone, "p")] = len(pts)
+                    best_w[len(pts)] = (1.0, bone)
+                    pts.append(held(pts[pi]) if bone == s_i else pts[pi])
+                moved[(w, bone)] = len(wedges)
+                wedges.append((moved[(pi, bone, "p")],) + tuple(wedges[w][1:]))
+            return moved[(w, bone)]
+
+        def crossing(a, b):
+            """A new wedge where edge a-b meets the cut."""
+            a, b = min(a, b), max(a, b)
+            if (a, b, "x") not in moved:
+                da, db = side(a), side(b)
+                t = da / (da - db)
+                pa, pb = pts[wedges[a][0]], pts[wedges[b][0]]
+                best_w[len(pts)] = (1.0, t_i)
+                pts.append(tuple(pa[k] + (pb[k] - pa[k]) * t for k in range(3)))
+                wa, wb = wedges[a], wedges[b]
+                moved[(a, b, "x")] = len(wedges)
+                wedges.append((len(pts) - 1, wa[1] + (wb[1] - wa[1]) * t, wa[2] + (wb[2] - wa[2]) * t) + tuple(wa[3:]))
+            return moved[(a, b, "x")]
+
+        kept, n_cut, n_moved = [], 0, 0
+        for f in out:
+            bones = [best_w.get(wedges[w][0], (0.0, 0))[1] for w in f[:3]]
+            if max(set(bones), key=bones.count) != t_i or all(side(w) <= 0.0 for w in f[:3]):
+                kept.append(f)
+                continue
+            near, far = [], []
+            for i in range(3):
+                a, b = f[i], f[(i + 1) % 3]
+                (near if side(a) <= 0.0 else far).append(a)
+                if (side(a) <= 0.0) != (side(b) <= 0.0):
+                    x = crossing(a, b)
+                    near.append(x)
+                    far.append(x)
+            n_cut += bool(near)
+            n_moved += 1
+            for poly, bone in ((near, t_i), (far, s_i)):
+                poly = [on_bone(w, bone) for w in poly]
+                kept += [(poly[0], poly[i], poly[i + 1]) + tuple(f[3:]) for i in range(1, len(poly) - 1)]
+        out = kept
+        print(f"  {thigh}: {n_moved} faces past the knee now ride {shin} ({n_cut} of them cut)")
+    return out
 
 
 def bake_bioware_animations(bones, rwp, rwr, bone_idx, scale: float, height_m: float, out_bin_path: str):
@@ -1001,7 +1106,7 @@ def bake_bioware_animations(bones, rwp, rwr, bone_idx, scale: float, height_m: f
     wp_idle0, wr_idle0 = eval_psa_fk(psa_data, ko, bn_cnt, abone_map, bones, idle_info["first"])
     ref_x_cm = wp_idle0[bone_idx["Root"]][0]
 
-    landing_poses = build_landing_descend_pose(bones, rwp, rwr, bone_idx, scale)
+    landing_poses = build_landing_descend_pose(bones, rwp, rwr, bone_idx, scale, wp_idle0, wr_idle0)
     step = max(1, int(round(idle_info["rate"] / ANIM_BAKE_FPS)))
     idle_frames = [extract_pose(idle_info["first"] + k, ref_x_cm)[0] for k in range(0, idle_info["frames"], step)]
 
@@ -1263,21 +1368,23 @@ def main():
     # 3. Assign every bone to a rigid articulated part; fold static upper claws into SOV_Idle frame 0
     bone_to_part = {}
     for bi, bn in enumerate(bone_names):
-        if "Claw" in bn:
-            bone_to_part[bi] = "reaper_sov_claws"
-            continue
-        assigned = "reaper_sov_hull"
+        assigned = "reaper_sov_claws" if "Claw" in bn else "reaper_sov_hull"
         for part_name, _, bset in ANIM_BONE_SPECS[1:]:
             if bn in bset:
                 assigned = part_name
                 break
         bone_to_part[bi] = assigned
 
+    print("Back thighs' prongs:")
+    faces = move_knee_prongs(pts, wedges, faces, best_w, bone_idx, rwp, rwr, idle0_wp, idle0_wr, scale * 320.0 / args.height)
+
     root_bi = bone_idx["Root"]
     inv_idle0_root_q = qconj(idle0_wr[root_bi])
     hull_static_pts = list(pts)
+    upper_parts = {name for name, _, _ in ANIM_BONE_SPECS[N_LEG_SLOTS:]}
+    on_hull = {"reaper_sov_hull", "reaper_sov_claws"} | upper_parts  # faces may span two of these
     for pidx, (_, bi) in best_w.items():
-        if bone_to_part.get(bi) in ("reaper_sov_hull", "reaper_sov_claws") and bi != root_bi:
+        if bone_to_part.get(bi) in on_hull and bi != root_bi:
             v_rel = (pts[pidx][0] - rwp[bi][0], pts[pidx][1] - rwp[bi][1], pts[pidx][2] - rwp[bi][2])
             q_d = qnorm(qmul(idle0_wr[bi], qconj(rwr[bi])))
             v_idle_w = qrot(q_d, v_rel)
@@ -1286,7 +1393,22 @@ def main():
             v_in_rroot = qrot(qnorm(qmul(rwr[root_bi], inv_idle0_root_q)), v_from_iroot)
             hull_static_pts[pidx] = (rwp[root_bi][0] + v_in_rroot[0], rwp[root_bi][1] + v_in_rroot[1], rwp[root_bi][2] + v_in_rroot[2])
 
-    # Partition faces into 16 rigid body parts (splitting hull > CREST_SPLIT_Z_M into reaper_sov_crest!)
+    def ride(p, bi, drive_bi):
+        """Where a point of bone `bi` lies on `drive_bi` (both in the bind pose) so that it is in its
+        place in idle frame 0."""
+        t = qnorm(qmul(idle0_wr[bi], qconj(rwr[bi])))
+        d = qnorm(qmul(idle0_wr[drive_bi], qconj(rwr[drive_bi])))
+        v = qrot(t, tuple(p[k] - rwp[bi][k] for k in range(3)))
+        v = qrot(qconj(d), tuple(idle0_wp[bi][k] + v[k] - idle0_wp[drive_bi][k] for k in range(3)))
+        return tuple(rwp[drive_bi][k] + v[k] for k in range(3))
+
+    def upper_point(pidx, drive_bi):
+        """A point of a part of the upper body: whichever bone it belongs to (the claws' tips, or the far
+        side of a joint), it is in its place in idle frame 0."""
+        bi = best_w.get(pidx, (0.0, drive_bi))[1]
+        return pts[pidx] if bi == drive_bi else ride(pts[pidx], bi, drive_bi)
+
+    # Partition faces into rigid body parts, one or more per bone (hull above CREST_SPLIT_Z_M is reaper_sov_crest)
     hscale = args.height / 320.0
     crest_split_z_m = CREST_SPLIT_Z_M * hscale
     crest_origin_z = CREST_ORIGIN_Z_ON_ROOT * hscale
@@ -1308,7 +1430,12 @@ def main():
         ("reaper_sov_br_mid",  "RightLeg02", (0.0, 0.0, 0.0),                     "legs"),
         ("reaper_sov_br_lo",   "RightLeg03", (0.0, 0.0, 0.0),                     "legs"),
     ]
-    all_pose_names = [(name, bone) for name, bone, _, _ in all_body_names]  # pose indices: every class shares them
+    for name, bone, _ in ANIM_BONE_SPECS[N_LEG_SLOTS:]:
+        all_body_names.append((name, bone, (0.0, 0.0, 0.0), "legs" if "claw" in name else "body"))
+        if name in TWO_TEX_PARTS:
+            all_body_names.append((name + "_m", bone, (0.0, 0.0, 0.0), "legs"))
+    pose_of_bone = {bone: i for i, (_, bone, _) in enumerate(ANIM_BONE_SPECS)}  # every class shares them
+    pose_of_part = {name: pose_of_bone[bone] for name, bone, _, _ in all_body_names}
     all_body_names = [b for b in all_body_names if b[1] in bone_idx]
     part_faces = {name: [] for name, _, _, _ in all_body_names}
     root_z_cm = rwp[root_bi][2]
@@ -1327,7 +1454,81 @@ def main():
             elif mat == 1:
                 # Any residual Legs-material face on hip/clav socket goes with claws (also Root-driven)
                 part = "reaper_sov_claws"
+        elif part in TWO_TEX_PARTS and mat == 1:
+            part += "_m"
         part_faces[part].append((w0, w1, w2, mat))
+
+    # Joint covers: part -> triangles of the other side of its joint, as they lie on its own bone
+    covers = {}
+
+    def where(w):
+        return tuple(round(c, 0) for c in pts[wedges[w][0]])
+
+    def bone_of(f):
+        b = [best_w.get(wedges[w][0], (0.0, 0))[1] for w in f[:3]]
+        return b[0] if b[0] in (b[1], b[2]) else b[1]
+
+    def normal(f):
+        a, b, c = (pts[wedges[w][0]] for w in f[:3])
+        u, v = [b[k] - a[k] for k in range(3)], [c[k] - a[k] for k in range(3)]
+        return (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+
+    # Which way the mesh is wound: its signed volume is positive when these normals point out
+    volume = sum(sum(n * p for n, p in zip(normal(f), pts[wedges[f[0]][0]])) for f in faces)
+    unit = 320.0 / args.height * scale  # m at 320 m per mesh unit
+    inward = -math.copysign(JOINT_SINK_320 / unit, volume)
+    reach = JOINT_REACH_320 / unit
+    for joint in BODY_JOINTS:
+        sides = [[f for f in faces if bone_of(f) == bone_idx[b]] for b in joint]
+        edge = {where(w) for f in sides[0] for w in f[:3]} & {where(w) for f in sides[1] for w in f[:3]}
+        sunk = {}  # position -> summed normals of the faces round it
+        for f in sides[0] + sides[1]:
+            n = normal(f)
+            for w in f[:3]:
+                acc = sunk.setdefault(where(w), [0.0, 0.0, 0.0])
+                for k in range(3):
+                    acc[k] += n[k]
+
+        def cover_point(w, drive_bi, depth):
+            pidx, n = wedges[w][0], sunk[where(w)]
+            length = math.sqrt(sum(c * c for c in n)) or 1.0
+            p = tuple(pts[pidx][k] + n[k] / length * inward * depth for k in range(3))
+            bi = best_w.get(pidx, (0.0, drive_bi))[1]
+            return p if bi == drive_bi else ride(p, bi, drive_bi)
+
+        for bone, other_faces in ((joint[1], sides[0]), (joint[0], sides[1])):
+            ring = [f for f in other_faces if any(where(w) in edge for w in f[:3])]
+            on_edge = {where(w): w for f in ring for w in f[:3] if where(w) in edge}
+            # Each far corner is drawn in towards the nearest edge point, the same for every triangle that
+            # shares it, so the cover is one unbroken strip
+            drawn_in = {}
+            for f in ring:
+                for w in f[:3]:
+                    at = where(w)
+                    if at in edge or at in drawn_in:
+                        continue
+                    e = min(on_edge.values(), key=lambda e: math.dist(pts[wedges[e][0]], pts[wedges[w][0]]))
+                    a, p = cover_point(e, bone_idx[bone], 0.0), cover_point(w, bone_idx[bone], 0.0)
+                    t = min(1.0, reach / max(math.dist(a, p), 1e-3))
+                    down = tuple(c - q for c, q in zip(cover_point(w, bone_idx[bone], 1.0), p))
+                    drawn_in[at] = (tuple(a[k] + (p[k] - a[k]) * t + down[k] for k in range(3)), t)
+            tris = []
+            for f in ring:
+                near = [w for w in f[:3] if where(w) in edge]
+                tri = []
+                for w in f[:3]:
+                    u, v = wedges[w][1], wedges[w][2]
+                    if where(w) in edge:
+                        p = cover_point(w, bone_idx[bone], 0.0)
+                    else:
+                        p, t = drawn_in[where(w)]
+                        u = sum(wedges[e][1] for e in near) / len(near) * (1.0 - t) + u * t
+                        v = sum(wedges[e][2] for e in near) / len(near) * (1.0 - t) + v * t
+                    tri.append((p, u, v, (bone, w)))
+                tris.append(tri)
+            name = next(n for n, b, _ in ANIM_BONE_SPECS if b == bone)
+            covers.setdefault(name, []).extend(tris)
+            print(f"  joint {joint[0]}-{joint[1]}: {len(edge)} edge points, {len(tris)} covering triangles on {name}")
 
     donor_dr = open(DONOR_DR, "rb").read()
     donor_typ = open(DONOR_TYP, "rb").read()
@@ -1346,14 +1547,6 @@ def main():
     gen_parts = []
     gen_capsules = []
     gen_projectors = {}
-    pose_of_part = {}
-    next_pose = 1
-    for part_name, drive_bone in all_pose_names:
-        if drive_bone == "Root":
-            pose_of_part[part_name] = 0
-        else:
-            pose_of_part[part_name] = next_pose
-            next_pose += 1
 
     def split_for_clusters(tris_rec, origin, depth=0):
         """Splits a part whose vertices reach beyond CLUSTER_SAFE_M from `origin` along its longest
@@ -1454,6 +1647,7 @@ def main():
 
     for part_name, drive_bone, origin_off_rage, tex_group in all_body_names:
         orig_cm = rwp[bone_idx[drive_bone]]
+        drive_bi = bone_idx[drive_bone]
         src_pts = hull_static_pts if drive_bone == "Root" else pts
         # Triangles with bone-relative RAGE positions (before any origin offset)
         tris_rec = []
@@ -1461,10 +1655,18 @@ def main():
             rec = []
             for wi in (w0, w2, w1):  # RAGE winding
                 pidx, u, v, _ = wedges[wi]
-                p = src_pts[pidx]
+                p = upper_point(pidx, drive_bi) if part_name.removesuffix("_m") in upper_parts else src_pts[pidx]
                 d_ue3 = ((p[0] - orig_cm[0]) * scale, (p[1] - orig_cm[1]) * scale, (p[2] - orig_cm[2]) * scale)
                 rec.append((ue3_to_rage_vec(d_ue3), (u, v), (pidx, round(u, 4), round(v, 4))))
             tris_rec.append(rec)
+        for tri in covers.get(part_name, []):
+            rec = []
+            for p, u, v, pidx in (tri[0], tri[2], tri[1]):  # RAGE winding
+                d_ue3 = tuple((p[k] - orig_cm[k]) * scale for k in range(3))
+                rec.append((ue3_to_rage_vec(d_ue3), (u, v), ("cover", pidx, round(u, 4), round(v, 4))))
+            tris_rec.append(rec)
+        if not tris_rec:
+            continue
 
         export_body_part(part_name, drive_bone, tris_rec, tuple(origin_off_rage), tex_group)
 
