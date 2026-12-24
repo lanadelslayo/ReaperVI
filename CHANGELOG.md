@@ -1,6 +1,17 @@
 # Changelog
 
-Every version of ReaperVI, newest first. v0.8.0 and v0.9.0 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
+Every version of ReaperVI, newest first. v0.8.0, v0.9.0 and v0.9.1 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
+
+## v0.9.1 (2026-12-24)
+
+Only the setup and the README changed. If you have v0.9.0 and your Reapers aren't black, you don't need this one. The models are the same.
+
+### Fixed
+- **The setup replaces a broken link to the game's textures,** such as the one left after GTA VI was moved. It used to only warn, and the Reapers stayed black. It only takes away a link that leads to a missing or empty folder, never what is behind it.
+- **The setup app says so when something needs doing.** Its closing message used to say "ReaperVI is installed" even when the textures couldn't be linked or a part of VISE was missing. That was only in its log.
+
+### Changed
+- The README says more about the ReaperVI page in the pause menu, and what to do about black Reapers.
 
 ## v0.9.0 (2026-12-24)
 

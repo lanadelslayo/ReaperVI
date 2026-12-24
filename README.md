@@ -71,6 +71,8 @@ Each [release](https://github.com/lanadelslayo/ReaperVI/releases) has a zip with
 
 *Uninstall* in the same window removes every ReaperVI file.
 
+**Black Reapers?** VISE can't find the game's textures from your launcher's folder. Run the setup again: it links them (`game\data` beside the folder with `vise_core.dll`), and replaces a link that has broken. Do this after you change launchers, extract a new version of yours into another folder, or move GTA VI. If the link can't be made, the setup says what to do instead.
+
 The prebuilt plugin contains code only. Everything that comes from Mass Effect 3 (models, textures, animations, sounds) is built on your PC from your own copy. That includes the two animation banks and three shape files the plugin reads from `plugins/ReaperVI_assets/` at load time. The prebuilt plugin is compiled for the canon sizes. To use custom sizes, pick *Custom sizes* in the app, which rebuilds the plugin with Rust.
 
 The app is built from [`app/ReaperVISetup.cs`](app/ReaperVISetup.cs) by [`app/build_app.cmd`](app/build_app.cmd). That script uses the C# compiler that ships with Windows' .NET Framework 4.x, so nothing else needs installing.
