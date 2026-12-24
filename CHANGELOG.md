@@ -1,10 +1,10 @@
 # Changelog
 
-Every version of ReaperVI, newest first. Only v0.8.0 was published as a [release](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
+Every version of ReaperVI, newest first. v0.8.0 and v0.9.0 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
 
-## Unreleased (after v0.8.0)
+## v0.9.0 (2026-12-24)
 
-These changes are in the source but not in a release yet, so `Cargo.toml` and the plugin's log still say 0.8.0. The v0.8.0 plugin doesn't work with models built from this source: to use it, build and install both with `setup_reaper.py`.
+Coming from v0.8.0, run the setup again: the plugin and the models have to be of the same version. `ReaperVI.ini` is kept.
 
 ### Added
 - **Invasions.** Now and then, in free roam, the Reapers come by themselves (`src/invasion.rs`).
@@ -45,11 +45,17 @@ These changes are in the source but not in a release yet, so `Cargo.toml` and th
   | `0x3EEA2DA9` | 500 | 4,000 |
   | `0x89F23F04` | 2,000 | 6,000 |
 
+- **A ReaperVI page in the pause menu,** under VISE Plugins. It calls Reapers and sends them away, starts and ends invasions, and has the main settings. It takes VISE v0.9.8 or newer.
+- **The setup works with any launcher.** It looks for the folder that has VISE in it instead of one called `vodka-win64`, wherever that is. With several, it takes the one played with last and names the others.
+  - It tells whether the game is running by the files that are in use, whatever the launcher's program is called.
+  - If VISE couldn't find the game's textures from that folder, which leaves the Reapers black, it links them.
+  - `--runner-dir` is the new name of `--vodka-dir`, which still works.
 - Each hotkey now sends away every Reaper of its class that is out.
 - A Reaper is refused, with a message on screen, if the game has no room left for all of its parts.
 - `ReaperVI.ini`: `attach_parts` (on) and `perf_log` (off, for testing). See the README.
 
 ### Fixed
+- **Reapers no longer walk through each other** when their paths cross, as Destroyers did in invasions. Each now looks ahead along its own path and everyone else's (`src/traffic.rs`). It walks round, turns on short strides where there is little room, or waits for the other to pass. They used to turn only when nearly touching, and a tower in the way made them forget the other Reaper. (Tested in simulation, not in game yet.)
 - **A crash after many shots.** The beams started small script fires that the game never let go of, until a list of its own was full. The v0.8.0 release has this fault too. The beams' blasts no longer start those fires, and the log warns if one of these lists fills up.
 - **A freeze of about 0.3 s the first time a Reaper was called.** The models are now registered a few at a time.
 - **Slow frames while a Reaper was being built:** about 2 ms a frame, was about 15 ms.
@@ -67,6 +73,7 @@ These changes are in the source but not in a release yet, so `Cargo.toml` and th
 - **The Destroyer's longest shots.** Its beam ran out at 280 m, but it can fire at things up to 360 m away. (Found in the code; no shot that long has been seen in game.)
 
 ### Changed
+- **The Destroyer walks about a fifth quicker.** (Not tested in game yet.)
 - **Collision fits the hull much more closely.** Each part has up to 72 boxes instead of 16, placed where they cut away the most empty air. The worst overhang on the Destroyer's shell went from 15 m to 6.4 m. The parts have to be built again (`setup_reaper.py`).
 - **The Destroyer lands on its feet.** It used to level out and skim for about 3 seconds before they touched. It now sinks onto its hind feet at full stretch, and they meet the ground at touchdown. The whole way in is faster too.
 - **The Destroyer looks for a clear way in.** It tries several landing spots, headings and steeper approaches, and takes the one with the fewest buildings in its way. It used to fly through them.
@@ -89,7 +96,8 @@ These changes are in the source but not in a release yet, so `Cargo.toml` and th
 - With all three walking and firing, the plugin takes about 3 ms a frame (RTX 3080 test PC). It was 4 to 5 ms in v0.8.0, with far fewer moving parts.
 
 ### Known issues
-- The newest part of Sovereign's and Harbinger's landing and steps, looking for ground that is level under the whole claw, has been tested over a copy of the city's heights but not in game yet.
+- The newest part of Sovereign's and Harbinger's landing and steps, looking for ground that is level under the whole claw, has been tested over a copy of the city's heights, but has had little time in game.
+- The Destroyer's back leg may brush a front one as it steps straight off a sheer 33 m wall.
 - One crash seen on v0.8.0 with three Reapers out is not explained. It came from a different full list and hasn't come back.
 - Now and then the game holds the plugin up for 2 to 7 ms in a single frame.
 - Far from you, a foot at the very edge of a roof can stand on the street inside the building, because the game only gives rough heights there.

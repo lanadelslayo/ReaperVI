@@ -1,6 +1,6 @@
 // ReaperVI Setup: a small Windows front end for setup_reaper.py.
 //
-// It finds Python, Mass Effect 3 LE, GTA VI and the VISE runner folder, lets the player pick the
+// It finds Python, Mass Effect 3 LE, GTA VI and the launcher with VISE in it (any launcher), lets the player pick the
 // sizes, then runs setup_reaper.py and shows its progress. Everything the mod needs from Mass Effect 3
 // is built on the player's own PC from their own copy; this program and ReaperVI.asi carry none of it.
 //
@@ -20,8 +20,8 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("ReaperVI Setup")]
 [assembly: System.Reflection.AssemblyProduct("ReaperVI")]
-[assembly: System.Reflection.AssemblyVersion("0.8.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.8.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.9.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.9.0.0")]
 
 namespace ReaperVISetup
 {
@@ -45,7 +45,7 @@ namespace ReaperVISetup
 
     sealed class SetupForm : Form
     {
-        const string Version = "0.8.0";
+        const string Version = "0.9.0";
         static readonly Color Accent = Color.FromArgb(200, 30, 40);
 
         readonly string baseDir = AppDomain.CurrentDomain.BaseDirectory;
@@ -53,7 +53,7 @@ namespace ReaperVISetup
         string[] pythonPrefix = new string[0];
         bool cargoFound;
 
-        FolderRow me3Row, gtaRow, vodkaRow;
+        FolderRow me3Row, gtaRow, runnerRow;
         RadioButton canonRadio, customRadio;
         NumericUpDown sovUpDown, harUpDown, desUpDown;
         CheckBox audioCheck;
@@ -100,7 +100,7 @@ namespace ReaperVISetup
             var sub = new Label
             {
                 Text = "Builds the Reapers' models, textures, animations and sounds from your own copy of Mass Effect 3 " +
-                       "Legendary Edition, then installs them with the plugin into your VISE runner folder. " +
+                       "Legendary Edition, then installs them with the plugin into your GTA VI launcher's folder, whichever launcher you use with VISE. " +
                        "No game files are changed. Close GTA VI before installing.",
                 AutoSize = true,
                 MaximumSize = new Size(S(740), 0),
@@ -120,11 +120,11 @@ namespace ReaperVISetup
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             me3Row = AddFolderRow(grid, 0, "Mass Effect 3 (LE)", IsMe3);
             gtaRow = AddFolderRow(grid, 1, "GTA VI", IsGta);
-            vodkaRow = AddFolderRow(grid, 2, "VISE runner folder", IsVodka);
+            runnerRow = AddFolderRow(grid, 2, "Launcher with VISE", IsRunner);
             var hint = new Label
             {
                 Text = "Mass Effect 3: the ...\\Mass Effect Legendary Edition\\Game\\ME3 folder.   GTA VI: the folder with levels.rpf.   " +
-                       "VISE runner: e.g. ...\\GTA VI\\vodka-win64.",
+                       "Launcher: the folder VISE is installed in (it has vise_core.dll). Any launcher will do.",
                 AutoSize = true,
                 ForeColor = SystemColors.GrayText,
                 MaximumSize = new Size(S(720), 0),
@@ -263,17 +263,39 @@ namespace ReaperVISetup
             return File.Exists(Path.Combine(p, "levels.rpf")) && File.Exists(Path.Combine(p, "data", "ttdb", "props", "ttdb_props_1_3.ttpf"));
         }
 
-        static bool IsVodka(string p)
+        // Any launcher: what counts is that VISE is in the folder
+        static bool IsRunner(string p)
         {
-            return File.Exists(Path.Combine(p, "vise_core.dll")) || Directory.Exists(Path.Combine(p, "plugins"));
+            return File.Exists(Path.Combine(p, "vise_core.dll"));
+        }
+
+        // Windows doesn't let anyone write to a DLL that is loaded, so this tells whether the game is running
+        // from that folder, whatever its program is called. Nothing is written.
+        static bool InUse(string runner)
+        {
+            foreach (var dll in new[] { Path.Combine(runner, "vise_core.dll"), Path.Combine(runner, "plugins", "ReaperVI.asi") })
+            {
+                if (!File.Exists(dll)) continue;
+                try
+                {
+                    using (new FileStream(dll, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) { }
+                }
+                catch (IOException e)
+                {
+                    if ((e.HResult & 0xFFFF) == 32) return true; // ERROR_SHARING_VIOLATION
+                }
+                catch (UnauthorizedAccessException) { }
+            }
+            return false;
         }
 
         static string Normalize(FolderRow r, string picked)
         {
             if (r.Valid(picked)) return picked;
-            var tries = new List<string> { Path.Combine(picked, "Game", "ME3"), Path.Combine(picked, "ME3"), Path.Combine(picked, "vodka-win64") };
-            var parent = Directory.GetParent(picked);
-            if (parent != null) tries.Add(parent.FullName);
+            var tries = new List<string> { Path.Combine(picked, "Game", "ME3"), Path.Combine(picked, "ME3") };
+            // The launcher's own folder is often the one above the one with VISE in it
+            try { tries.AddRange(Directory.GetDirectories(picked)); } catch { }
+            for (var up = Directory.GetParent(picked); up != null && tries.Count < 5000; up = up.Parent) tries.Add(up.FullName);
             foreach (var t in tries)
                 if (Directory.Exists(t) && r.Valid(t)) return t;
             return picked;
@@ -319,11 +341,14 @@ namespace ReaperVISetup
                 var d = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(line);
                 Fill(me3Row, d, "me3");
                 Fill(gtaRow, d, "gta6");
-                Fill(vodkaRow, d, "vodka");
+                Fill(runnerRow, d, "runner");
                 cargoFound = d.ContainsKey("cargo") && (bool)d["cargo"];
                 bool prebuilt = d.ContainsKey("prebuilt_asi") && (bool)d["prebuilt_asi"];
                 if (!prebuilt) canonRadio.Text = "Default sizes: Sovereign and Harbinger 2,000 m, the Destroyer 160 m (builds the plugin with Rust)";
                 Log("Python " + d["python"] + " found. Folders detected where possible; check them above, then press Install.");
+                var others = d.ContainsKey("other_runners") ? d["other_runners"] as object[] : null;
+                if (others != null && others.Length > 0)
+                    Log("VISE is in more than one launcher. The one played with last is chosen; the others are:" + Environment.NewLine + "  " + string.Join(Environment.NewLine + "  ", others));
             }
             catch (Exception e)
             {
@@ -371,7 +396,7 @@ namespace ReaperVISetup
 
         void StartInstall()
         {
-            foreach (var r in new[] { me3Row, gtaRow, vodkaRow })
+            foreach (var r in new[] { me3Row, gtaRow, runnerRow })
             {
                 if (!r.Valid(r.Box.Text.Trim()))
                 {
@@ -392,7 +417,7 @@ namespace ReaperVISetup
             sb.Append(" --non-interactive");
             sb.Append(" --me3-dir ").Append(Quote(me3Row.Box.Text.Trim()));
             sb.Append(" --gta6-dir ").Append(Quote(gtaRow.Box.Text.Trim()));
-            sb.Append(" --vodka-dir ").Append(Quote(vodkaRow.Box.Text.Trim()));
+            sb.Append(" --runner-dir ").Append(Quote(runnerRow.Box.Text.Trim()));
             if (customRadio.Checked)
             {
                 sb.Append(" --height ").Append(sovUpDown.Value);
@@ -405,29 +430,23 @@ namespace ReaperVISetup
 
         void StartUninstall()
         {
-            if (!IsVodka(vodkaRow.Box.Text.Trim()))
+            if (!IsRunner(runnerRow.Box.Text.Trim()))
             {
-                MessageBox.Show(this, "Choose your VISE runner folder first.", "ReaperVI Setup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, "Choose the folder of the launcher first (the one with vise_core.dll).", "ReaperVI Setup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            if (MessageBox.Show(this, "Remove ReaperVI (the plugin, its settings, models, textures and sounds) from\n" + vodkaRow.Box.Text.Trim() + "?\n\nYour game files aren't touched.",
+            if (MessageBox.Show(this, "Remove ReaperVI (the plugin, its settings, models, textures and sounds) from\n" + runnerRow.Box.Text.Trim() + "?\n\nYour game files aren't touched.",
                     "Uninstall ReaperVI", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
             if (!GameClosed()) return;
-            Run(Quote(Path.Combine(baseDir, "setup_reaper.py")) + " --uninstall --non-interactive --vodka-dir " + Quote(vodkaRow.Box.Text.Trim()), "Uninstalling");
+            Run(Quote(Path.Combine(baseDir, "setup_reaper.py")) + " --uninstall --non-interactive --runner-dir " + Quote(runnerRow.Box.Text.Trim()), "Uninstalling");
         }
 
         bool GameClosed()
         {
-            foreach (var name in new[] { "vodka", "game_scarlett_master" })
-            {
-                if (Process.GetProcessesByName(name).Length > 0)
-                {
-                    MessageBox.Show(this, "GTA VI is running. Close it first: its files are locked while it runs.", "ReaperVI Setup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return false;
-                }
-            }
-            return true;
+            if (!InUse(runnerRow.Box.Text.Trim())) return true;
+            MessageBox.Show(this, "GTA VI is running. Close it first: its files are locked while it runs.", "ReaperVI Setup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
         }
 
         void Run(string scriptArgs, string what)

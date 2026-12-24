@@ -1,4 +1,4 @@
-//! ReaperVI — Mass Effect 3's Sovereign, Harbinger and a Destroyer as patrolling hazards for GTA VI (VISE ABI 1.2..1.7).
+//! ReaperVI — Mass Effect 3's Sovereign, Harbinger and a Destroyer as patrolling hazards for GTA VI (VISE ABI 1.2..1.10).
 
 mod anim;
 mod buildings;
@@ -11,6 +11,8 @@ mod maptypes;
 mod perf;
 mod model;
 mod natives;
+mod pads;
+mod pause_page;
 mod object_spawn;
 mod pools;
 mod parts_gen;
@@ -19,6 +21,7 @@ mod parts_des;
 mod reaper;
 mod rig;
 mod shape;
+mod traffic;
 mod ui;
 mod vise_abi;
 mod weather;
@@ -91,7 +94,7 @@ pub unsafe extern "C" fn vise_plugin_init(
     unsafe {
         (*info).size = std::mem::size_of::<VisePluginInfoV1>() as u32;
         (*info).abi_major = VISE_ABI_MAJOR;
-        (*info).abi_minor = h.abi_minor.min(7);
+        (*info).abi_minor = h.abi_minor.min(10);
         (*info).name = ViseStrView::from_bytes(PLUGIN_NAME);
         (*info).version = ViseStrView::from_bytes(PLUGIN_VERSION);
         (*info).author = ViseStrView::from_bytes(PLUGIN_AUTHOR);
@@ -167,8 +170,10 @@ pub unsafe extern "C" fn vise_plugin_init(
         }
     }
 
+    pause_page::register(host_ptr);
+
     *slot = Some(Session { host: host_ptr, tick: tick_handle, hud: hud_handle, ui: ui_handle, key: key_handle });
-    host_ptr.log_info("ReaperVI ready (F8 Sovereign, F3 Harbinger, F1 Destroyer, or Insert -> ReaperVI)");
+    host_ptr.log_info("ReaperVI ready (F8 Sovereign, F3 Harbinger, F1 Destroyer, the pause menu's VISE Plugins, or Insert -> ReaperVI)");
     VISE_OK
 }
 
@@ -179,6 +184,7 @@ pub unsafe extern "C" fn vise_plugin_shutdown(host: *const ViseHostApiV1) {
         if slot.as_ref().is_some_and(|s| s.host.0 == host) { slot.take() } else { None }
     };
     let Some(s) = session else { return };
+    pause_page::unregister();
     unsafe {
         let h = &*s.host.0;
         if s.key.is_valid() && s.host.supports_abi_1_4() {

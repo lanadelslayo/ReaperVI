@@ -5,6 +5,7 @@ use std::ffi::{CString, c_void};
 
 use crate::config;
 use crate::model::CLASSES;
+use crate::pause_page;
 use crate::reaper::{self, BeamStream2D, Command, EyeGlow2D, HudSnapshot, LIGHTNING_VERTS, LightningArc2D, Phase, VisualFxData};
 use crate::vise_abi::{self, VISE_TEXT_ALIGN_CENTER, ViseDrawApiV1, ViseStrView};
 
@@ -627,6 +628,11 @@ unsafe fn draw_visual_fx(d: &ViseDrawApiV1, fx: &VisualFxData) {
 pub unsafe extern "C" fn on_hud(_user: *mut c_void, draw: *const ViseDrawApiV1) {
     if draw.is_null() { return; }
     let d = unsafe { &*draw };
+    // Its page in the pause menu, and nothing else while that is up
+    if pause_page::is_up() {
+        pause_page::frame(d);
+        return;
+    }
     let shown = reaper::shown();
     let mut snaps = shown.reapers;
     // Glows underneath the banners

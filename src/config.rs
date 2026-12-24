@@ -189,8 +189,43 @@ pub fn save() {
     }
 }
 
+/// Writes these settings to `ReaperVI.ini` and leaves the rest of the file as it is: what was only tried out in
+/// the Insert menu isn't kept until it is saved there.
+pub fn save_these(new: &[(&str, String)]) {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(path) = CFG_PATH.get() else { return };
+    let Ok(text) = std::fs::read_to_string(path) else { return };
+    let text = new.iter().fold(text, |t, (key, value)| with_value(&t, key, value));
+    let _ = std::fs::write(path, text);
+}
+
+fn with_value(text: &str, key: &str, value: &str) -> String {
+    let mut found = false;
+    let mut out = String::with_capacity(text.len() + 32);
+    for line in text.lines() {
+        if line.split('#').next().and_then(|l| l.split_once('=')).is_some_and(|(k, _)| k.trim() == key) {
+            // (The last of two counts, so all of them change)
+            let note = line.split_once('#').map_or(String::new(), |(_, n)| format!(" #{n}"));
+            out += &format!("{key} = {value}{note}\n");
+            found = true;
+        } else {
+            out += line;
+            out.push('\n');
+        }
+    }
+    if !found {
+        out += &format!("{key} = {value}\n");
+    }
+    out
+}
+
 fn save_to(path: &Path, c: &Config) {
-    let content = format!(
+    let _ = std::fs::write(path, as_text(c));
+}
+
+pub fn as_text(c: &Config) -> String {
+    format!(
         "# ReaperVI configuration\n\
 hotkey_vk = {:#x}\n\
 hotkey_harbinger_vk = {:#x}\n\
@@ -256,6 +291,19 @@ perf_log = {}\n",
         c.invasion_length,
         c.invasion_most,
         c.perf_log,
-    );
-    let _ = std::fs::write(path, content);
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_values_leave_the_rest_alone() {
+        let ini = "# ReaperVI configuration\r\nhotkey_vk = 0x77\r\ninvasions = true # as I like it\r\nmine = 3\r\n";
+        assert_eq!(with_value(ini, "invasions", "false"), "# ReaperVI configuration\nhotkey_vk = 0x77\ninvasions = false # as I like it\nmine = 3\n");
+        assert_eq!(with_value("a = 1", "audio_volume", "1.2"), "a = 1\naudio_volume = 1.2\n");
+        // One that is commented out isn't it
+        assert_eq!(with_value("# show_hud = true\n", "show_hud", "false"), "# show_hud = true\nshow_hud = false\n");
+    }
 }

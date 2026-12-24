@@ -19,7 +19,8 @@ repository ships no game files:
      and src/parts_des.rs (the part tables the plugin is compiled against).
   7. Builds plugins/ReaperVI.asi via Cargo + MSVC (if Rust & VS Build Tools are installed), or uses
      the prebuilt ReaperVI.asi that ships beside this script in a release (canon sizes only).
-  8. Installs everything into your VISE runner folder (vodka-win64) with zero base-game overrides.
+  8. Installs everything into the folder of your GTA VI launcher that has VISE in it (the one with
+     vise_core.dll), whichever launcher that is, with zero base-game overrides.
 
 Usage:
     python setup_reaper.py
@@ -29,6 +30,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import ctypes
 import io
 import json
@@ -36,15 +38,17 @@ import os
 import pathlib
 import re
 import shutil
+import stat
 import string
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 import zipfile
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent
-USER_AGENT = "ReaperVI-Setup/0.8 (+https://github.com/lanadelslayo/ReaperVI)"
+USER_AGENT = "ReaperVI-Setup/0.9 (+https://github.com/lanadelslayo/ReaperVI)"
 
 FALLBACK_OPENRAGE_URL = (
     "https://github.com/Two-Play/openRAGE/releases/download/v0.9.0/openrage-v0.9.0-windows-x86_64.zip"
@@ -230,44 +234,150 @@ def is_valid_gta6_dir(p: pathlib.Path) -> bool:
     return safe_is_file(p / "data" / "ttdb" / "props" / "ttdb_props_1_3.ttpf") and safe_is_file(p / "levels.rpf")
 
 
-def detect_gta6_dir(vodka_hint: pathlib.Path | None = None) -> pathlib.Path | None:
+# Never worth looking in: Windows' own folders, tool and package trees, and copies kept as backups
+SCAN_SKIP = {"windows", "programdata", "$recycle.bin", "system volume information", "recovery", "perflogs", "msocache",
+             "users", "node_modules", "windowsapps", "target", ".git", ".tools", ".work", "_tools"}
+
+
+def scan_folders(budget_s: float = 40.0) -> tuple[list[pathlib.Path], list[pathlib.Path]]:
+    """Looks through the drives, a few folders deep, for GTA VI and for every launcher that has VISE in it.
+
+    Goes by what is in a folder, never by its name, so it works with any launcher wherever it was extracted."""
+    home = pathlib.Path.home()
+    roots = [(pathlib.Path(d), 3) for d in get_windows_drives()]
+    roots += [(home / n, 3) for n in ("Desktop", "Downloads", "Documents", "Games")]
+    roots += [(lib / "steamapps" / "common", 2) for lib in steam_library_roots()]
+    if os.environ.get("LOCALAPPDATA"):
+        local = pathlib.Path(os.environ["LOCALAPPDATA"])
+        roots += [(local, 2), (local / "Programs", 2)]
+    until = time.monotonic() + budget_s
+    late: list[pathlib.Path] = []
+
+    def look(root: pathlib.Path, depth: int) -> tuple[list[pathlib.Path], list[pathlib.Path]]:
+        games: list[pathlib.Path] = []
+        runners: list[pathlib.Path] = []
+        # Every folder one level down before any two levels down, so a huge one can't use up the time
+        level = [root]
+        for left in range(depth, -1, -1):
+            below: list[pathlib.Path] = []
+            for d in level:
+                if time.monotonic() > until:
+                    late.append(root)
+                    return games, runners
+                if safe_is_file(d / "vise_core.dll") and is_used_runner(d):
+                    runners.append(d)
+                if safe_is_file(d / "levels.rpf") and is_valid_gta6_dir(d):
+                    games.append(d)
+                if left == 0:
+                    continue
+                try:
+                    with os.scandir(d) as it:
+                        for e in it:
+                            low = e.name.lower()
+                            # (Not through links: they lead back to folders it sees anyway)
+                            if (low not in SCAN_SKIP and "backup" not in low and e.is_dir(follow_symlinks=False)
+                                    and not e.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                                below.append(pathlib.Path(e.path))
+                except OSError:
+                    pass
+            level = below
+        return games, runners
+
+    # The drives side by side: a slow one doesn't hold up the others
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        found = list(pool.map(lambda r: look(*r), roots))
+    if late:
+        print("  Note: there was no time to look through all of " + ", ".join(str(r) for r in late) +
+              ". If a folder below is missing or wrong, give it yourself.", file=sys.stderr)
+    return [g for f in found for g in f[0]], [r for f in found for r in f[1]]
+
+
+def is_used_runner(d: pathlib.Path) -> bool:
+    """A launcher's folder, not just an unpacked VISE download: VISE has run there, or there is a program beside it."""
+    try:
+        return safe_is_file(d / "vise.log") or any(d.glob("*.exe"))
+    except OSError:
+        return False
+
+
+def last_used(runner: pathlib.Path) -> float:
+    """When VISE last ran there (it writes vise.log each time), else when it was put there."""
+    for name, bonus in (("vise.log", 0.0), ("vise_core.dll", -1e9)):
+        try:
+            return (runner / name).stat().st_mtime + bonus
+        except OSError:
+            pass
+    return float("-inf")
+
+
+def detect_gta6_dir(runner_hint: pathlib.Path | None = None, scanned: list[pathlib.Path] | None = None) -> pathlib.Path | None:
     candidates: list[pathlib.Path] = []
-    if vodka_hint:
-        candidates.extend([vodka_hint, vodka_hint.parent, vodka_hint.parent.parent])
-    for drv in get_windows_drives():
-        d = pathlib.Path(drv)
-        for rel in (
-            r"Games\GTA VI",
-            r"GTA VI",
-            r"Games\Grand Theft Auto VI",
-            r"Grand Theft Auto VI",
-            r"SteamLibrary\steamapps\common\Grand Theft Auto VI",
-            r"Program Files\Rockstar Games\Grand Theft Auto VI",
-        ):
-            candidates.append(d / rel)
+    if runner_hint:
+        candidates.extend([runner_hint, runner_hint.parent, runner_hint.parent.parent])
+    candidates.extend(scan_folders()[0] if scanned is None else scanned)
     for c in candidates:
         if is_valid_gta6_dir(c):
             return c
     return None
 
 
-def is_valid_vodka_dir(p: pathlib.Path) -> bool:
-    return safe_is_file(p / "vise_core.dll") or safe_is_dir(p / "plugins")
+def is_valid_runner_dir(p: pathlib.Path) -> bool:
+    return safe_is_file(p / "vise_core.dll")
 
 
-def detect_vodka_dir(gta6_dir: pathlib.Path | None) -> pathlib.Path | None:
-    candidates: list[pathlib.Path] = []
-    if gta6_dir:
-        candidates.extend([
-            gta6_dir / "vodka-win64",
-            gta6_dir / "vodka",
-            gta6_dir.parent / "vodka-win64",
-            gta6_dir,
-        ])
-    for c in candidates:
-        if is_valid_vodka_dir(c):
+def normalize_runner_dir(raw: str | pathlib.Path) -> pathlib.Path:
+    """The folder with vise_core.dll, when given that one, the launcher's own folder above it, or one inside it."""
+    p = pathlib.Path(raw).expanduser().resolve()
+    if is_valid_runner_dir(p):
+        return p
+    try:
+        inside = sorted((d for d in p.iterdir() if safe_is_dir(d) and is_valid_runner_dir(d)), key=last_used, reverse=True)
+    except OSError:
+        inside = []
+    for c in [*inside, *list(p.parents)[:2]]:
+        if is_valid_runner_dir(c):
             return c
-    return None
+    return p
+
+
+def detect_runner_dirs(gta6_dir: pathlib.Path | None, scanned: list[pathlib.Path] | None = None) -> list[pathlib.Path]:
+    """Every launcher folder with VISE in it, the one played with last first."""
+    found = list(scan_folders()[1] if scanned is None else scanned)
+    if gta6_dir:
+        near = [gta6_dir]
+        for base in (gta6_dir, gta6_dir.parent):
+            try:
+                near += [d for d in base.iterdir() if safe_is_dir(d) and "backup" not in d.name.lower()]
+            except OSError:
+                pass
+        found += [d for d in near if is_valid_runner_dir(d)]
+    unique = {os.path.normcase(str(d)): d for d in found if is_valid_runner_dir(d)}
+    return sorted(unique.values(), key=last_used, reverse=True)
+
+
+def is_in_use(runner: pathlib.Path) -> bool:
+    """Whether the game is running from this folder: Windows doesn't let anyone write to a DLL that is loaded.
+    Opens the file and closes it again; nothing is written."""
+    if os.name != "nt":
+        return False
+    generic_write, share_all, open_existing, sharing_violation = 0x40000000, 7, 3, 32
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = ctypes.c_void_p
+    k32.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    for dll in (runner / "vise_core.dll", runner / "plugins" / "ReaperVI.asi"):
+        h = k32.CreateFileW(str(dll), generic_write, share_all, None, open_existing, 0, None)
+        if h is None or h == ctypes.c_void_p(-1).value:
+            if ctypes.get_last_error() == sharing_violation:
+                return True
+        else:
+            k32.CloseHandle(h)
+    return False
+
+
+def check_not_running(runner: pathlib.Path):
+    if is_in_use(runner):
+        fail(f"GTA VI is running from {runner}. Close the game and try again: its files are locked while it runs.")
 
 
 def prompt_path(label: str, validator, normalizer=None, optional: bool = False) -> pathlib.Path | None:
@@ -787,18 +897,18 @@ def build_reaper_plugin() -> pathlib.Path | None:
     return dll
 
 
-def ensure_vise_textures_junction(vodka_dir: pathlib.Path, gta6_dir: pathlib.Path):
+def ensure_vise_textures_junction(runner_dir: pathlib.Path, gta6_dir: pathlib.Path):
     """Ensure vise-textures.asi can find GTA VI's stock data/ttdb pool without editing base game files."""
-    if (vodka_dir / "data" / "ttdb").is_dir():
+    if (runner_dir / "data" / "ttdb").is_dir():
         return
-    expected_game_data = vodka_dir.parent / "game" / "data"
+    expected_game_data = runner_dir.parent / "game" / "data"
     if (expected_game_data / "ttdb").is_dir():
         return
     stock_data = gta6_dir / "data"
     if not (stock_data / "ttdb").is_dir():
         return
     expected_game_data.parent.mkdir(parents=True, exist_ok=True)
-    print(f"  Creating read-only directory junction for vise-textures.asi: {expected_game_data} -> {stock_data}")
+    print(f"  Linking the game's data folder for vise-textures.asi: {expected_game_data} -> {stock_data}")
     res = subprocess.run(
         ["cmd", "/c", "mklink", "/J", str(expected_game_data), str(stock_data)],
         capture_output=True,
@@ -806,47 +916,50 @@ def ensure_vise_textures_junction(vodka_dir: pathlib.Path, gta6_dir: pathlib.Pat
     )
     if res.returncode != 0:
         print(f"  WARNING: Could not create junction ({res.stderr.strip() or res.stdout.strip()}).")
-        print(f"           Run manually: mklink /J \"{expected_game_data}\" \"{stock_data}\"")
+        print(f"           Without it the Reapers are black. Set the environment variable VISE_GAME_DIR to {gta6_dir}")
+        print("           before starting the launcher, or make the link yourself:")
+        print(f"           mklink /J \"{expected_game_data}\" \"{stock_data}\"")
 
 
-def verify_vise_runtime(vodka_dir: pathlib.Path, gta6_dir: pathlib.Path) -> list[str]:
-    """Verify required VISE v0.9.0+ runtime files and ttdb texture pool visibility."""
+def verify_vise_runtime(runner_dir: pathlib.Path, gta6_dir: pathlib.Path) -> list[str]:
+    """Verify the VISE runtime files it needs and ttdb texture pool visibility."""
     warnings: list[str] = []
     required = [
-        vodka_dir / "vise_core.dll",
-        vodka_dir / "plugins" / "vise-vfs.asi",
-        vodka_dir / "plugins" / "vise-luau.asi",
-        vodka_dir / "plugins" / "vise-textures.asi",
+        runner_dir / "vise_core.dll",
+        runner_dir / "plugins" / "vise-vfs.asi",
+        runner_dir / "plugins" / "vise-luau.asi",
+        runner_dir / "plugins" / "vise-textures.asi",
     ]
     missing = [p.name for p in required if not safe_is_file(p)]
     if missing:
         warnings.append(
-            f"Missing VISE runtime files in {vodka_dir}: {', '.join(missing)}. "
-            "Install VISE v0.9.0+ from https://github.com/letilav0/VISE/releases."
+            f"Missing VISE runtime files in {runner_dir}: {', '.join(missing)}. "
+            "Install VISE v0.9.8 or newer from https://github.com/letilav0/VISE/releases."
         )
     has_ttdb = (
-        safe_is_dir(vodka_dir / "data" / "ttdb")
-        or safe_is_dir(vodka_dir.parent / "game" / "data" / "ttdb")
-        or safe_is_dir(gta6_dir / "game" / "data" / "ttdb")
+        safe_is_dir(runner_dir / "data" / "ttdb")
+        or safe_is_dir(runner_dir.parent / "game" / "data" / "ttdb")
+        or is_valid_gta6_dir(pathlib.Path(os.environ.get("VISE_GAME_DIR") or "."))
     )
     if not has_ttdb:
         warnings.append(
-            f"vise-textures.asi may not find data\\ttdb beside {vodka_dir}. "
-            f"Create junction: mklink /J \"{vodka_dir.parent / 'game' / 'data'}\" \"{gta6_dir / 'data'}\""
+            f"vise-textures.asi may not find data\\ttdb beside {runner_dir}. "
+            f"Set the environment variable VISE_GAME_DIR to {gta6_dir}, or the Reapers are black."
         )
     return warnings
 
 
-def uninstall_from_vodka(vodka_dir: pathlib.Path):
-    """Cleanly remove all ReaperVI mod files from vodka-win64 (zero base-game files touched)."""
+def uninstall_from_runner(runner_dir: pathlib.Path):
+    """Cleanly remove all ReaperVI mod files from the launcher's VISE folder (zero base-game files touched)."""
+    check_not_running(runner_dir)
     targets = [
-        vodka_dir / "plugins" / "ReaperVI.asi",
-        vodka_dir / "plugins" / "ReaperVI.ini",
-        vodka_dir / "plugins" / "ReaperVI.log",
-        vodka_dir / "plugins" / "ReaperVI_assets",
-        vodka_dir / "mods" / "textures" / "reaper_vi",
-        vodka_dir / "scripts" / "reaper_vi_audio.luau",
-        vodka_dir / "scripts" / "reaper_vi_audio",
+        runner_dir / "plugins" / "ReaperVI.asi",
+        runner_dir / "plugins" / "ReaperVI.ini",
+        runner_dir / "plugins" / "ReaperVI.log",
+        runner_dir / "plugins" / "ReaperVI_assets",
+        runner_dir / "mods" / "textures" / "reaper_vi",
+        runner_dir / "scripts" / "reaper_vi_audio.luau",
+        runner_dir / "scripts" / "reaper_vi_audio",
     ]
     removed = 0
     for t in targets:
@@ -862,23 +975,23 @@ def uninstall_from_vodka(vodka_dir: pathlib.Path):
             print(f"  Removed file     : {t}")
             removed += 1
     if removed == 0:
-        print(f"  No ReaperVI files found in {vodka_dir}.")
+        print(f"  No ReaperVI files found in {runner_dir}.")
     else:
         print(f"\nUninstalled ReaperVI ({removed} item(s) removed). Base game untouched.")
 
 
-def install_to_vodka(
-    vodka_dir: pathlib.Path,
+def install_to_runner(
+    runner_dir: pathlib.Path,
     gta6_dir: pathlib.Path,
     addon_dir: pathlib.Path,
     dgtex_out: pathlib.Path,
     audio_final_dir: pathlib.Path | None,
     built_dll: pathlib.Path | None,
 ):
-    plugins_dir = vodka_dir / "plugins"
+    plugins_dir = runner_dir / "plugins"
     assets_dir = plugins_dir / "ReaperVI_assets"
-    tex_dir = vodka_dir / "mods" / "textures" / "reaper_vi"
-    scripts_dir = vodka_dir / "scripts"
+    tex_dir = runner_dir / "mods" / "textures" / "reaper_vi"
+    scripts_dir = runner_dir / "scripts"
     audio_dst = scripts_dir / "reaper_vi_audio"
 
     plugins_dir.mkdir(parents=True, exist_ok=True)
@@ -941,7 +1054,7 @@ def install_to_vodka(
                 wav_cnt += 1
         print(f"  Installed {wav_cnt} spatial WAV clips -> {audio_dst}")
 
-    ensure_vise_textures_junction(vodka_dir, gta6_dir)
+    ensure_vise_textures_junction(runner_dir, gta6_dir)
 
     # Final post-install verification
     asi_ok = safe_is_file(plugins_dir / "ReaperVI.asi") and all(safe_is_file(assets_dir / n) for n in ANIM_BANKS + SHAPES)
@@ -951,8 +1064,11 @@ def install_to_vodka(
         f"props={prop_cnt}/{2 * expected_model_count()}, textures={tex_cnt}/{EXPECTED_DGTEX}, "
         f"audio_bridge={'OK' if luau_ok else 'MISSING'}, wavs={wav_cnt}/{len(pack)}"
     )
-    for warn in verify_vise_runtime(vodka_dir, gta6_dir):
+    for warn in verify_vise_runtime(runner_dir, gta6_dir):
         print(f"  WARNING: {warn}")
+
+
+RUNNER_PROMPT = "your GTA VI launcher's folder (the one VISE is installed in, with vise_core.dll)"
 
 
 # ---- Entry point ---------------------------------------------------------------------------------
@@ -966,7 +1082,9 @@ def main():
     )
     ap.add_argument("--me3-dir", help="Path to Mass Effect Legendary Edition Game\\ME3 folder (auto-detected if omitted)")
     ap.add_argument("--gta6-dir", help="Path to GTA VI folder containing levels.rpf and data\\ttdb (auto-detected if omitted)")
-    ap.add_argument("--vodka-dir", help="Path to VISE runner folder e.g. vodka-win64 (auto-detected if omitted)")
+    ap.add_argument("--runner-dir", "--vodka-dir", dest="runner_dir",
+                    help="Your GTA VI launcher's folder, or the one in it with vise_core.dll. Any launcher that VISE runs on "
+                         "(found by itself if omitted: the one played with last)")
     ap.add_argument("--tools-dir", default=str(REPO_ROOT / ".tools"), help="Directory where tools are downloaded/cached (default: .tools)")
     ap.add_argument("--work-dir", default=str(REPO_ROOT / ".work"), help="Directory for extracted intermediate assets (default: .work)")
     ap.add_argument("--height", type=float, default=DEFAULT_HEIGHTS[0], help="Target Sovereign height in meters (default: 2000.0, its canon size)")
@@ -974,9 +1092,9 @@ def main():
     ap.add_argument("--destroyer-height", type=float, default=DEFAULT_HEIGHTS[2], help="Target Destroyer height in meters (default: 160.0, its canon size)")
     ap.add_argument("--skip-audio", action="store_true", help="Skip extracting the ME3 Reaper audio clips (horns, voices, footsteps, servos, lasers)")
     ap.add_argument("--skip-build", action="store_true", help="Skip compiling ReaperVI.asi with Cargo")
-    ap.add_argument("--skip-install", action="store_true", help="Skip copying built assets/plugin into vodka-win64")
+    ap.add_argument("--skip-install", action="store_true", help="Skip copying the built assets and plugin into the launcher's folder")
     ap.add_argument("--force", action="store_true", help="Re-download tools and re-extract assets even if already present")
-    ap.add_argument("--uninstall", action="store_true", help="Remove all ReaperVI files from the VISE runner folder and exit")
+    ap.add_argument("--uninstall", action="store_true", help="Remove all ReaperVI files from the launcher's folder and exit")
     ap.add_argument("--non-interactive", action="store_true", help="Fail instead of prompting if game folders cannot be auto-detected")
     ap.add_argument("--dry-run", action="store_true", help="Detect game/tool paths and print plan without modifying files")
     ap.add_argument("--detect", action="store_true", help="Print the detected folders and build options as one JSON line and exit (used by the setup app)")
@@ -984,15 +1102,17 @@ def main():
     args = ap.parse_args()
 
     if args.detect:
-        g = detect_gta6_dir(None)
-        v = detect_vodka_dir(g)
+        games, launchers = scan_folders()
+        g = detect_gta6_dir(None, games)
+        runners = detect_runner_dirs(g, launchers)
         m = detect_me3_dir()
         def entry(path, valid):
             return {"path": str(path) if path else "", "valid": bool(path and valid(path))}
         print(json.dumps({
             "me3": entry(m, is_valid_me3_dir),
             "gta6": entry(g, is_valid_gta6_dir),
-            "vodka": entry(v, is_valid_vodka_dir),
+            "runner": entry(runners[0] if runners else None, is_valid_runner_dir),
+            "other_runners": [str(d) for d in runners[1:]],
             "prebuilt_asi": PREBUILT_ASI.is_file(),
             "cargo": bool(find_cargo()),
             "python": sys.version.split()[0],
@@ -1002,21 +1122,31 @@ def main():
 
     print("=== ReaperVI All-in-One Asset Extractor, Converter & Installer ===")
 
-    vodka_dir = pathlib.Path(args.vodka_dir).expanduser().resolve() if args.vodka_dir else None
+    runner_dir = normalize_runner_dir(args.runner_dir) if args.runner_dir else None
+    if runner_dir and not is_valid_runner_dir(runner_dir):
+        fail(f"There is no vise_core.dll in {runner_dir}. Give the folder of the GTA VI launcher you installed VISE in, "
+             "or install VISE there first: https://github.com/letilav0/VISE/releases")
+    gta6_dir = pathlib.Path(args.gta6_dir).expanduser().resolve() if args.gta6_dir else None
+    want_runner = not runner_dir and (args.uninstall or not args.skip_install)
+    games, launchers = scan_folders() if want_runner or not (gta6_dir or args.uninstall) else ([], [])
+    if not gta6_dir:
+        gta6_dir = detect_gta6_dir(runner_dir, games)
+    if want_runner:
+        runners = detect_runner_dirs(gta6_dir, launchers)
+        if runners:
+            runner_dir = runners[0]
+        if len(runners) > 1:
+            print(f"  VISE is in {len(runners)} launchers. Using the one played with last; pass --runner-dir for another:")
+            for d in runners:
+                print(f"    {'>' if d == runner_dir else ' '} {d}")
     if args.uninstall:
-        gta6_hint = pathlib.Path(args.gta6_dir).expanduser().resolve() if args.gta6_dir else detect_gta6_dir(vodka_dir)
-        if not vodka_dir:
-            vodka_dir = detect_vodka_dir(gta6_hint)
-        if not vodka_dir or not is_valid_vodka_dir(vodka_dir):
+        if not runner_dir:
             if args.non_interactive:
-                fail("Could not locate VISE runner folder to uninstall from. Pass --vodka-dir.")
-            vodka_dir = prompt_path("VISE runner folder (e.g. ...\\GTA VI\\vodka-win64)", is_valid_vodka_dir)
-        uninstall_from_vodka(vodka_dir)
+                fail("Could not find a launcher with VISE in it to uninstall from. Pass --runner-dir.")
+            runner_dir = prompt_path(RUNNER_PROMPT, is_valid_runner_dir, normalizer=normalize_runner_dir)
+        uninstall_from_runner(runner_dir)
         return
     me3_dir = normalize_me3_dir(args.me3_dir) if args.me3_dir else detect_me3_dir()
-    gta6_dir = pathlib.Path(args.gta6_dir).expanduser().resolve() if args.gta6_dir else detect_gta6_dir(vodka_dir)
-    if not vodka_dir and not args.skip_install:
-        vodka_dir = detect_vodka_dir(gta6_dir)
 
     if not me3_dir or not is_valid_me3_dir(me3_dir):
         if args.non_interactive:
@@ -1032,12 +1162,13 @@ def main():
             fail("Could not locate GTA VI folder (levels.rpf + data\\ttdb\\props\\ttdb_props_1_3.ttpf). Pass --gta6-dir.")
         gta6_dir = prompt_path("GTA VI root folder (containing levels.rpf and data\\ttdb)", is_valid_gta6_dir)
 
-    if not args.skip_install and (not vodka_dir or not is_valid_vodka_dir(vodka_dir)):
+    if not args.skip_install and not runner_dir:
         if args.non_interactive:
-            print("  Note: VISE runner folder not detected; skipping install step (pass --vodka-dir to install).")
-            vodka_dir = None
+            print("  Note: no launcher with VISE in it was found; skipping the install step (pass --runner-dir to install).")
         else:
-            vodka_dir = prompt_path("VISE runner folder (e.g. ...\\GTA VI\\vodka-win64)", is_valid_vodka_dir, optional=True)
+            runner_dir = prompt_path(RUNNER_PROMPT, is_valid_runner_dir, normalizer=normalize_runner_dir, optional=True)
+    if args.skip_install:
+        runner_dir = None
 
     tools_dir = pathlib.Path(args.tools_dir).expanduser().resolve()
     work_dir = pathlib.Path(args.work_dir).expanduser().resolve()
@@ -1045,7 +1176,7 @@ def main():
 
     print(f"  Mass Effect 3 : {me3_dir}")
     print(f"  GTA VI        : {gta6_dir}")
-    print(f"  VISE runner   : {vodka_dir or '(skip install)'}")
+    print(f"  Launcher      : {runner_dir or '(skip install)'}")
     print(f"  Tools cache   : {tools_dir}")
     print(f"  Work output   : {work_dir}")
     print(f"  Sovereign     : {args.height:.1f} m tall")
@@ -1055,6 +1186,8 @@ def main():
     if args.dry_run:
         print("\nDry run complete — no files were downloaded or modified.")
         return
+    if runner_dir:
+        check_not_running(runner_dir)
 
     total_steps = 7
 
@@ -1120,8 +1253,8 @@ def main():
     else:
         built_dll = build_reaper_plugin()
 
-    banner(7, total_steps, "Installing into VISE runner (zero base-game overrides)")
-    if args.skip_install or not vodka_dir:
+    banner(7, total_steps, "Installing into your launcher's VISE folder (zero base-game overrides)")
+    if args.skip_install or not runner_dir:
         print("  Skipped install. Generated files are ready under:")
         print(f"    Props   : {addon_dir}")
         print(f"    Textures: {dgtex_out}")
@@ -1130,7 +1263,7 @@ def main():
         if built_dll:
             print(f"    Plugin  : {built_dll}")
     else:
-        install_to_vodka(vodka_dir, gta6_dir, addon_dir, dgtex_out, audio_final_dir, built_dll)
+        install_to_runner(runner_dir, gta6_dir, addon_dir, dgtex_out, audio_final_dir, built_dll)
 
     print("\n=== Done! Launch GTA VI with VISE (vise-textures.asi enabled) and press F8 to summon Sovereign (F3 Harbinger, F1 the Destroyer). ===")
 

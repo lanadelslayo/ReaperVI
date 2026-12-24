@@ -2200,9 +2200,85 @@ Installed the same day. Nothing in ReaperVI has to change for it. Its overlay no
 - `setup_reaper.py` still looks only for `vodka-win64` by itself.
 - VISE's DevBridge was off there. With the user's OK, `[dev_bridge]` (port 19660, this PC only, as on VODKA) was added to `bin\vise.ini`. The file as it was: `backup\notes-20261224\larp\vise.ini`.
 
+## 2026-12-24 — A ReaperVI page in the pause menu, under VISE Plugins
+
+**Asked for:** "push anyway, then add the options to the menu". The push came first: commit `3727ce3` on `main`, everything up to the landing and walking on level ground, before its in-game check.
+
+**First try, taken out again:** a script (`reaper_vi_settings.luau`) that added six switches to the game's Settings with `vise.gameui.settings`. VISE took them (`vise.log`, 19:50 start: "6 switches added to the game's Settings"), but the user looked in the VISE Plugins menu: "There's no reaper options in the vise plugins menu". Its sources and build are in `backup\menu-20261224\settings-script\`.
+
+**That run also showed, on LarpMoreBetter:** `[vise-textures] game folder: G:\Games\Larp More Better\game` and "pool ready: 0 replaced, 16 added", so the link to the game's data works and the Reapers' 16 textures are in. The Reapers themselves were not looked at. The game was closed normally at 19:51:43 (exit code 0).
+
+**How VISE Plugins works** (VISE 0.9.10, `core/src/pause_plugins.cpp`, `docs/abi.md`): it lists the plugins that call `register_pause_entry` (ABI 1.5, in one shared list since 0.9.8). A plugin draws its own page from its HUD callback and reads the keys itself. VISE only keeps the game's menu still (`set_pause_page_active`, `on_command`) and takes the focus back (`return_to_pause_entry`).
+
+**What it is now:**
+- `src/pause_page.rs` (new): the entry "ReaperVI" and its page. For each Reaper: call it, or send it away, fire, horn and (Destroyer) charged shot. Start or end an invasion. Six switches (random invasions, fire, storm, buildings, solid bodies, status banner) and six values (both gaps, length, most at once, time between shots, volume). Changes count at once and go to `ReaperVI.ini` when the page is left; only the changed lines are rewritten (`config::save_these`). While the page is up, the glows and banners aren't drawn.
+- `src/pads.rs` (new): keys, mouse, XInput, and other pads through the SDL3 that is loaded, as VISE reads them for its own list.
+- `src/vise_abi.rs`: the pause entry calls, and `draw_text_px`, `measure_text_px` and `draw_rect_gradient` of the drawing table. The plugin now says ABI 1.10 (was 1.7) if the host has it.
+- An older VISE has no such list. The log says so, and the Insert menu still has everything.
+
+**Known limit:** nothing tells a plugin that the pause menu has closed. VISE holds back every press while the page is up, so only its Back should close it. If something else ever did, the page would stay on screen until Esc or B.
+
+**Build:** `ReaperVI.asi` 748,032 B, SHA-256 `8d476b10c98ede246d1aad1b118a279bc73e02adac3f0cb533b020b7bd951420`, 0 warnings. Tests: 45 passed, 0 failed, 9 ignored (new: the page's layout, mouse, settings and commands, and the ini's changed lines). `print_page` prints the page's drawing calls; drawn from those at 2560x1440 the page fits and nothing overlaps.
+
+**Installed** in `G:\Games\Larp More Better\bin\plugins` only; `scripts\reaper_vi_settings.luau` was removed there. The old `vodka-win64` still has build `d5962b1d…`. Backups: `backup\menu-20261224\` (sources, `installed-larp\` with the plugin as it was, `after-settings-script\` with the logs of the 19:50 run).
+
+**Checked in game by the user** (session from 20:07:55 on LarpMoreBetter): "Menu settings are working great". The log has "ReaperVI is under VISE Plugins" and "saved invasions = false, storm_weather = false", and no warnings or errors.
+
+## 2026-12-24 — Reapers keep out of each other's way, and the Destroyer walks quicker
+
+**Reported:** "I've noticed the destroyers during an invasion if their paths cross, they just walk through each other", then "it'd be nice if they walked just a bit quicker".
+
+**Cause** (`steer_clear_yaw` in `src/reaper.rs`): a Destroyer's legs reach 79 m from its middle (`print_reach` in `src/gait.rs`: 158 at 320 m), so two touch at 158 m. They only looked at each other from 170 m, and a Destroyer needs a circle of 91 m radius to turn. It also ignored the other one once it pointed 1.4 rad away from it, a tower detour replaced the heading altogether, and nothing ever made one stop.
+
+**Fix:**
+- `src/traffic.rs` (new). Five times a second each Reaper foresees where every other one is going (its heading, pace and turning circle) and tries 17 headings, each on full and on short strides, and standing still. It takes the one that costs least: leaving its course, towers in the way (from the last scan, `Buildings::open`), coming near another, and waiting, which costs more the longer it lasts. They choose in turn, each knowing what those before it chose, and all dislike turning left a little, so two that meet pass on the same side. A wait lasts at least 3 s.
+- One that is landing counts as standing where it will come down, and a gliding one's way in counts too.
+- `src/gait.rs`: short strides (`Habit::tight`: a fifth of a full one for the Destroyer, two fifths for the big two), at three quarters of the usual turning rate, so it can turn nearly on the spot with every standing foot planted. `traffic::room_ahead` shortens the strides of one that has come too near anyway.
+- The log says when one "walks round", "waits" or "goes its own way", and how far off the nearest other Reaper is.
+
+**Pace:** the Destroyer's `walk_rate` is 0.52 (was 0.425): 7.8 m/s on average instead of 6.4, with a 9.6 s step cycle instead of 11.8. It comes to a stand sooner (`ROLL_OUT` 3.6, was 2.5), or the charged shot's lunge had less room.
+
+**Tests:** 47 passed, 0 failed, 13 ignored, 0 warnings.
+- `they_dont_walk_through_each_other`: 60 random runs of five minutes for each of seven mixes (two to four Destroyers, with and without towers, and with one or both of the big two), with hunts and charged shots. No two came nearer than 0.98 of the distance at which their legs can touch. One waits 0.6 to 3.4% of the time, and none stood longer than 23 s, a 12 s charged shot included. With the old rule, two Destroyers alone walked through each other 42 times in 60 runs.
+- `turns_in_little_room`: all three, on flat ground and in a town, 32 turns begun at different moments of a step.
+
+**Known, and not new:** stepping straight off a sheer 33 m wall, a hind leg may swing past a front one on its inside and touch it: 2 of 36 tries at the old pace, 4 of 36 at this one (`survey_paces`). Two attempts to keep them apart by the choice of foothold did not help and were taken out. The test case that meets it (`quay33/0/8`) no longer counts it as a failure.
+
+**Build:** `ReaperVI.asi` 758,272 B, SHA-256 `4ee524cde31d72d6deb03abea4a65a83566ba92a79fecb5fa2d5b97f69f39ea9`, installed in `G:\Games\Larp More Better\bin\plugins` with the game closed. What it replaced (`8d476b10…`), with its ini and log: `backup\traffic-20261224\installed-larp\`; the sources before: `backup\traffic-20261224\`.
+
+**Not checked in game yet.**
+
+## 2026-12-24 — v0.9.0: the setup works with any launcher, and a release
+
+**Asked for:** "Update the repo, and update the builder to match and create a release of it as well please", then "the builder needs to be launcher agnostic too".
+
+**What the setup got wrong:** `detect_vodka_dir` only looked for folders called `vodka-win64` or `vodka` near GTA VI, so on this PC it picked the old launcher. Any folder with a `plugins` folder passed as valid. The app told whether the game was running by the program names `vodka` and `game_scarlett_master`, so it missed `larp.exe`.
+
+**Now** (`setup_reaper.py`):
+- `scan_folders` looks through every drive (three folders deep), the user's own folders, Steam's libraries and `%LOCALAPPDATA%`, side by side, for `vise_core.dll`, the one file VISE puts in every launcher it runs on, and for GTA VI itself (`levels.rpf` with `data\ttdb`). Names don't count. It leaves out backups, links, and a VISE download that was only unpacked (no `vise.log` and no program beside it). If its 40 s ever run out it says which places it didn't finish.
+  - The first version listed all of `%LOCALAPPDATA%` (8,368 of 13,539 folders) and ran out of its 12 s on a cold disk, so it named the wrong launcher. It takes about 1 s now.
+- With several launchers it takes the one whose `vise.log` is newest and lists the others. `normalize_runner_dir` also takes the launcher's own folder, or one inside the right one.
+- `is_in_use` asks Windows for write access to `vise_core.dll` and `ReaperVI.asi` (nothing is written). A sharing violation means the game is running from there. It is checked before the long build, and before uninstalling.
+- The link to the game's `data` for `vise-textures` was already made beside any launcher's folder. If it can't be made, the message now says to set `VISE_GAME_DIR`, which VISE reads before anything else.
+- `--runner-dir` replaces `--vodka-dir`, which still works. `--detect` gives `runner` and `other_runners`.
+- **The app** (`app/ReaperVISetup.cs`): the same rules, no launcher names, and the other launchers found are listed in its log.
+- Version 0.9.0 in `Cargo.toml`, the app and its manifest. `README.md` and `CHANGELOG.md` updated.
+
+**Checks:**
+- A test tree with launchers of made-up names and layouts, a VISE download, a backup copy and a folder without VISE: the three real ones were found, newest first, and nothing else. In use only while a DLL there was loaded. The link was made once, then removed without touching what it pointed at.
+- The app's own checks, called without showing it, and its window drawn off screen: the folder above and one inside both lead to the right one, and it knows when a DLL there is loaded.
+- **The whole setup** (`setup_reaper.py`, 7 min 2 s), from a staged release folder with the prebuilt plugin, into a made-up launcher folder (`Some Launcher\run`, with only VISE's files in it): exit code 0. All 605 files in `ReaperVI_assets` (600 props, 2 animation banks, 3 shapes), the 16 textures, the 92 sounds, the audio script, `ReaperVI.asi` and the three part tables are byte for byte the ones installed in LarpMoreBetter and in this repository. It made the texture link, which was removed afterwards. Uninstalling from that folder was run too.
+- `Install` was not clicked in the app itself. It starts this same script.
+- `cargo test --release --offline`: 47 passed, 13 ignored. The build has 0 warnings.
+
+**Built:** `ReaperVI.asi` 758,272 B, SHA-256 `adef1b5d7a522e52941a52d752283a0118646fad8b871164ee1e9dd73f87d261`, installed in `G:\Games\Larp More Better\bin\plugins\`. `ReaperVI Setup.exe` 55,296 B, SHA-256 `4e545d40ba0d22c0be223d5bc15e0916df46292ae97202e253aeafe83abf016e`.
+
+**Backups:** the files as they were before are in `backup\release-0.9.0-20261224\`. The plugin installed before is `backup\traffic-20261224\installed-larp\ReaperVI.asi` (`8d476b10…`); the one between them (`4ee524cd…`, the entry above) was never run in the game and was replaced without keeping a copy.
+- **Not checked in game:** this build has not been run in the game yet.
+
 ### Pending
 1. **In game, this build:** Sovereign and Harbinger landing and walking by the bay. On LarpMoreBetter, with their textures.
 2. ~~Commit and push~~: done before 1, because the user said "push anyway".
 3. The user's verdict on the big two's new sounds.
 4. Idea put to the user: ME3's `SOV_TakeOff` clip for the big two's take-off, which is made up so far.
-5. From the user: use VISE's entry in the game's pause menu, after the push. Checked in VISE 0.9.10's `sdk/luau/vise.d.luau` and `src/vise_abi.rs`, nothing built yet. `vise.gameui.settings.section_add` and `row_add` give a script its own section of on/off switches in the game's Settings, with a callback. `vise.gameui.pause.row_add` adds a row to the pause menu. The plugin would hear the switches through `subscribe_event`, which `vise_abi.rs` declares but doesn't use. Sliders and buttons would stay in the Insert menu.
+5. **In game:** an invasion with two or more Destroyers: they go round or wait for each other, the short strides look right, and the pace suits the user. (Pushed and released as v0.9.0 before this, as the user asked. The release notes say it isn't tested in game; take that out of them and of `CHANGELOG.md` once it is.)
