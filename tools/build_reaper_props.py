@@ -120,11 +120,13 @@ _SRC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 
 # Per-class build settings. Part names below are Sovereign's; other classes swap in their prefix.
 CLASS_PROFILES = {
-    "sovereign": {"prefix": "reaper_sov", "height": TARGET_HEIGHT_M, "gen_rs": "parts_gen.rs", "meta": "reaper_rig_meta.json"},
-    "harbinger": {"prefix": "reaper_har", "height": 960.0, "gen_rs": "parts_har.rs", "meta": "reaper_har_meta.json"},
+    "sovereign": {"prefix": "reaper_sov", "height": TARGET_HEIGHT_M, "gen_rs": "parts_gen.rs", "meta": "reaper_rig_meta.json",
+                  "shape": "reaper_sov_shape.bin"},
+    "harbinger": {"prefix": "reaper_har", "height": 960.0, "gen_rs": "parts_har.rs", "meta": "reaper_har_meta.json",
+                  "shape": "reaper_har_shape.bin"},
     # ME3 codex size; its own skeleton, animations and textures (tools/build_destroyer.py)
     "destroyer": {"prefix": "reaper_des", "height": 160.0, "gen_rs": "parts_des.rs", "meta": "reaper_des_meta.json",
-                  "anims": "reaper_des_anims.bin"},
+                  "anims": "reaper_des_anims.bin", "shape": "reaper_des_shape.bin"},
 }
 
 # Harbinger's beam muzzles and eyes in its raw mesh space (UE3 cm), from where BioWare placed the
@@ -714,8 +716,38 @@ def patch_archetype_bounds(typ_bytes: bytes, model_name: str, sym_extent: float,
     return bytes(m.s)
 
 
+_EXPORTED = {}  # name -> mesh, for write_shape
+
+
+def write_shape(path: str, parts: list):
+    """The body parts' bare meshes in their bones' frames, in the order of the Rust part table. The
+    plugin tests sight lines against them (src/shape.rs, which has the format). From the player's own
+    ME3 LE files like the models, so never committed."""
+    buf = bytearray(b"RVS1" + struct.pack("<I", len(parts)))
+    n_tris = 0
+    for name, _, pose_idx, origin in parts:
+        mesh = _EXPORTED.get(name)  # self-lit parts (eyes, the projector's glow) hide nothing
+        index, verts, tris = {}, [], []
+        for t in mesh.tris if mesh else ():
+            tri = []
+            for i in t:
+                v = struct.pack("<3f", *(mesh.pos[i][k] + origin[k] for k in range(3)))
+                if v not in index:
+                    index[v] = len(verts)
+                    verts.append(v)
+                tri.append(index[v])
+            if len(set(tri)) == 3:
+                tris.append(struct.pack("<3H", *tri))
+        buf += struct.pack("<3I", pose_idx, len(verts), len(tris)) + b"".join(verts) + b"".join(tris)
+        n_tris += len(tris)
+    with open(path, "wb") as f:
+        f.write(buf)
+    print(f"Wrote the parts' shapes -> {path} ({len(parts)} parts, {n_tris} triangles, {len(buf):,} B)")
+
+
 def export_mesh_to_rage(mesh_obj, name: str, out_stream_dir: str, donor_dr: bytes, donor_typ: bytes,
                         diff_tex: dict, norm_tex: dict | None = None, lod_dist: float | None = None):
+    _EXPORTED[name] = mesh_obj
     body_sh = body_shader(donor_dr, DEFAULT_DR_FLAGS[0])
     lo, hi = mesh_obj.bounds()
     max_ext = max(max(abs(lo[k]), abs(hi[k])) for k in range(3))
@@ -1734,6 +1766,7 @@ def main():
     write_parts_gen_rs(os.path.join(_SRC_DIR, profile["gen_rs"]), args.cls, args.height, gen_parts,
                        (core_name, mm3_64(core_name)), (beam_name, mm3_64(beam_name)), gen_capsules, guns,
                        eye_points if harbinger else [])
+    write_shape(os.path.join(os.path.dirname(args.anims), profile["shape"]), gen_parts)
     print(f"\nWrote rig metadata -> {args.meta}")
 
 

@@ -67,6 +67,7 @@ pub mod hash {
     pub const GET_GAMEPLAY_CAM_COORD: u64 = 0xF467_A691_A6AC_DFDF;
     pub const GET_GAMEPLAY_CAM_ROT: u64 = 0xA7D6_A859_FDAD_2D4A;
     pub const GET_FINAL_RENDERED_CAM_COORD: u64 = 0x13D4_BE90_ACAD_1FDA;
+    pub const GET_FINAL_RENDERED_CAM_FOV: u64 = 0xE1AF_7095_FB50_8868;
     pub const GET_FINAL_RENDERED_CAM_ROT: u64 = 0x7A22_D935_9FD9_7A42;
     pub const GET_SCREEN_COORD_FROM_WORLD_COORD: u64 = 0x3374_F139_34AF_2850;
     pub const SHAKE_GAMEPLAY_CAM: u64 = 0xAFAD_FAD6_264C_E4B9;
@@ -93,6 +94,14 @@ pub mod hash {
     pub const SET_BLIP_COORDS: u64 = 0x1DC2_B631_B009_8B0A;
     pub const BLIP_OVERRIDE_COLOUR: u64 = 0xB812_2E32_2D15_FD34;
     pub const REMOVE_BLIP: u64 = 0xB855_5AB5_0D3C_3625;
+
+    /// VISE's own: reads the flag `SET_MISSION_FLAG` sets.
+    pub const IS_MISSION_ACTIVE: u64 = 0x5649_5345_5354_4F02;
+    pub const IS_CUTSCENE_PLAYING: u64 = 0x5729_0336_25ED_A6F2;
+    pub const IS_SCREEN_FADED_OUT: u64 = 0x20D0_07B8_0AB8_D37F;
+    pub const IS_SCREEN_FADED_IN: u64 = 0x0430_B50D_C806_5BD9;
+    pub const IS_ENTITY_DEAD: u64 = 0x18AF_B445_82A4_E077;
+    pub const GET_INTERIOR_FROM_ENTITY: u64 = 0xA89B_909E_4BE8_9767;
 }
 
 /// A native's name, for the timing report.
@@ -129,6 +138,7 @@ pub fn name_of(h: u64) -> &'static str {
         hash::GET_GAMEPLAY_CAM_COORD => "GET_GAMEPLAY_CAM_COORD",
         hash::GET_GAMEPLAY_CAM_ROT => "GET_GAMEPLAY_CAM_ROT",
         hash::GET_FINAL_RENDERED_CAM_COORD => "GET_FINAL_RENDERED_CAM_COORD",
+        hash::GET_FINAL_RENDERED_CAM_FOV => "GET_FINAL_RENDERED_CAM_FOV",
         hash::GET_FINAL_RENDERED_CAM_ROT => "GET_FINAL_RENDERED_CAM_ROT",
         hash::GET_SCREEN_COORD_FROM_WORLD_COORD => "GET_SCREEN_COORD_FROM_WORLD_COORD",
         hash::SHAKE_GAMEPLAY_CAM => "SHAKE_GAMEPLAY_CAM",
@@ -151,6 +161,12 @@ pub fn name_of(h: u64) -> &'static str {
         hash::SET_BLIP_COORDS => "SET_BLIP_COORDS",
         hash::BLIP_OVERRIDE_COLOUR => "BLIP_OVERRIDE_COLOUR",
         hash::REMOVE_BLIP => "REMOVE_BLIP",
+        hash::IS_MISSION_ACTIVE => "IS_MISSION_ACTIVE",
+        hash::IS_CUTSCENE_PLAYING => "IS_CUTSCENE_PLAYING",
+        hash::IS_SCREEN_FADED_OUT => "IS_SCREEN_FADED_OUT",
+        hash::IS_SCREEN_FADED_IN => "IS_SCREEN_FADED_IN",
+        hash::IS_ENTITY_DEAD => "IS_ENTITY_DEAD",
+        hash::GET_INTERIOR_FROM_ENTITY => "GET_INTERIOR_FROM_ENTITY",
         _ => "other",
     }
 }
@@ -193,6 +209,38 @@ pub fn does_entity_exist(host: HostPtr, e: Entity) -> bool {
     let mut c = ViseNativeCtxV1::new();
     c.push_handle(e);
     host.call_native(hash::DOES_ENTITY_EXIST, &mut c) && c.ret_bool()
+}
+
+/// What the player is in the middle of. `None`: the game (or VISE) couldn't say.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Scene {
+    pub mission: Option<bool>,
+    pub cutscene: Option<bool>,
+    /// The picture is all black, or all there.
+    pub faded_out: Option<bool>,
+    pub faded_in: Option<bool>,
+    pub dead: Option<bool>,
+    pub indoors: Option<bool>,
+}
+
+pub fn scene(host: HostPtr, ped: Entity) -> Scene {
+    let ask = |h: u64| {
+        let mut c = ViseNativeCtxV1::new();
+        host.call_native(h, &mut c).then(|| c.ret_bool())
+    };
+    let of_ped = |h: u64| {
+        let mut c = ViseNativeCtxV1::new();
+        c.push_handle(ped);
+        host.call_native(h, &mut c).then_some(c)
+    };
+    Scene {
+        mission: ask(hash::IS_MISSION_ACTIVE),
+        cutscene: ask(hash::IS_CUTSCENE_PLAYING),
+        faded_out: ask(hash::IS_SCREEN_FADED_OUT),
+        faded_in: ask(hash::IS_SCREEN_FADED_IN),
+        dead: of_ped(hash::IS_ENTITY_DEAD).map(|c| c.ret_bool()),
+        indoors: of_ped(hash::GET_INTERIOR_FROM_ENTITY).map(|c| c.returns[0] as u32 != 0),
+    }
 }
 
 pub fn get_entity_coords(host: HostPtr, e: Entity) -> Option<[f32; 3]> {
@@ -503,52 +551,167 @@ pub fn has_collision_loaded_around(host: HostPtr, pos: [f32; 3]) -> bool {
     host.call_native(hash::HAS_COLLISION_LOADED_AROUND_POSITION, &mut c) && c.ret_bool()
 }
 
-pub fn get_ground_z(host: HostPtr, x: f32, y: f32, hint_z: f32) -> f32 {
-    // First ask the street/road nav height so tall building rooftops do not pull Sovereign into the sky.
-    let mut approx_z: Option<f32> = None;
-    let mut c_approx = ViseNativeCtxV1::new();
-    c_approx.push_f32(x);
-    c_approx.push_f32(y);
-    if host.call_native(hash::PATH_GET_APPROX_HEIGHT_FOR_POINT, &mut c_approx) {
-        let az = c_approx.ret_f32();
-        if az.is_finite() && az > -80.0 && az < 1200.0 {
-            approx_z = Some(az);
-        }
-    }
+/// The game keeps a table of the whole map's heights, loaded or not: for each square of this many metres,
+/// its highest and lowest point (in steps of 2.77 m, rounded outwards). Measured 2026-12-24 against the
+/// real collision at 2,444 points round Bayfront: the street is `STREET_UP_M` over the lowest point, the
+/// seabed `BED_UP_M`, and a roof `ROOF_DOWN_M` under the highest (medians).
+pub const HEIGHT_CELL_M: f32 = 8.0;
+const STREET_UP_M: f32 = 2.1;
+const BED_UP_M: f32 = 1.0;
+const ROOF_DOWN_M: f32 = 3.4;
+/// A roof no higher than this over the street still counts as ground.
+const LOW_ROOF_M: f32 = 10.0;
 
-    let base_hint = approx_z.unwrap_or(hint_z);
-    for &probe in &[base_hint + 14.0, base_hint + 35.0, hint_z + 25.0] {
-        // Not GET_GROUND_Z: it can't be told to look through a Reaper's own solid foot
-        let hit = probe_mask(host, [x, y, probe], [x, y, -80.0], MASK_WORLD, [0, 0]);
-        if let Some([_, _, gz]) = hit.filter(|h| h[2] < 1200.0) {
-            // Reject rooftop hits sitting high above street level
-            if let Some(az) = approx_z {
-                if (gz - az) > 10.0 {
-                    continue;
-                }
-            }
-            return gz;
-        }
-    }
-    // Nothing solid is loaded there (the map's collision is only in memory near the player)
-    let Some(height) = approx_z else { return hint_z };
-    let mut c = ViseNativeCtxV1::new();
-    c.push_f32(x);
-    c.push_f32(y);
-    let floor = if host.call_native(hash::PATH_GET_APPROX_FLOOR_FOR_POINT, &mut c) { c.ret_f32() } else { height };
-    unloaded_ground(height, floor)
+/// The highest and lowest point of the map's square at (x, y).
+pub fn height_cell(host: HostPtr, x: f32, y: f32) -> Option<[f32; 2]> {
+    let ask = |h: u64| {
+        let mut c = ViseNativeCtxV1::new();
+        c.push_f32(x);
+        c.push_f32(y);
+        host.call_native(h, &mut c).then(|| c.ret_f32()).filter(|z| z.is_finite() && *z > -80.0 && *z < 1200.0)
+    };
+    let high = ask(hash::PATH_GET_APPROX_HEIGHT_FOR_POINT)?;
+    Some([high, ask(hash::PATH_GET_APPROX_FLOOR_FOR_POINT).unwrap_or(high).min(high)])
 }
 
-/// The ground where no collision is loaded, from the highest and lowest points the game keeps for
-/// that square of the map. Open water has the shore's height (2.5) as its highest point, so feet stood
-/// in the air over it (seen in game 2026-12-23): there it is the seabed. A square with a quay or
-/// a building in it as well keeps its height.
-fn unloaded_ground(height: f32, floor: f32) -> f32 {
-    if height < 4.0 && floor < -4.0 {
-        floor.max(-15.0)
-    } else {
-        height
+/// The tops of the map's squares, as they are asked for: the square's numbers and its highest point. The map
+/// doesn't change, and a sight line crosses up to 200 squares. A square shares its place with those 1024 away.
+struct Tops(Vec<([i32; 2], f32)>);
+
+impl Tops {
+    const SIDE: i32 = 1024;
+
+    const fn new() -> Self {
+        Self(Vec::new())
     }
+
+    /// The top of the square at (x, y), by `ask` the first time. One that has no answer yet is asked again.
+    fn at(&mut self, x: f32, y: f32, ask: impl FnOnce() -> Option<f32>) -> Option<f32> {
+        if self.0.is_empty() {
+            self.0 = vec![([i32::MIN; 2], 0.0); (Self::SIDE * Self::SIDE) as usize];
+        }
+        let sq = [(x / HEIGHT_CELL_M).floor() as i32, (y / HEIGHT_CELL_M).floor() as i32];
+        let kept = &mut self.0[(sq[0].rem_euclid(Self::SIDE) + sq[1].rem_euclid(Self::SIDE) * Self::SIDE) as usize];
+        if kept.0 != sq {
+            *kept = (sq, ask()?);
+        }
+        Some(kept.1)
+    }
+}
+
+/// Nothing on the map is higher (m).
+pub const TALLEST_M: f32 = 330.0;
+
+/// Whether something as high as `z` stands at (x, y), going by the squares' tops. A square counts as high
+/// even if a building only covers a corner of it, so the outermost squares of one are taken as half
+/// covered: its edge is then within 4 m, and as often too near as too far out.
+fn stands_at(x: f32, y: f32, z: f32, top: &mut dyn FnMut(f32, f32) -> Option<f32>) -> bool {
+    const M: f32 = HEIGHT_CELL_M;
+    // The tops are rounded up, by `ROOF_DOWN_M` on the whole and at most twice that
+    let mut high = |x: f32, y: f32| top(x, y).is_some_and(|t| t - 2.0 * ROOF_DOWN_M > z);
+    if !high(x, y) {
+        return false;
+    }
+    let mut share = |x: f32, y: f32| {
+        if !high(x, y) {
+            0.0
+        } else if high(x - M, y) && high(x + M, y) && high(x, y - M) && high(x, y + M) {
+            1.0
+        } else {
+            0.5
+        }
+    };
+    // Between the middles of the four squares nearest
+    let (i, j) = ((x / M - 0.5).floor(), (y / M - 0.5).floor());
+    let (u, v) = (x / M - 0.5 - i, y / M - 0.5 - j);
+    let mut at = |a: f32, b: f32| share((i + a + 0.5) * M, (j + b + 0.5) * M);
+    let near = at(0.0, 0.0) * (1.0 - u) + at(1.0, 0.0) * u;
+    let far = at(0.0, 1.0) * (1.0 - u) + at(1.0, 1.0) * u;
+    near * (1.0 - v) + far * v > 0.48
+}
+
+/// The first spot between two points where something stands in the way, by the squares' tops, leaving out
+/// those where `solid` (a ray meets what stands there) and the squares the points themselves are in.
+fn first_over_line(from: [f32; 3], to: [f32; 3], mut top: impl FnMut(f32, f32) -> Option<f32>, mut solid: impl FnMut([f32; 3]) -> bool) -> Option<[f32; 3]> {
+    let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    let len = d[0].hypot(d[1]);
+    let (step, clear) = (HEIGHT_CELL_M * 0.5, HEIGHT_CELL_M * 1.5);
+    (0..((len - 2.0 * clear) / step).max(0.0) as usize)
+        .map(|i| (clear + i as f32 * step) / len)
+        .map(|t| [from[0] + d[0] * t, from[1] + d[1] * t, from[2] + d[2] * t])
+        .find(|&p| p[2] < TALLEST_M && stands_at(p[0], p[1], p[2], &mut top) && !solid(p))
+}
+
+/// Whether a building or hill hides `to` from `from` where the map isn't loaded, so that no ray meets it: the
+/// game only loads what is solid within some 200 m of the player. By the tops of the map's squares.
+fn hidden_by_far_map(host: HostPtr, from: [f32; 3], to: [f32; 3]) -> bool {
+    static TOPS: Mutex<Tops> = Mutex::new(Tops::new());
+    let mut tops = TOPS.lock().unwrap_or_else(|p| p.into_inner());
+    let top = |x: f32, y: f32| tops.at(x, y, || height_cell(host, x, y).map(|c| c[0]));
+    first_over_line(from, to, top, |p| has_collision_loaded_around(host, p)).is_some()
+}
+
+/// What stands at a spot of the map.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Surface {
+    /// The level of the ground there (the seabed in water).
+    pub street: f32,
+    /// The top of whatever stands on it: a roof, a bridge, or the ground itself.
+    pub top: f32,
+}
+
+/// The street and the top of what stands on it at (x, y).
+pub fn surface(host: HostPtr, x: f32, y: f32, hint_z: f32) -> Surface {
+    let cell = height_cell(host, x, y);
+    // From over the highest point there: the first thing hit is the top. (Not GET_GROUND_Z: it can't be
+    // told to look through a Reaper's own solid foot.)
+    let from = cell.map_or(hint_z + 25.0, |c| c[0] + 14.0);
+    let hit = probe_mask(host, [x, y, from], [x, y, -80.0], MASK_WORLD, [0, 0]).map(|h| h[2]);
+    settle(cell, hit, hint_z, || {
+        let mut least = f32::MAX;
+        for (i, j) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            let c = height_cell(host, x + i as f32 * HEIGHT_CELL_M, y + j as f32 * HEIGHT_CELL_M);
+            least = least.min(c.map_or(f32::MAX, |c| c[0]));
+        }
+        least
+    })
+}
+
+/// `hit`: the top the map's collision gives there. It is only loaded near the player; without it the
+/// table has to do. `around`: the least of the highest points of the eight squares round this one. A
+/// wall's own square is as high as its roof all over, though half of it is street, so a roof only
+/// counts where the squares round it are high too.
+fn settle(cell: Option<[f32; 2]>, hit: Option<f32>, hint_z: f32, around: impl FnOnce() -> f32) -> Surface {
+    let Some([high, low]) = cell else {
+        let z = hit.unwrap_or(hint_z);
+        return Surface { street: z, top: z };
+    };
+    let bed = low < -2.0;
+    if high < 4.0 && bed {
+        // Open water: its surface is the highest point, and feet go to the bed (15 m down looks right)
+        let z = hit.unwrap_or((low + BED_UP_M).max(-15.0));
+        return Surface { street: z, top: z };
+    }
+    let street = low + if bed { BED_UP_M } else { STREET_UP_M };
+    let top = hit.unwrap_or_else(|| if high - low < 3.0 { street } else { (high.min(around()) - ROOF_DOWN_M).max(street) });
+    Surface { street: if top - street < 2.0 { top } else { street }, top }
+}
+
+/// The ground at (x, y): the street, or a low roof on it.
+pub fn get_ground_z(host: HostPtr, x: f32, y: f32, hint_z: f32) -> f32 {
+    let s = surface(host, x, y, hint_z);
+    if s.top - s.street <= LOW_ROOF_M { s.top } else { s.street }
+}
+
+/// How far along `from` to `to` (m) the map first rises over that line, where its collision isn't loaded.
+/// Looks every `step` metres.
+pub fn tall_ahead(host: HostPtr, from: [f32; 3], to: [f32; 3], step: f32) -> Option<f32> {
+    let d = [to[0] - from[0], to[1] - from[1]];
+    let len = d[0].hypot(d[1]);
+    (1..=(len / step) as usize).map(|i| i as f32 * step).find(|t| {
+        let (x, y) = (from[0] + d[0] * t / len, from[1] + d[1] * t / len);
+        height_cell(host, x, y).is_some_and(|c| c[0] > from[2]) && !has_collision_loaded_around(host, [x, y, from[2]])
+    })
 }
 
 /// Every solid part of every Reaper that is out. The game files them under "map" (mask 1), like
@@ -610,10 +773,30 @@ pub fn probe_mask(host: HostPtr, from: [f32; 3], to: [f32; 3], mask: i32, ignore
 /// foliage (256, GTA V's flag value; GTA VI's is assumed the same).
 pub const MASK_OCCLUDE: i32 = 1 | 2 | 4 | 8 | 16 | 256;
 
-/// Nothing hides `to` from `from`. Unlike `probe_mask`, the Reapers' own parts block the view, so a
+/// Nothing hides `to` from `from`: neither the map nor a Reaper, except a part within `own_margin_m` of
+/// `to`, the housing a projector or eye sits in.
+pub fn sight_clear(host: HostPtr, from: [f32; 3], to: [f32; 3], own_margin_m: f32) -> bool {
+    clear_of_big_things(host, from, to, own_margin_m) && ray_clear(host, from, to, own_margin_m)
+}
+
+/// The half of `sight_clear` that needs no ray: the Reapers' shapes, and the map where it isn't loaded.
+pub fn clear_of_big_things(host: HostPtr, from: [f32; 3], to: [f32; 3], own_margin_m: f32) -> bool {
+    !hidden_by_far_map(host, from, to) && !crate::shape::blocks(from, to, own_margin_m)
+}
+
+/// The other half: what a ray meets.
+pub fn ray_clear(host: HostPtr, from: [f32; 3], to: [f32; 3], own_margin_m: f32) -> bool {
+    if crate::shape::ready() {
+        probe_mask(host, from, to, MASK_OCCLUDE, [0, 0]).is_none()
+    } else {
+        sight_clear_of_boxes(host, from, to, own_margin_m)
+    }
+}
+
+/// `sight_clear` without the Reapers' shapes, by the boxes the game knows. Unlike `probe_mask`, the Reapers' own parts block the view, so a
 /// glow behind the hull or a claw is hidden (they used to show through it, 2026-12-22), except a part
 /// hit within `own_margin_m` of `to`: the housing a projector or eye sits in.
-pub fn sight_clear(host: HostPtr, from: [f32; 3], to: [f32; 3], own_margin_m: f32) -> bool {
+fn sight_clear_of_boxes(host: HostPtr, from: [f32; 3], to: [f32; 3], own_margin_m: f32) -> bool {
     let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     if !(len > 0.01) {
@@ -713,6 +896,18 @@ pub fn shake_gameplay_cam(host: HostPtr, amp: f32) {
     c.push_u32(SHAKE_JOLT);
     c.push_f32(amp.min(3.5));
     let _ = host.call_native(hash::SHAKE_GAMEPLAY_CAM, &mut c);
+}
+
+/// The angle the camera sees from top to bottom (rad).
+pub fn get_cam_fov(host: HostPtr) -> Option<f32> {
+    let mut c = ViseNativeCtxV1::new();
+    if !host.call_native(hash::GET_FINAL_RENDERED_CAM_FOV, &mut c) {
+        return None;
+    }
+    let f = c.ret_f32();
+    // Whether this build gives degrees or radians, no camera sees less than 3.2 degrees or more than 180
+    let f = if f > 3.2 { f.to_radians() } else { f };
+    (f.is_finite() && f > 0.01 && f < 3.2).then_some(f)
 }
 
 pub fn get_gameplay_cam_coord(host: HostPtr) -> Option<[f32; 3]> {
@@ -869,15 +1064,74 @@ pub fn remove_blip(host: HostPtr, mut blip: i32) {
 
 #[cfg(test)]
 mod tests {
-    use super::unloaded_ground;
+    use super::{first_over_line, settle, stands_at, Surface, Tops, HEIGHT_CELL_M};
 
-    /// Values read from the game at Bayfront, 2026-12-23.
     #[test]
-    fn feet_stand_on_the_seabed_where_no_map_is_loaded() {
-        assert_eq!(unloaded_ground(2.5, -8.5), -8.5); // the bay (-8 with the map loaded)
-        assert_eq!(unloaded_ground(2.5, -40.0), -15.0); // deep water: deep enough to look right
-        assert_eq!(unloaded_ground(2.5, -0.2), 2.5); // the quay
-        assert_eq!(unloaded_ground(21.9, -5.8), 21.9); // a building at the water's edge
-        assert_eq!(unloaded_ground(46.8, 40.0), 46.8);
+    fn a_far_tower_hides_what_is_behind_it() {
+        // Streets at 5 m, and one tower of 120 m on two squares by two, 400 m out
+        let tower = |x: f32, y: f32| (400.0..416.0).contains(&x) && (-8.0..8.0).contains(&y);
+        let (mut tops, mut asked) = (Tops::new(), 0);
+        let mut meets = |from: [f32; 3], to: [f32; 3], loaded: bool| {
+            let top = |x: f32, y: f32| {
+                tops.at(x, y, || {
+                    asked += 1;
+                    Some(if tower(x, y) { 123.4 } else { 8.0 })
+                })
+            };
+            first_over_line(from, to, top, |_| loaded)
+        };
+        let eye = [0.0, 0.0, 6.5];
+        let hit = meets(eye, [900.0, 0.0, 200.0], false).unwrap();
+        assert!((400.0..416.0).contains(&hit[0]));
+        // Over it, past its side, in front of it, and where a ray would have met it
+        assert_eq!(meets(eye, [900.0, 0.0, 330.0], false), None);
+        assert_eq!(meets(eye, [900.0, 60.0, 200.0], false), None);
+        assert_eq!(meets(eye, [398.0, 0.0, 60.0], false), None);
+        assert_eq!(meets(eye, [900.0, 0.0, 200.0], true), None);
+        // From a roof garden beside it, a line starting in its square is not cut off
+        assert_eq!(meets([410.0, 0.0, 100.0], [900.0, 0.0, 300.0], false), None);
+        // Wherever a wall stands in its square, it is found within 4 m or so of where it is
+        for i in 0..32 {
+            let wall = 403.0 + i as f32 * 0.25;
+            let mut tops = |x: f32, _: f32| {
+                let square = (x / HEIGHT_CELL_M).floor() * HEIGHT_CELL_M;
+                Some(if square + HEIGHT_CELL_M > wall && square < wall + 60.0 { 123.4 } else { 8.0 })
+            };
+            assert!(!stands_at(wall - 4.5, 3.0, 50.0, &mut tops) && stands_at(wall + 4.5, 3.0, 50.0, &mut tops), "{wall}");
+            assert!(!stands_at(wall + 64.5, 3.0, 50.0, &mut tops) && stands_at(wall + 55.5, 3.0, 50.0, &mut tops), "{wall}");
+        }
+        // The same line again asks the game nothing
+        let before = asked;
+        let mut again = |x: f32, y: f32| tops.at(x, y, || panic!("asked again"));
+        assert!(before > 100 && again(404.0, 0.0) == Some(123.4));
+        // A square 1024 further on shares its place, but not its height
+        assert_eq!(tops.at(404.0 + 8192.0, 0.0, || Some(50.0)), Some(50.0));
+        assert_eq!(tops.at(404.0, 0.0, || None), None);
+    }
+
+    /// Values read from the game at Bayfront, 2026-12-23 and 24.
+    #[test]
+    fn finds_the_street_and_what_stands_on_it() {
+        let at = |high, low, hit, around: f32| {
+            let s = settle(Some([high, low]), hit, 0.0, || around);
+            [s.street, s.top].map(|z| (z * 10.0).round() / 10.0)
+        };
+        // Where no map is loaded: the bay (-8 with it loaded), deep water (deep enough to look right), the
+        // quay, a hill
+        assert_eq!(at(2.5, -8.5, None, 2.5), [-7.5, -7.5]);
+        assert_eq!(at(2.5, -40.0, None, 2.5), [-15.0, -15.0]);
+        assert_eq!(at(2.5, -0.2, None, 2.5), [1.9, 1.9]);
+        assert_eq!(at(46.8, 44.1, None, 40.0), [46.2, 46.2]);
+        // In the middle of a tower's roof, and at its edge, where the street begins
+        assert_eq!(at(134.0, -0.2, None, 131.0), [1.9, 127.6]);
+        assert_eq!(at(134.0, -0.2, None, 2.5), [1.9, 1.9]);
+        // A building at the water's edge
+        assert_eq!(at(21.9, -5.8, None, 2.5), [-4.8, -0.9]);
+        // Where it is: beside a tower in the same square, on its roof, and in the bay
+        assert_eq!(at(134.0, -0.2, Some(2.3), 134.0), [2.3, 2.3]);
+        assert_eq!(at(134.0, -0.2, Some(133.1), 2.5), [1.9, 133.1]);
+        assert_eq!(at(2.5, -8.5, Some(-8.0), 2.5), [-8.0, -8.0]);
+        // Off the map
+        assert_eq!(settle(None, None, 7.0, || 0.0), Surface { street: 7.0, top: 7.0 });
     }
 }

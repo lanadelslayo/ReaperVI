@@ -34,12 +34,14 @@ struct State {
     total_us: f64,
     worst_us: f64,
     worst: String,
+    /// This frame's slowest single native: its time and hash.
+    slowest: (f64, u64),
     since: Option<Instant>,
 }
 
 impl State {
     const fn new() -> Self {
-        Self { jobs: Vec::new(), natives: Vec::new(), frames: 0, total_us: 0.0, worst_us: 0.0, worst: String::new(), since: None }
+        Self { jobs: Vec::new(), natives: Vec::new(), frames: 0, total_us: 0.0, worst_us: 0.0, worst: String::new(), slowest: (0.0, 0), since: None }
     }
 }
 
@@ -74,6 +76,9 @@ impl Drop for Span {
 pub fn native(hash: u64, t: Instant) {
     let us = t.elapsed().as_secs_f64() * 1e6;
     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if us > st.slowest.0 {
+        st.slowest = (us, hash);
+    }
     match st.natives.iter_mut().find(|n| n.hash == hash) {
         Some(n) => {
             n.calls += 1;
@@ -83,9 +88,40 @@ pub fn native(hash: u64, t: Instant) {
     }
 }
 
-/// Ends a frame that began at `t` and reports when due.
-pub fn end_frame(t: Instant) {
+/// When a frame began, in time and in cycles: the clock's, and those this thread was given.
+pub struct Frame {
+    t: Instant,
+    clock: u64,
+    given: u64,
+}
+
+fn cycles() -> (u64, u64) {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThread() -> isize;
+        fn QueryThreadCycleTime(thread: isize, cycles: *mut u64) -> i32;
+    }
+    let mut given = 0u64;
+    unsafe {
+        QueryThreadCycleTime(GetCurrentThread(), &mut given);
+        (std::arch::x86_64::_rdtsc(), given)
+    }
+}
+
+pub fn begin_frame() -> Option<Frame> {
+    enabled().then(|| {
+        let (clock, given) = cycles();
+        Frame { t: Instant::now(), clock, given }
+    })
+}
+
+/// Ends a frame and reports when due.
+pub fn end_frame(f: Frame) {
+    let t = f.t;
     let us = t.elapsed().as_secs_f64() * 1e6;
+    let (clock, given) = cycles();
+    // The share of the frame this thread was running for, not waiting its turn
+    let ran = given.wrapping_sub(f.given) as f64 / clock.wrapping_sub(f.clock).max(1) as f64;
     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let st = &mut *st;
     st.frames += 1;
@@ -95,7 +131,9 @@ pub fn end_frame(t: Instant) {
         let mut by: Vec<_> = st.jobs.iter().filter(|j| j.frame_us > 50.0).collect();
         by.sort_by(|a, b| b.frame_us.total_cmp(&a.frame_us));
         st.worst = by.iter().take(4).map(|j| format!("{} {:.2}", j.name, j.frame_us / 1000.0)).collect::<Vec<_>>().join(", ");
+        st.worst += &format!("; running {:.0}% of it; slowest call {} {:.2}", ran * 100.0, crate::natives::name_of(st.slowest.1), st.slowest.0 / 1000.0);
     }
+    st.slowest = (0.0, 0);
     for j in &mut st.jobs {
         j.total_us += j.frame_us;
         j.max_us = j.max_us.max(j.frame_us);

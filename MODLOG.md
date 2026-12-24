@@ -1790,15 +1790,220 @@
 - **Seen with the test camera only:** the beam's and the glow's haze shows faintly over buildings in between. The line-of-sight test needs map collision, and the game only loads that around the player.
 - The ini is back to the original (`f20fa42a…`), the sound script is unchanged, and the game is closed.
 
+## 2026-12-24 — The Destroyer's claws and feet stay on their spots on steep ground
+- **Pending item 1:** claws up to 3.3 m off their spots on steep or underwater ground, and one foot 1.41 m off.
+- **Backup:** `backup\claws-20261224\`: `ReaperVI-before.asi` (555,520 B, `8407635428afdf8e…`) and `ReaperVI.ini` (`f20fa42a…`).
+- **Cause, claws:** a claw can't fold shorter than about 10.3 m (its two pieces are 3.19 m and 13.2 m long). Where the shin leans far over a claw that stands higher than its foot, there is less room than that. The ankle gives way to make room, but only by 3.5 m, which wasn't enough.
+- **Cause, foot:** a leg can't fold shorter than 0.39 of its reach. When the hip passed low over a foot standing on something high, nothing raised the body, so the foot was pushed off its spot. The body also came down too late after a deep drop.
+- **Fix (`src/gait.rs` only):**
+  - `ANKLE_GIVE_320` 7 -> 18 (9 m for the Destroyer), found in `ANKLE_TRIES` = 8 passes (was 4).
+  - Claws follow the ground up to `CLAW_REACH_320` = 10 (5 m) above or below their foot, was 3 m. How footholds are chosen hasn't changed.
+  - `carry_body` keeps the body high enough that no standing leg is folded below `UNFOLD` = 0.50 of its reach, raising it by `UNFOLD_LIFT_320` = 12 (6 m) at most. Its height changes faster (`HEIGHT_RATE` 1.8 + up to `HURRY_RATE` 1.0) once it is past what a standing leg allows.
+- **Tests:** the test town can now have rough ground with sheer edges. New: `grips_rough_ground` (8 walks) and `climbs_quays` (18 walks). The limit for a claw off its spot went from 0.4-2.5 m to 0.1 m in every walk. All walks: feet 0.00 m and claws 0.01 m off.
+
+### Checks
+- **Build:** 0 warnings. Tests: 20 passed, 4 ignored. `ReaperVI.asi` was 555,008 B, SHA-256 `c043925bfd9de7ed…`.
+- **In game,** in the bay at Bayfront: in all ten 30 s windows the feet were 0.00 m and the claws 0.01 m off, with steps of up to 22 m up or down. No warnings or errors. Photographed close up as it waded and fired.
+- **The Destroyer's impact glow** with the softer middle, left open in the entry above, was photographed for an ordinary and a charged shot into the bay: soft-edged and on the water.
+- The next entry's build replaced this one before the game was closed for good.
+
+## 2026-12-24 — Feet stand on the real ground where no map is loaded, and a called Destroyer lands by the player
+- **Pending items 1 and 2** (feet at the wrong height; a Destroyer landing up to 1.8 km away), and item 3 closed without a change.
+- **Backup:** as in the entry above (`backup\claws-20261224\`): nothing outside the repo changed but `ReaperVI.asi`.
+
+### Ground heights
+- **Cause:** the game only loads map collision about 150-250 m round the player, so under the big two's feet there is none. REQUEST_COLLISION_AT_COORD held for 8 s on each of seven spots 300-1,530 m away loaded nothing. Without collision, the feet used GET_APPROX_HEIGHT_FOR_POINT, taken for the street's height. It is really the highest point of an 8 m square, so beside a tower a foot stood in the air at roof height, and `step_on_320` never came into it.
+- **Measured** with a temporary test build: 2,444 points round the player at Bayfront, the table against real collision.
+  - The table has steps of 2.77 m, rounded outwards. The street is 2.1 m over the lowest point, the seabed 1.0 m, and a roof 3.4 m under the highest (medians).
+  - A square with a wall in it is as high as the roof all over, though the real ground is the street at half of its points.
+- **Fix (`src/natives.rs`):** `surface` returns the street and the top of what stands on it. With collision, the top is what a probe from above hits. Without it, `settle` works from the table with the offsets above, and a roof only counts where the eight squares round it are high too. `get_ground_z`, `stand_at` and `foothold_z` are built on it; `roof_z` and `unloaded_ground` are gone.
+
+  | Rule, over 2,135 of the points | Floats over 3 m | Floats over 8 m | Worst | Mean error |
+  |---|---|---|---|---|
+  | Before | 26.1% | 17.0% | 70 m | 4.80 m |
+  | Now | 2.5% | 0.7% | 16 m | 1.73 m |
+
+  The cost is that a foot at the edge of a roof goes down to the street more often: over 8 m too low at 4.7% of points, was 1.8%.
+- **`src/reaper.rs`:** the big two's feet may be lifted 140.6 m (`step_on_320` + `LIFT_SPARE_320`), was 93.75 m, so they reach the 112.5 m roofs they are asked to step onto. Offline, their legs reach that over the whole walk without falling short. Their body also stays low enough for its lowest foot to reach the ground (`REACH_DOWN_320`).
+- **`src/buildings.rs`:** the Destroyer's scan for towers also uses the table where no collision is loaded (`tall_ahead`). Its rays used to pass through those buildings.
+
+### Landing spots
+- **Cause:** any two Reapers kept 170 x the sum of their scales apart: 1,147 m for a Destroyer and a big one. The big two's feet only reach 430 m from their middle, and their hulls hang over 300 m up.
+- **Fix:** `clearance` gives a much bigger Reaper only its feet and room to turn (`FEET_CLEARANCE_320` = 90), so 647 m for that pair. Two of a size keep the distance they had. `landing_spot` also keeps the last 700 m of a gliding Destroyer's way in clear. If no direction has a spot close enough, it takes the nearest one all round (it used to take the last one it tried).
+- **Also fixed:** each Reaper only knew of the first other one that was out. With three out, one of them was ignored, both when landing and when steering clear.
+
+### Item 3: Sovereign's centre-leg pistons are not a fault
+- They aren't pistons. They are its two hanging gun arms (864 triangles each, on `FrontClav` alone), the ones the beams come from. In the pose BioWare modelled, their lower ends already hang free, about 19 m from the thigh at 640 m tall. Joining them to the leg would be wrong. Nothing changed.
+
+### Checks
+- **Build:** 0 warnings. Tests: 21 passed, 4 ignored (new: `lands_near_the_player_and_clear_of_the_others`; `finds_the_street_and_what_stands_on_it` replaces the seabed test). `ReaperVI.asi` is 556,544 B, SHA-256 `8d43d73e02654f8c…`.
+- **In game,** Bayfront, all three out for over four minutes:
+  - The Destroyer, called with Sovereign standing 1,100 m off, was set to land about 150 m from the player.
+  - Sovereign stood on roofs up to 45 m over its lowest foot, Harbinger up to 101 m.
+  - Photographed: seven of the big two's feet, on roads, the shore, a bridge end and the seabed. None of the planted ones floats.
+  - The Destroyer's feet 0.00 m and claws 0.01 m off in every window. No warnings or errors.
+
 ### Pending
 In the order the user confirmed on 2026-12-24: fixes first, invasions last.
-1. The Destroyer's claws up to 3.3 m off their spots on steep or underwater ground, and the foot that was 1.41 m off (see the entry above).
-2. Feet at the wrong height: the big two's on roofs over 94 m (the step planner could do it), and feet too high at the water's edge where a map square holds a building.
-3. A Destroyer called while a big one stands near the player can land up to 1.8 km away, because it keeps clear of it.
-4. Sovereign's centre-leg pistons.
-5. The beam's glow starting late near a leg.
-6. Single slow frames, and updating the dew claws and pistons less often at a distance (`place` is most of the cost).
-7. Untested: crashing vehicles into attached parts, and the "no room" message. The 19:29 crash at `+0xD3BA82` can only be watched for.
-8. Invasions: several of one class, a mission check, a cap, random spawning. With the raised lists the next hard limit is about eleven Reapers; frame time will set the cap long before that.
+1. The beam's glow starting late near a leg.
+2. Single slow frames, and updating the dew claws and pistons less often at a distance (`place` is most of the cost).
+3. Untested: crashing vehicles into attached parts, and the "no room" message. The 19:29 crash at `+0xD3BA82` can only be watched for.
+4. The Destroyer's step planner for Sovereign and Harbinger (the user asked about it on 2026-12-24 and agreed to this place in the order). Sovereign's fifth, centre leg needs its own stepping order.
+5. Invasions: several of one class, a mission check, a cap, random spawning. With the raised lists the next hard limit is about eleven Reapers; frame time will set the cap long before that.
 
 Also: the Destroyer's own ME3 sounds (an extra, just before or after invasions). For the user to try: how often the charged shot comes and how strong it is (`ReaperClass::charged`, first guesses), and the "Charged Shot" button. Bump `Cargo.toml` before any release.
+
+## 2026-12-24 — A beam's glow runs right up to the legs, far parts are moved only when it shows, and the slow frames explained
+- **Pending items 1, 2 and 3** (the glow starting late near a leg; slow frames and distant parts; untested crashes and the "no room" message).
+- **Backup:** as before (`backup\claws-20261224\`). Outside the repo only `ReaperVI.asi` changed, and the three new files below were added to `plugins\ReaperVI_assets\`.
+
+### The glow
+- **Cause:** what hides a beam was judged by the box the game fits round each part. Those boxes stick out past the legs, so glow well in view was hidden near them. Offline, a quarter of Sovereign's shots started bare, and Harbinger's muzzle flare was often missing.
+- **Fix, legs (`src/shape.rs`, new):** a sight line is tested against the Reapers' real triangles, as they stand in that frame. The builder writes them from the user's own ME3 files (`write_shape` in `tools/build_reaper_props.py`; git-ignored). Self-lit parts have none, so they never hide anything. If a file is missing, the boxes are used as before.
+
+  | File in `ReaperVI_assets\` | Parts | Triangles | Size |
+  |---|---|---|---|
+  | `reaper_sov_shape.bin` | 83 | 23,738 | 315,824 B |
+  | `reaper_har_shape.bin` | 90 | 11,255 | 162,986 B |
+  | `reaper_des_shape.bin` | 120 | 120,439 | 1,488,230 B |
+
+- **Fix, far buildings (`hidden_by_far_map` in `src/natives.rs`):** no collision is loaded away from the player, so rays pass through distant towers and the glow showed over them. The sight line is now followed over the game's height table as well (`Tops` keeps the squares it has looked up). The table's 8 m squares are as high as the tallest thing in them, so `stands_at` puts a tower's edge halfway into its outermost squares.
+- **Fix, fineness (`build_stream_2d` in `src/reaper.rs`):** a beam is tested at 33 points instead of 17, because at 17 the gaps between far towers were missed. The Reapers and the height table are tested first, which is cheap. Rays are only cast along what that leaves in view, and a stretch's end is narrowed down by whichever test hid it. Up to eight stretches of a beam are drawn, was four.
+- **Checked** by freezing the game mid-shot (temporary test code, removed since) and photographing the same frame both ways, 18 shots. The glow reaches the legs' edges and Harbinger's flare is back. It stops at the edges of near and far towers and comes back in the gaps between them. One far beam looked wrongly hidden at first; marking the table's towers on the picture showed they were real, and that the 17 points were too coarse.
+
+### Moving parts only when it shows
+- `ReaperRig::apply_anim_pose` leaves a part where it is until its shift, or its turn, would move some point of it by more than 0.0003 of the view's height (`UNSEEN_MOVE`, a third of a pixel at 1080 lines), given the camera's distance and field of view. Shift and turn are judged separately, as each is its own call to the game. A part's outermost point comes from its real shape.
+- Old and new, switched every few seconds in the same game: 2.56 -> 1.89 ms and 2.40 -> 1.62 ms a frame with the big two out; 4.63 -> 4.46 ms with all three and the Destroyer close by. Rotation calls fell from 65 to 39 a frame.
+
+### Slow frames
+- `perf_log` now says how much of a slow frame the game thread was really running for, and names its slowest single call. The causes:
+  - Making a Reaper's parts at a call: 57 ms in v0.8.0, now 7-10 ms.
+  - A check of all the parts, 20 ms with the Destroyer, that only runs with `perf_log` on. It now has its own line. Players never had it.
+  - Now and then the game holds up one call for 2-4 ms, even one as small as PLAYER_PED_ID. That isn't the plugin's.
+
+### Crashing into attached parts, and "no room"
+- **Vehicles:** 13 crashes into the Destroyer at 45 and 80 m/s, with the player driving. Attached parts are solid too: `foot_fl_lo` took the car from 80 to 20 m/s, `shell_head` from 79 to 39, a shin from 45 to 26, and the hull stopped it dead. A few missed because the leg had moved on. No warnings, no game crash.
+- **"No room":** with the free places faked at 50 (temporary test code, removed since), calling the Destroyer was refused with `no room for destroyer: it needs 154 script entity slots and 50 are free`, and the game and the other two went on as before.
+- The 19:29 crash at `+0xD3BA82` hasn't come back.
+
+### Checks
+- The full builder run for each class, in a scratch folder, wrote the same 170, 184 and 246 model files, byte for byte, as those installed. Only the shape files are new.
+- New tests: `a_far_tower_hides_what_is_behind_it`, `parts_are_moved_before_it_shows`, and `built_shapes_match_the_parts` (ignored in a fresh clone). No warnings or errors in any of the six game runs.
+- The next entry's build has all of this in it.
+
+## 2026-12-24 — Sovereign and Harbinger choose their steps too
+- **Pending item 4:** the Destroyer's step planner (`src/gait.rs`) now walks all three. Before, the big two played ME3's walk clip. Their feet slipped 4-18 m a step, as most of them stood too high in the clip to count as planted.
+- **Backup:** as before (`backup\claws-20261224\`). Only `ReaperVI.asi` changed outside the repo.
+
+### ME3's big walk, measured at 2,000 m
+- The 47.1 s clip holds two walk cycles, alike to within a few metres, over 500 m of ground. So each leg steps twice in a run of the clip.
+- One foot swings at a time, round the body: front left, front right, back right, back left, then Sovereign's centre leg, half a clip after its other step. In ME3 a back foot is up for 2 s and a front one for 4.
+- The front legs work close to full stretch: 0.98 of their 441 m.
+- A foot point stands about 5 m over the ground while the sole's edge sinks 5-10 m, as the whole foot leans with its shin.
+
+### The planner
+- **Numbers per class:** `Habit` holds what used to be constants. `LIGHT` is the Destroyer's, unchanged. `HEAVY` is the big two's. `ReaperClass::gait` picks one.
+- **Several steps a clip:** a leg has a list of steps (`Beat`) instead of one lift and one landing. The Destroyer's still come from its bank.
+- **`HEAVY`:** every swing takes a tenth of the clip, so none darts and hardly ever two feet are up at once. The stride is ME3's. It turns up to 0.012 rad per metre (for a 320 m one), tilts little (0.05 rad at most), and its foot points stand 5 m up, as in ME3 (`sole_up_320`). There are no claws; the ground is judged under the foot point and 15.6 m ahead of and behind it.
+- **Looking ahead (`foresee`):** the hull is so heavy and the front legs so near full stretch that it can't react in time. Its height now allows for where each hip will be 0.6, 1.2 and 1.8 s later, and when a foot in the air lands. Whether it must wait for a leg is judged by that leg's hip at lift-off.
+- **Evened pace (`even_out`):** ME3's walking speed jumps from frame to frame (up to 83 m/s²). It is averaged over 1.4 s either way.
+- **Fixed on the way:** a swing's slowest pace was a constant that suited the Destroyer. It made the big feet land early and over-reach by up to 10 m. It is `Habit::swing_pace` now.
+- **Only the Destroyer walks at what it is shooting** (`ReaperClass::bow_gun`), as before.
+- **Removed:** the old clip walk: foot pins in patrol, the clip's foot-plants (`check_stomp`), and its place over the ground. The pins still serve the Destroyer's landing. Footstep sounds, camera shake and the hull's dip now come from the big two's real landings.
+
+### Checks
+- **Offline:** `big_ones_walk` walks each of the two for 150 s over ten grounds: flat, two turns, two weaves, up and down an 8% slope, rough ground with 20 m steps, a town, and a town with towers.
+
+  | Over all of them | Result |
+  |---|---|
+  | Feet off their spots | 0.00 m |
+  | Feet landing in a tower | none |
+  | Feet up at once | one, or two for a moment (Sovereign) |
+  | Waiting for a leg | none, except 5-8 s of the 150 uphill |
+  | Hull's hardest change of speed on the flat | 9.6 m/s² (166 before it looked ahead and its pace was evened) |
+  | Fastest knee, metres a frame | 5.4 (5.9 for a foot in ME3's clip) |
+
+- **The Destroyer's walks** give the same numbers as before the change in every test.
+- **In game,** Bayfront, all three out: in every 30 s window each foot was 0.00 m off its spot, with steps of up to 101 m up or down. Harbinger waited 5.4 s and 2.2 s in two windows, on tall steps. No warnings or errors.
+- **Photographed:** both walking, side on, and six of Sovereign's feet as they came down and 4 s later, on a motorway, a shore road, a lawn and the seabed. The foot stays put while its leg rolls over it.
+- **Cost:** 1.9-2.6 ms a frame with the big two firing, 2.7-3.2 ms with all three. The planner itself (`feet`) is 0.02-0.04 ms.
+- **Build:** 0 warnings. Tests: 26 passed, 5 ignored. `ReaperVI.asi` is 605,184 B, SHA-256 `13aeacc001bf070c…`.
+
+### Pending
+In the order the user confirmed on 2026-12-24.
+1. Invasions: several of one class, a mission check, a cap, random spawning. With the raised lists the next hard limit is about eleven Reapers; frame time will set the cap long before that. The "no room" message on screen can be photographed then: its refusal has been tested, but the picture was missed.
+2. The Destroyer's own ME3 sounds (an extra, just before or after invasions).
+
+Also: the 19:29 crash at `+0xD3BA82` can only be watched for. For the user to try: how often the charged shot comes and how strong it is (`ReaperClass::charged`, first guesses), and the "Charged Shot" button. Bump `Cargo.toml` before any release.
+
+## 2026-12-24 — Invasions
+- **The user's idea:** "pseudo-random invasions in freeroam (not in any missions) … where multiple reapers could be active at once". The last item of the order confirmed on 2026-12-24.
+- **Backup:** as before: `backup\claws-20261224\` (`ReaperVI-before.asi`, 555,520 B, `8407635428afdf8e…`, and the user's `ReaperVI.ini`, `f20fa42a35ab58e6…`). Outside the repo only `plugins\ReaperVI.asi` changed. The ini held test settings during the runs and was put back afterwards.
+
+### Who decides (`src/invasion.rs`, new)
+- `Invasion::tick(seen, rules, room)` is a pure state machine: it is told what is out and what the game is doing, and gives orders. `reaper.rs` carries them out (`Director`, `direct`).
+- **Stages:** `Quiet` (the wait) → `Warning` (40 s: a horn 2,500 m off, the storm gathers) → `Landing` (one Reaper every 9-22 s) → `Here` (`invasion_length`) → `Leaving` (one every 3-9 s).
+- **Who comes:** 45% two to four Destroyers; 35% Sovereign with one to three; 20% Harbinger, Sovereign and one to three. Cut to `invasion_most`, the big ones first. Never two Harbingers.
+- **Where:** Destroyers 320-750 m from the player, big ones 1,100-2,100 m. `landing_ground` tries 12 spots and takes the one with the fewest towers and no deep water.
+- **Left behind:** a Destroyer over 2,200 m away for 15 s, or a big one over 6,000 m, leaves, and another comes down near the player, unless under 75 s are left.
+- **Room for one more:** the plugin under 5 ms a frame (`BUDGET_MS`), the game's own frames under 40 ms (`SLOW_FRAME_MS`), and enough free slots (`pools::free_slots`). It waits up to 45 s for room, then goes on with those that are there.
+
+### Never in a mission
+- `VISE::_IS_MISSION_ACTIVE` (`0x5649534553544F02`, `->b`, VISE 0.6 or later) reads the game's own mission flag. Tested by setting and clearing it with `MISC::SET_MISSION_FLAG` in one eval: `false true false`. If it can't be read, no invasion starts.
+- Also `_IS_CUTSCENE_PLAYING` (`0x5729033625EDA6F2`), `IS_SCREEN_FADED_OUT` / `_IN` (`0x20D007B80AB8D37F` / `0x0430B50DC8065BD9`), `IS_ENTITY_DEAD` (`0x18AFB44582A4E077`) and `GET_INTERIOR_FROM_ENTITY` (`0xA89B909E4BE89767`). Polled twice a second (`natives::scene`).
+- One starts only after 60 s of free roam, alive and outdoors. A mission or cutscene during one sends them all off at once and lets the storm go. A black picture (a respawn, a fast journey) removes them on the spot.
+
+### Several of one class
+- The first three `Controller`s belong to the hotkeys, as before. An invasion's are added behind them and used again. Each has its own number in the log ("destroyer #4") and its own storm bit.
+- A hotkey now sends away every Reaper of its class if any is out.
+- Horns take turns: a hunting or leaving horn waits until 7 s after any other Reaper's (`HORN_TURN_S`). Landing horns don't wait.
+
+### Taking off (`Phase::TakeOff`, `fly_off`)
+- The big two rise straight up, legs trailing and then folding. The Destroyer climbs away nose up at 0.55 rad. Each is removed once out of sight.
+
+### The storm gathers (`src/weather.rs`)
+- New phases `Gathering` and `Lifting`: the storm comes in over 40 s instead of at once, and can be let go from any point of that.
+
+### An old fault: glows and banners blinking
+- **Cause:** the overlay runs on its own thread and used `try_lock` on the Reapers. While a tick was running it got nothing and drew nothing for that frame: 3 of 12 test pictures with three out.
+- **Fix:** each tick publishes a copy (`SHOWN`, `publish`), and the overlay draws that. All nine pictures with four out show every banner.
+
+### Leaving Reapers aren't solid (`ReaperRig::let_go`)
+- **Seen:** blue shreds across the sky in single pictures, in 5 of 54 pictures taken during or after a take-off (4 of 30 during Sovereign's), and in none of about 57 taken before any Reaper had left.
+- **Checked first that VODKA and VISE don't make them** (the user's request): `ReaperVI.asi` was renamed to `ReaperVI.asi.off` and the game started as it was otherwise (VODKA 0.9.2, VISE 0.9.9, the other mods). `am_thunder_storm` was set with `MISC::SET_CURR_WEATHER_STATE`. 36 pictures of that, and 42 more with the cloud layer raised by hand as the mod raises it (`local_atmosphere_cloud_height` 200 to 2,300 m), show only the game's lightning inside the clouds. The plugin was put back afterwards (`f2bcd9acb87f2bed…`).
+- **Likely cause:** a Reaper's solid parts leaving at hundreds of metres a second fling the people and cars they touch, and the game draws those stretched across the sky. What was flung was not seen directly.
+- **Fix:** at take-off every body part's collision is turned off (`natives::disable_entity_collision`), attached parts are attached again without it, and parts made during a take-off are made without it.
+- **After the fix:** 30 pictures of three Destroyers leaving and 36 of Sovereign leaving, none with a shred.
+
+### Checks
+- **Tests:** 35 passed, 5 ignored, 0 warnings. `invasion.rs` has 8 of them; one runs 1,868 invasions: 2-5 Reapers each, Harbinger in 365, none during a mission, the first after 902-2,350 s.
+- **In game,** five runs at Bayfront with test settings (`invasion_gap_min/max = 1`, `invasion_length = 1` or `3`, `invasion_most = 1`, `5` or `8`, `perf_log = true`). No warnings or errors in any of them.
+
+  | What | Result |
+  |---|---|
+  | Starts by itself | Yes: a horn, the storm gathering over 40 s (also from halfway between two of the game's weathers), then the landings |
+  | Three Destroyers | 9-22 s apart; 1.1 ms a frame with one out, 1.6 ms with two |
+  | Hotkey Sovereign and Harbinger called while the storm gathered, then an invasion's Sovereign and Destroyer | Four out, 3.0-3.7 ms a frame, every banner in all nine pictures |
+  | All three by hotkey, then an invasion | Two Destroyers joined. With five out: 4.7-5.0 ms a frame (5.56 ms in the worst 10 s), the game's own frames 35-41 ms. No sixth came: `no room for another yet: 5 out, 4.8 ms a frame, the game's frames 35 ms, Some(544) slots free` |
+  | The end | Each took off 3-9 s after the one before and was removed about 25 s later; `over, they have left` |
+  | Sovereign's and Harbinger's take-off | Photographed from the ground: Sovereign's hull passed 958 m and was at 13,170 m 19 s later |
+  | Mission flag set during the landings | Both took off at once, the storm began to clear, `over, a mission or cutscene began`, the next not for 300 s |
+  | Picture faded to black (`CAMERA::_INITIATE_SCREEN_FADE_OUT`, then `_REVOKE_SCREEN_FADE_OUT`) | Both removed on the spot, `over, the picture went black` |
+  | Player moved 4 km | The Destroyer left after 16 s and another came down 437 m from the player; Sovereign, 4 km off, stayed |
+  | F1 during an invasion | Its Destroyer was removed; `over, all of them are gone` |
+  | F8, F3 and F1 with five out | All five removed |
+
+- **Not checked in game:** the menu's invasion section (the state line, Start and End, the tick box, the four sliders). The VISE menu opened, but another plugin's window lies over ReaperVI's and the test's mouse couldn't move it. The buttons call the same `ask_invasion` the tests use.
+- **The 5 ms budget** is what stopped a sixth Reaper. The game's own frames were 33-36 ms there with none out, close to the 40 ms limit, so a slower scene would stop them sooner.
+- **Build:** 0 warnings. `ReaperVI.asi` is 645,120 B, SHA-256 `f2bcd9acb87f2bed…`, installed. `plugins\ReaperVI.ini` is the user's own again (`f20fa42a35ab58e6…`). It has no invasion keys, so the defaults apply: random invasions on, 20-45 minutes of free roam apart.
+
+### The save
+- The 4 km test move was written into the game's autosave (`G:\Games\GTA VI\data\7952987A\saves\`, `SARC0015`). The player was moved back to (-313, -134, 3), where every earlier launch began. Later launches began there (checked in two).
+- Copies of the save folder: `backup\saves-20261224\after-teleport-0941\` and `backup\saves-20261224\bayfront-before-control-test\`. The copy from 2026-12-17 is still at `C:\Users\conno\.universal-modder\backups\gta6-reaper-lab\20261217-172632.zip`.
+
+### Pending
+1. Fighting back: ways to drive a Reaper off or destroy it (ideas given to the user on 2026-12-24; theirs to choose). ME3 has the Destroyer's `CB_HitReact`, `CB_HitReact2`, `CB_HitReact_Fire`, `CB_OrbitalHit`, `CB_OpenMouth` / `CB_CloseMouth` / `CB_IdleOpenMouth` and the death scene's own animation (`ReaperBossA1` in `BioD_Gth002_320ReaperDeath.pcc`), with the sounds `geth002_09_reaperdeath_wav` and `env_gth002_reaper_gets_up_wav`.
+2. The Destroyer's own ME3 sounds.
+3. For the user to try: the menu's invasion section, how often invasions should come, the charged shot's strength and its button.
+
+Also: the game's overlay says VISE 0.9.10 is out (0.9.9 is installed). The 19:29 crash at `+0xD3BA82` hasn't come back. Bump `Cargo.toml` before any release.

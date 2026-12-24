@@ -4,6 +4,7 @@ mod anim;
 mod buildings;
 mod config;
 mod gait;
+mod invasion;
 mod log;
 mod maptypes;
 mod perf;
@@ -16,6 +17,7 @@ mod parts_har;
 mod parts_des;
 mod reaper;
 mod rig;
+mod shape;
 mod ui;
 mod vise_abi;
 mod weather;
@@ -109,6 +111,13 @@ pub unsafe extern "C" fn vise_plugin_init(
         log::warn(&format!(
             "animation banks missing from {}: {}. Run the ReaperVI setup to build them from your ME3 LE files.",
             dir.join("ReaperVI_assets").display(),
+            missing.join(", ")
+        ));
+    }
+    let missing = shape::load(&dir.join("ReaperVI_assets"));
+    if !missing.is_empty() {
+        log::info(&format!(
+            "no shapes that match this plugin ({}): near legs, beam glows go by the parts' collision boxes. The ReaperVI setup builds them.",
             missing.join(", ")
         ));
     }

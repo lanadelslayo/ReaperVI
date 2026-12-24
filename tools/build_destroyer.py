@@ -698,6 +698,7 @@ def build(args, B, profile):
                          (core_name, B.mm3_64(core_name)), (beam_name, B.mm3_64(beam_name)), gen_capsules, guns, [],
                          beam_seg_len_m=DES_BEAM_SEG_LEN_M,
                          charged=(charged_name, B.mm3_64(charged_name), 2 * DES_BEAM_SEG_LEN_M, DES_CHARGED_WIDTH))
+    B.write_shape(os.path.join(os.path.dirname(args.anims), profile["shape"]), gen_parts)
     print(f"\nWrote rig metadata -> {args.meta}")
 
 

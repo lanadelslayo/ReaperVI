@@ -10,7 +10,7 @@
 
 use crate::gait::Stand;
 use crate::log;
-use crate::natives::{self, MASK_WORLD};
+use crate::natives::{self, MASK_WORLD, TALLEST_M};
 use crate::vise_abi::HostPtr;
 
 /// A leg's hit this far above street level is a building, not the ground.
@@ -112,10 +112,10 @@ impl Buildings {
             let (a, b, _) = caps[i];
             let (hi, lo) = if a[2] >= b[2] { (a, b) } else { (b, a) };
             let hit = natives::probe_mask(host, hi, lo, MASK_WORLD, [0, 0]).filter(|h| {
-                let street = natives::get_ground_z(host, h[0], h[1], ground_z);
-                let up = h[2] - street;
+                let s = natives::surface(host, h[0], h[1], ground_z);
+                let up = h[2] - s.street;
                 // On (or just over) a roof it may walk on: no impact
-                up > WALL_MIN_M && !(up <= step_on + 3.0 && roof_z(host, h[0], h[1], street).map_or(false, |r| h[2] > r - 4.0))
+                up > WALL_MIN_M && !(up <= step_on + 3.0 && h[2] > s.top - 4.0)
             });
             let c = &mut self.caps[i];
             let first = !c.inside;
@@ -152,7 +152,7 @@ impl Buildings {
             self.scan_goal = goal_yaw;
             self.scan_pos = pos;
             // Street level, not its feet's: standing on roofs must not lift the scan over towers
-            self.scan_pos[2] = natives::get_ground_z(host, pos[0], pos[1], ground_z).min(ground_z);
+            self.scan_pos[2] = natives::surface(host, pos[0], pos[1], ground_z).street.min(ground_z);
         }
         let z = self.scan_pos[2] + tower_z;
         for _ in 0..probes {
@@ -169,8 +169,14 @@ impl Buildings {
             let from = [self.scan_pos[0], self.scan_pos[1], z];
             let to = [from[0] + fx * reach + fy * side, from[1] + fy * reach - fx * side, z];
             // Clearance along the heading (a side ray's hit, projected onto it)
-            self.clear[hi][ray] = natives::probe_mask(host, from, to, MASK_WORLD, [0, 0])
-                .map_or(f32::MAX, |p| (p[0] - from[0]) * fx + (p[1] - from[1]) * fy);
+            // Rays go through buildings whose collision isn't loaded: those are in the map's table of heights
+            let hit = natives::probe_mask(host, from, to, MASK_WORLD, [0, 0]).map(|p| [p[0] - from[0], p[1] - from[1]]);
+            let far = (z < TALLEST_M).then(|| natives::tall_ahead(host, from, to, natives::HEIGHT_CELL_M.max(4.0 * scale))).flatten();
+            let far = far.map(|t| {
+                let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+                [dx * t / dx.hypot(dy), dy * t / dx.hypot(dy)]
+            });
+            self.clear[hi][ray] = hit.iter().chain(&far).map(|p| p[0] * fx + p[1] * fy).fold(f32::MAX, f32::min);
             self.next_probe = (i + 1) % (SCAN_N * RAYS);
             if self.next_probe == 0 {
                 self.scan_ready = true;
@@ -232,27 +238,13 @@ impl Buildings {
 }
 
 /// Where a foot at (x, y) stands: the roof of a building up to `step_on` tall, else the ground.
-/// (`get_ground_z` already returns low roofs, up to ~10 m over the game's street estimate.)
 pub fn foothold_z(host: HostPtr, x: f32, y: f32, hint_z: f32, step_on: f32) -> f32 {
-    let street = natives::get_ground_z(host, x, y, hint_z);
-    match roof_z(host, x, y, street) {
-        Some(top) if top - street <= step_on => top,
-        _ => street,
-    }
+    stand_at(host, x, y, hint_z, step_on).z
 }
 
 /// Like `foothold_z`, but says if something too tall to step onto stands there.
 pub fn stand_at(host: HostPtr, x: f32, y: f32, hint_z: f32, step_on: f32) -> Stand {
-    let street = natives::get_ground_z(host, x, y, hint_z);
-    match roof_z(host, x, y, street) {
-        Some(top) if top - street <= step_on => Stand { z: top, tall: false },
-        Some(_) => Stand { z: street, tall: true },
-        None => Stand { z: street, tall: false },
-    }
-}
-
-/// The top of whatever stands at (x, y) above `street`, if anything does.
-fn roof_z(host: HostPtr, x: f32, y: f32, street: f32) -> Option<f32> {
-    // From well above any building down: the first thing hit is the roof
-    natives::probe_mask(host, [x, y, street + 420.0], [x, y, street + 1.5], MASK_WORLD, [0, 0]).map(|p| p[2])
+    let s = natives::surface(host, x, y, hint_z);
+    let tall = s.top - s.street > step_on;
+    Stand { z: if tall { s.street } else { s.top }, tall }
 }

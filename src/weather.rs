@@ -8,6 +8,9 @@
 //! jump back to its own weather in one frame (user, 2026-12-22: "it just snaps back to clear
 //! weather. The game should change from the storm at a natural pace").
 //!
+//! For an invasion the storm gathers the same way it clears: slowly, before the first Reaper lands
+//! (`gather`).
+//!
 //! If anything else changes the weather while ReaperVI holds or clears its storm (Kerosene or another
 //! trainer), ReaperVI steps aside: it stops holding and blending, doesn't put the old weather back,
 //! and only undoes its own freeze (user, 2026-12-23: "If I override it with kerosene or another
@@ -29,10 +32,14 @@ const SETTLE_S_PER_BLEND: f32 = 30.0;
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
     Off,
+    /// The storm gathers for an invasion. First out of the game's own blend, if it was in one (`from`
+    /// to whichever end is nearer, `t` of `dur` s), then from that weather into the storm over `build` s.
+    Lifting { t: f32, dur: f32, from: f32, build: f32 },
+    Gathering { t: f32, dur: f32, main: u32 },
     /// Frozen at the storm while a Reaper is still coming down.
     Held,
-    /// Blending the storm into `main`, `t` of `dur` s.
-    Clearing { t: f32, dur: f32, main: u32 },
+    /// Blending the storm (`from` of it) into `main`, `t` of `dur` s.
+    Clearing { t: f32, dur: f32, main: u32, from: f32 },
     /// From all of `main` into the game's own blend (`from` to `pre.interp`), `t` of `dur` s.
     Settling { t: f32, dur: f32, from: f32 },
     /// Handed back; checks (and logs) what the game shows 1 and 8 s later.
@@ -94,23 +101,75 @@ fn describe(w: (u32, u32, f32)) -> String {
     }
 }
 
-/// Brings the storm in (at once, frozen). The weather the game had is noted the first time; a Reaper
-/// spawned while the storm is clearing brings it straight back.
-pub fn begin(host: HostPtr) {
+/// The nearer end of a blend, and how far into the blend that is.
+fn nearer(w: (u32, u32, f32)) -> (u32, f32) {
+    if w.2 >= 0.5 { (w.1, 1.0) } else { (w.0, 0.0) }
+}
+
+/// Notes the weather the game has, before the storm.
+fn note_before(host: HostPtr, st: &mut Storm, how: &str) {
+    st.pre = natives::get_weather_state(host);
+    st.pre_frozen = natives::is_weather_frozen(host).unwrap_or(false);
+    let forced = natives::get_forced_weather(host).unwrap_or((0, 0));
+    log::info(&format!(
+        "weather: storm {how}; the game had {} (frozen {}, persisted {:08X}, changing to {:08X})",
+        st.pre.map(describe).unwrap_or_else(|| "?".into()),
+        st.pre_frozen,
+        forced.0,
+        forced.1
+    ));
+}
+
+/// Lets the storm gather over about `build_s` s, for an invasion (from wherever the weather is now, if a
+/// storm is already in or clearing).
+pub fn gather(host: HostPtr, build_s: f32) {
     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
     match st.phase {
         Phase::Off | Phase::Watch { .. } => {
-            st.pre = natives::get_weather_state(host);
-            st.pre_frozen = natives::is_weather_frozen(host).unwrap_or(false);
-            let forced = natives::get_forced_weather(host).unwrap_or((0, 0));
-            log::info(&format!(
-                "weather: storm in; the game had {} (frozen {}, persisted {:08X}, changing to {:08X})",
-                st.pre.map(describe).unwrap_or_else(|| "?".into()),
-                st.pre_frozen,
-                forced.0,
-                forced.1
-            ));
+            note_before(host, &mut st, "gathers");
+            let Some(pre) = st.pre else {
+                set_noted(host, &mut st, STORM, STORM, 1.0);
+                st.phase = Phase::Held;
+                return;
+            };
+            st.set_now = Some((pre.0, pre.1));
+            let (main, end) = nearer(pre);
+            let gap = if pre.0 == pre.1 { 0.0 } else { (pre.2 - end).abs() };
+            st.phase = if gap > 0.02 {
+                let dur = SETTLE_S_PER_BLEND * gap;
+                Phase::Lifting { t: 0.0, dur, from: pre.2, build: (build_s - dur).max(build_s * 0.5) }
+            } else {
+                Phase::Gathering { t: 0.0, dur: build_s, main }
+            };
         }
+        // (Its share of the storm now, on the way back up)
+        Phase::Clearing { t, dur, main, from } => {
+            let share = from * (1.0 - smoothstep(t / dur));
+            log::info("weather: the storm gathers again");
+            st.phase = Phase::Gathering { t: unsmooth(share) * build_s, dur: build_s, main };
+        }
+        Phase::Settling { t, dur, from } => {
+            let Some(pre) = st.pre else { return };
+            let at = from + (pre.2 - from) * smoothstep(t / dur);
+            let end = nearer(pre).1;
+            st.phase = Phase::Lifting { t: 0.0, dur: (SETTLE_S_PER_BLEND * (at - end).abs()).max(0.1), from: at, build: build_s };
+        }
+        Phase::Lifting { .. } | Phase::Gathering { .. } | Phase::Held => {}
+    }
+}
+
+/// Where a smooth step has got as far as `y` (0..1).
+fn unsmooth(y: f32) -> f32 {
+    0.5 - ((1.0 - 2.0 * y.clamp(0.0, 1.0)).asin() / 3.0).sin()
+}
+
+/// Brings the storm in (at once, frozen). The weather the game had is noted the first time; a Reaper
+/// spawned while the storm is clearing brings it straight back. One that is gathering goes on doing so.
+pub fn begin(host: HostPtr) {
+    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    match st.phase {
+        Phase::Off | Phase::Watch { .. } => note_before(host, &mut st, "in"),
+        Phase::Lifting { .. } | Phase::Gathering { .. } => return,
         Phase::Clearing { .. } | Phase::Settling { .. } => {
             log::info("weather: a Reaper is coming down again, the storm is back");
         }
@@ -123,14 +182,24 @@ pub fn begin(host: HostPtr) {
 /// Every Reaper that came with the storm is down: clear it over `clear_s` s (at once if 0).
 pub fn release(host: HostPtr, clear_s: f32) {
     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    if st.phase != Phase::Held || yielded_to_other(host, &mut st) {
+    if !matches!(st.phase, Phase::Held | Phase::Lifting { .. } | Phase::Gathering { .. }) || yielded_to_other(host, &mut st) {
         return;
     }
     match st.pre {
         Some(pre) if clear_s > 0.0 => {
-            let main = if pre.2 >= 0.5 { pre.1 } else { pre.0 };
             log::info(&format!("weather: the storm clears over {clear_s:.0} s, back to {}", describe(pre)));
-            st.phase = Phase::Clearing { t: 0.0, dur: clear_s, main };
+            st.phase = match st.phase {
+                // It had hardly begun
+                Phase::Lifting { t, dur, from, .. } => {
+                    let at = from + (nearer(pre).1 - from) * smoothstep(t / dur);
+                    Phase::Settling { t: 0.0, dur: (SETTLE_S_PER_BLEND * (at - pre.2).abs()).max(0.1), from: at }
+                }
+                Phase::Gathering { t, dur, main } => {
+                    let share = smoothstep(t / dur);
+                    Phase::Clearing { t: 0.0, dur: (clear_s * share).max(0.1), main, from: share }
+                }
+                _ => Phase::Clearing { t: 0.0, dur: clear_s, main: nearer(pre).0, from: 1.0 },
+            };
         }
         pre => {
             hand_back(host, &mut st, pre);
@@ -158,16 +227,34 @@ fn hand_back(host: HostPtr, st: &mut Storm, pre: Option<(u32, u32, f32)>) {
 pub fn tick(host: HostPtr, dt: f32) {
     let dt = dt.clamp(0.0, 0.25);
     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    if matches!(st.phase, Phase::Held | Phase::Clearing { .. } | Phase::Settling { .. }) && yielded_to_other(host, &mut st) {
+    if !matches!(st.phase, Phase::Off | Phase::Watch { .. }) && yielded_to_other(host, &mut st) {
         return;
     }
     match st.phase {
         Phase::Off | Phase::Held => {}
-        Phase::Clearing { t, dur, main } => {
+        Phase::Lifting { t, dur, from, build } => {
             let t = t + dt;
-            set_noted(host, &mut st, STORM, main, smoothstep(t / dur));
+            let Some(pre) = st.pre else { return };
+            let (main, end) = nearer(pre);
+            set_noted(host, &mut st, pre.0, pre.1, from + (end - from) * smoothstep(t / dur));
+            st.phase = if t < dur { Phase::Lifting { t, dur, from, build } } else { Phase::Gathering { t: 0.0, dur: build, main } };
+        }
+        Phase::Gathering { t, dur, main } => {
+            let t = t + dt;
+            // (The same pair of weathers as when it clears, the other way along)
+            set_noted(host, &mut st, STORM, main, 1.0 - smoothstep(t / dur));
+            st.phase = if t < dur {
+                Phase::Gathering { t, dur, main }
+            } else {
+                log::info("weather: the storm is in");
+                Phase::Held
+            };
+        }
+        Phase::Clearing { t, dur, main, from } => {
+            let t = t + dt;
+            set_noted(host, &mut st, STORM, main, 1.0 - from * (1.0 - smoothstep(t / dur)));
             if t < dur {
-                st.phase = Phase::Clearing { t, dur, main };
+                st.phase = Phase::Clearing { t, dur, main, from };
                 return;
             }
             let pre = st.pre;
@@ -222,11 +309,25 @@ pub fn tick(host: HostPtr, dt: f32) {
 pub fn shutdown(host: HostPtr) {
     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
     match st.phase {
-        Phase::Held | Phase::Clearing { .. } | Phase::Settling { .. } => {
+        Phase::Off | Phase::Watch { .. } => {}
+        _ => {
             let pre = st.pre;
             hand_back(host, &mut st, pre);
         }
-        _ => {}
     }
     st.phase = Phase::Off;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A storm that is called back while it clears goes on from the share of it that is left.
+    #[test]
+    fn unsmooth_undoes_smoothstep() {
+        for i in 0..=100 {
+            let x = i as f32 / 100.0;
+            assert!((unsmooth(smoothstep(x)) - x).abs() < 2e-3, "{x}: {}", unsmooth(smoothstep(x)));
+        }
+    }
 }

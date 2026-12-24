@@ -698,6 +698,9 @@ def convert_reaper_assets(
         print(f"  Verified {cls}: {n} .zdr + {n} .ztyp + src/{table}")
     dgtexs = list(dgtex_out.glob("*.dgtex"))
     des_bin = REPO_ROOT / "src" / "reaper_des_anims.bin"
+    no_shape = [n for n in SHAPES if not (REPO_ROOT / "src" / n).is_file()]
+    if no_shape:
+        fail(f"Conversion check failed: {', '.join(no_shape)} not built")
     if len(dgtexs) != EXPECTED_DGTEX or not anims_bin.is_file() or not des_bin.is_file():
         fail(f"Conversion check failed: {len(dgtexs)} dgtex (expected {EXPECTED_DGTEX}), anims={anims_bin.is_file()}, "
              f"destroyer anims={des_bin.is_file()}")
@@ -746,6 +749,8 @@ PREBUILT_ASI = REPO_ROOT / "ReaperVI.asi"
 DEFAULT_HEIGHTS = (2000.0, 2000.0, 160.0)  # Sovereign, Harbinger, the Destroyer (canon sizes)
 PART_TABLES = ("parts_gen.rs", "parts_har.rs", "parts_des.rs")
 ANIM_BANKS = ("reaper_anims.bin", "reaper_des_anims.bin")
+# The parts' shapes, for what hides a beam's glow (src/shape.rs)
+SHAPES = ("reaper_sov_shape.bin", "reaper_har_shape.bin", "reaper_des_shape.bin")
 
 
 def part_tables_digest() -> dict[str, str]:
@@ -881,13 +886,13 @@ def install_to_vodka(
     tex_dir.mkdir(parents=True, exist_ok=True)
     scripts_dir.mkdir(parents=True, exist_ok=True)
 
-    # The ME3 animation banks the plugin reads at load time
-    for name in ANIM_BANKS:
+    # The ME3 animation banks and part shapes the plugin reads at load time
+    for name in ANIM_BANKS + SHAPES:
         src = REPO_ROOT / "src" / name
         if not src.is_file():
             fail(f"{src} was not built. Re-run the setup.")
         shutil.copy2(src, assets_dir / name)
-    print(f"  Installed {len(ANIM_BANKS)} animation banks -> {assets_dir}")
+    print(f"  Installed {len(ANIM_BANKS)} animation banks and {len(SHAPES)} part shapes -> {assets_dir}")
 
     if built_dll and built_dll.is_file():
         dst_asi = plugins_dir / "ReaperVI.asi"
@@ -939,7 +944,7 @@ def install_to_vodka(
     ensure_vise_textures_junction(vodka_dir, gta6_dir)
 
     # Final post-install verification
-    asi_ok = safe_is_file(plugins_dir / "ReaperVI.asi") and all(safe_is_file(assets_dir / n) for n in ANIM_BANKS)
+    asi_ok = safe_is_file(plugins_dir / "ReaperVI.asi") and all(safe_is_file(assets_dir / n) for n in ANIM_BANKS + SHAPES)
     luau_ok = safe_is_file(scripts_dir / "reaper_vi_audio.luau")
     print(
         f"  Install check: ReaperVI.asi={'OK' if asi_ok else 'MISSING'}, "

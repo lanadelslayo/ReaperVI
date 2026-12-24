@@ -17,6 +17,7 @@ use crate::config::{self, Config};
 use crate::log;
 use crate::perf;
 use crate::natives::{self, Entity};
+use crate::invasion::{Invasion, Order, Out, Rules, Seen, Stage, WARNING_S};
 use crate::model::{CLASS_COUNT, CLASSES, MAX_EYES, MAX_GUNS, ReaperClass};
 use crate::rig::{Aim, ReaperRig};
 use crate::vise_abi::{self, HostPtr};
@@ -32,6 +33,8 @@ pub enum Phase {
     OrbitDescend,
     LandedBrace,
     Patrol,
+    /// It has had enough: up and away, folding as it goes.
+    TakeOff,
 }
 
 impl Phase {
@@ -43,6 +46,7 @@ impl Phase {
             Phase::OrbitDescend => "Orbital Descent",
             Phase::LandedBrace => "Landfall",
             Phase::Patrol => "Colossal Patrol",
+            Phase::TakeOff => "Leaving",
         }
     }
 }
@@ -108,7 +112,7 @@ pub struct BeamStream2D {
     pub end_inv_d: f32,
     /// Further visible stretches of the same beam (it can pass behind a leg and come out again).
     /// The fields above hold the longest stretch.
-    pub extra: [BeamSeg2D; 3],
+    pub extra: [BeamSeg2D; MAX_RUNS - 1],
     pub extra_count: usize,
     /// Per-projector state (each projector charges and fires on its own).
     pub glow: f32,      // 0..1 (charge, fire, afterburn)
@@ -123,6 +127,9 @@ pub struct BeamStream2D {
     pub hit_sy: f32,
     pub hit_dist_m: f32,
 }
+
+/// The most visible stretches drawn of one beam.
+const MAX_RUNS: usize = 8;
 
 /// One visible stretch of a beam on screen: normalized endpoints and 1/distance at each end.
 #[derive(Clone, Copy, Default)]
@@ -149,7 +156,7 @@ impl Default for BeamStream2D {
             avg_dist_m: 150.0,
             start_inv_d: 0.0,
             end_inv_d: 0.0,
-            extra: [BeamSeg2D::default(); 3],
+            extra: [BeamSeg2D::default(); MAX_RUNS - 1],
             extra_count: 0,
             glow: 0.0,
             firing: false,
@@ -210,6 +217,8 @@ impl Default for VisualFxData {
 #[derive(Clone, Copy)]
 pub struct HudSnapshot {
     pub label: &'static str,
+    /// Its class (an index into `CLASSES`).
+    pub class: usize,
     pub phase: Phase,
     pub ready_parts: usize,
     pub total_parts: usize,
@@ -227,6 +236,7 @@ impl Default for HudSnapshot {
     fn default() -> Self {
         Self {
             label: "",
+            class: 0,
             phase: Phase::Inactive,
             ready_parts: 0,
             total_parts: 0,
@@ -243,10 +253,19 @@ impl Default for HudSnapshot {
 struct Controller {
     host: HostPtr,
     class: &'static ReaperClass,
+    /// Its place in the list of controllers: the first of each class, in the order of `CLASSES`, then those
+    /// made for invasions.
+    index: usize,
+    /// Its name in the log.
+    tag: &'static str,
+    /// It came with an invasion.
+    invader: bool,
+    /// Its number in `shape`.
+    shape_id: usize,
     /// Size relative to 320 m: every distance below was tuned at that height.
     s: f32,
     /// The other Reaper's position and scale while it's out (refreshed every tick).
-    other: Option<([f32; 3], f32)>,
+    others: Vec<([f32; 3], f32)>,
     /// Script entity slots the other Reapers' parts have yet to take (refreshed every tick).
     slots_spoken_for: usize,
     rig: ReaperRig,
@@ -303,6 +322,11 @@ struct Controller {
     dip: f32,
     kick: f32,
     step_log_t: f32,
+    /// It takes off once its shot is over.
+    leave_soon: bool,
+    away: Away,
+    /// The pose it was last shown in.
+    shown_pose: Pose,
 
     /// Atmospheric entry & landing red lightning timer/state
     entry_lightning_cd: f32,
@@ -359,26 +383,36 @@ struct Controller {
     snapshot: HudSnapshot,
 }
 
-/// One controller per entry of `CLASSES`, in the same order (empty until `init`).
+/// A take-off: where the body's middle left from and how it was held, and how far it has come.
+#[derive(Clone, Copy)]
+struct Away {
+    from: [f32; 3],
+    pose: Pose,
+    tilt: [f32; 2],
+    /// The body's middle in its own space, which it turns about.
+    pivot: [f32; 3],
+    v: f32,
+    up: f32,
+    ahead: f32,
+}
+
+/// One controller per entry of `CLASSES`, in the same order, and after them those made for invasions, which
+/// stay for the next one (empty until `init`).
 static CTRL: OnceLock<Mutex<Vec<Controller>>> = OnceLock::new();
 /// The storm is on (frozen) because of us. Shared: it is held while any Reaper is still coming
 /// down, and released once all of them have landed or left: it then clears at a natural pace and the
 /// weather is handed back to the game (`weather.rs`), so the game's weather runs as normal from then
 /// on (user, 2026-12-22).
 static STORM_ON: AtomicBool = AtomicBool::new(false);
-/// One bit per class (its index in `CLASSES`) for each Reaper spawned under the storm that hasn't
-/// landed yet.
+/// One bit per Reaper (`Controller::index`) spawned under the storm that hasn't landed yet, and
+/// `INVASION_BIT` while an invasion has more to send.
 static STORM_LANDING: AtomicU32 = AtomicU32::new(0);
+const INVASION_BIT: u32 = 1 << 31;
 
-/// The bit of `class` in `STORM_LANDING`.
 /// Seconds between ground probes of the same foot.
 const FOOT_PROBE_S: f32 = 0.16;
 /// How far into its patrol (s) the timing log checks a Reaper's parts.
 const PART_CHECK_T: f32 = 20.0;
-
-fn storm_bit(class: &ReaperClass) -> u32 {
-    1 << CLASSES.iter().position(|c| c.tag == class.tag).unwrap_or(31)
-}
 
 /// Asks the Luau script to hold down the storm's haze (fog, rain fog, aerosol haze; see
 /// `scripts/reaper_vi_audio.luau`), or with `fade_s` to fade the hold out over that long.
@@ -393,15 +427,15 @@ fn emit_haze(host: HostPtr, cfg: &Config, fade_s: Option<f32>) {
     host.emit_event("reaper_vi:audio", &payload);
 }
 
-/// `class` has landed or left: once no Reaper is still coming down, release the storm. It clears
-/// over `storm_clear_s` (the haze hold fades out with it) before the weather is the game's again.
-fn storm_landed(host: HostPtr, class: &ReaperClass) {
-    let left = STORM_LANDING.fetch_and(!storm_bit(class), Ordering::Relaxed) & !storm_bit(class);
+/// The Reaper with this bit has landed or left: once no Reaper is still coming down, release the storm. It
+/// clears over `storm_clear_s` (the haze hold fades out with it) before the weather is the game's again.
+fn storm_landed(host: HostPtr, bit: u32, who: &str) {
+    let left = STORM_LANDING.fetch_and(!bit, Ordering::Relaxed) & !bit;
     if left == 0 && STORM_ON.swap(false, Ordering::Relaxed) {
         let cfg = config::current();
         crate::weather::release(host, cfg.storm_clear_s);
         emit_haze(host, &cfg, Some(cfg.storm_clear_s.max(8.0)));
-        log::info(&format!("reaper: {} down, the storm clears and the weather goes back to the game", class.tag));
+        log::info(&format!("reaper: {who} down, the storm clears and the weather goes back to the game"));
     }
 }
 
@@ -410,16 +444,21 @@ fn slot() -> &'static Mutex<Vec<Controller>> {
 }
 
 pub fn init(host: HostPtr) {
-    *slot().lock().unwrap_or_else(|e| e.into_inner()) = CLASSES.iter().map(|c| new_controller(host, c)).collect();
+    *slot().lock().unwrap_or_else(|e| e.into_inner()) = CLASSES.iter().enumerate().map(|(i, c)| new_controller(host, c, i)).collect();
 }
 
-fn new_controller(host: HostPtr, class: &'static ReaperClass) -> Controller {
+fn new_controller(host: HostPtr, class: &'static ReaperClass, index: usize) -> Controller {
     let s = class.scale();
     Controller {
         host,
         class,
+        index,
+        // (A handful in a session, kept for good)
+        tag: if index < CLASS_COUNT { class.tag } else { Box::leak(format!("{} #{index}", class.tag).into_boxed_str()) },
+        invader: false,
+        shape_id: crate::shape::new_id(),
         s,
-        other: None,
+        others: Vec::new(),
         slots_spoken_for: 0,
         // The longest shot (probed 18% past its target, from about 110 m x scale up) with a rod to spare
         rig: ReaperRig::new(class.model, (class.range_max_320 * 1.18).hypot(110.0).max(560.0) * s),
@@ -460,6 +499,9 @@ fn new_controller(host: HostPtr, class: &'static ReaperClass) -> Controller {
         dip: 0.0,
         kick: 0.0,
         step_log_t: 30.0,
+        leave_soon: false,
+        away: Away { from: [0.0; 3], pose: anim::REST, tilt: [0.0; 2], pivot: [0.0; 3], v: 0.0, up: 0.0, ahead: 0.0 },
+        shown_pose: anim::REST,
         entry_lightning_cd: 0.0,
         entry_bolt_seed: 1,
         touchdown_flash_t: 0.0,
@@ -498,30 +540,57 @@ fn new_controller(host: HostPtr, class: &'static ReaperClass) -> Controller {
     }
 }
 
-/// Queues a command for one Reaper (an index into `CLASSES`).
+/// Queues a command for the Reapers of one class (an index into `CLASSES`). Sending away goes for all of
+/// them, anything else for one that is out: the player's own, if it is.
 pub fn push_command(class: usize, cmd: Command) {
-    if let Ok(mut g) = slot().lock() {
-        if let Some(c) = g.get_mut(class) {
-            c.pending_cmds.push(cmd);
+    let Ok(mut g) = slot().lock() else { return };
+    let is = |c: &Controller| std::ptr::eq(c.class, &CLASSES[class]);
+    match cmd {
+        Command::Despawn => {
+            for c in g.iter_mut().filter(|c| is(c) && c.phase != Phase::Inactive) {
+                c.pending_cmds.push(cmd);
+            }
+        }
+        Command::SpawnPatrol | Command::SpawnStatic => g[class].pending_cmds.push(cmd),
+        _ => {
+            let i = g.iter().position(|c| is(c) && c.phase != Phase::Inactive).unwrap_or(class);
+            g[i].pending_cmds.push(cmd);
         }
     }
 }
 
-/// Every Reaper's latest state, in `CLASSES` order.
-pub fn snapshots() -> [HudSnapshot; CLASS_COUNT] {
-    let mut out = [HudSnapshot::default(); CLASS_COUNT];
-    if let Ok(g) = slot().try_lock() {
-        for (o, c) in out.iter_mut().zip(g.iter()) {
-            *o = c.snapshot;
-        }
-    }
-    out
+/// What the overlay, the menu and the hotkeys go by.
+#[derive(Clone, Default)]
+pub struct Shown {
+    /// Every Reaper that is out.
+    pub reapers: Vec<HudSnapshot>,
+    pub banner: Option<Banner>,
+    /// How the invasions stand, and whether the game can say that a mission runs. `None` before the first tick.
+    pub invasion: Option<(Stage, bool)>,
+}
+
+/// Each tick leaves a copy here. They run on threads of their own: when they asked the controllers, a tick
+/// in progress left them with nothing, and the beams' glow and the banners blinked out for that frame.
+static SHOWN: Mutex<Shown> = Mutex::new(Shown { reapers: Vec::new(), banner: None, invasion: None });
+
+pub fn shown() -> Shown {
+    SHOWN.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn publish(all: &[Controller]) {
+    let d = DIRECTOR.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Shown {
+        reapers: all.iter().filter(|c| c.phase != Phase::Inactive).map(|c| c.snapshot).collect(),
+        banner: d.as_ref().and_then(|d| d.banner),
+        invasion: d.as_ref().map(|d| (d.inv.stage, d.scene.mission.is_some())),
+    };
+    *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = now;
 }
 
 pub fn shutdown() {
     if let Ok(mut g) = slot().lock() {
         for i in 0..g.len() {
-            g[i].other = other_of(&g, i);
+            g[i].others = others_of(&g, i);
             g[i].despawn_now();
         }
         if let Some(c) = g.first() {
@@ -529,14 +598,67 @@ pub fn shutdown() {
         }
         g.clear();
     }
+    *DIRECTOR.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = Shown::default();
 }
 
-/// Position and scale of the first other Reaper that is out.
-fn other_of(all: &[Controller], me: usize) -> Option<([f32; 3], f32)> {
-    all.iter()
-        .enumerate()
-        .find(|(i, c)| *i != me && c.phase != Phase::Inactive)
-        .map(|(_, c)| (c.world_pos, c.s))
+/// Position and scale of every other Reaper that is out.
+fn others_of(all: &[Controller], me: usize) -> Vec<([f32; 3], f32)> {
+    all.iter().enumerate().filter(|(i, c)| *i != me && c.phase != Phase::Inactive).map(|(_, c)| (c.world_pos, c.s)).collect()
+}
+
+/// How far apart two Reapers of these scales keep, middle to middle (m). The hull of one much bigger
+/// hangs well over the other's head, so that one only keeps clear of its feet.
+fn clearance(a: f32, b: f32) -> f32 {
+    let (big, small) = (a.max(b), a.min(b));
+    CLEARANCE_320 * small + if big > 4.0 * small { FEET_CLEARANCE_320 } else { CLEARANCE_320 } * big
+}
+
+/// Where a Reaper comes down: how far to the side of the player's heading (rad) and how far off (m).
+/// Straight ahead and `near` out if that will do, else the nearest spot that keeps clear of the `others`
+/// (each with how far off it that is) one way round in turn, no more than a tenth past `far`. If no
+/// way has one, the nearest spot all round. `run`: one that glides in needs this much clear beyond its spot.
+fn landing_spot(ped: [f32; 2], hdg: f32, near: f32, far: f32, run: f32, others: &[([f32; 2], f32)]) -> (f32, f32) {
+    // The spot that way, and whether the way in to it is clear
+    let look = |off: f32| {
+        let (dx, dy) = (-(hdg + off).sin(), (hdg + off).cos());
+        let mut d = near;
+        // (Stepping clear of one may lead into another)
+        for _ in 0..=others.len() {
+            for (o, clear) in others {
+                // |d * dir - o| < clear for d between the roots of d^2 - 2 b d + c
+                let (ox, oy) = (o[0] - ped[0], o[1] - ped[1]);
+                let b = dx * ox + dy * oy;
+                let disc = b * b - (ox * ox + oy * oy - clear * clear);
+                if disc > 0.0 && d > b - disc.sqrt() && d < b + disc.sqrt() {
+                    d = b + disc.sqrt();
+                }
+            }
+        }
+        let open = others.iter().all(|(o, clear)| {
+            let (ox, oy) = (o[0] - ped[0], o[1] - ped[1]);
+            let t = (dx * ox + dy * oy).clamp(d, d + run);
+            (dx * t - ox).hypot(dy * t - oy) > clear - 1.0
+        });
+        (d, open)
+    };
+    for off in [0.0f32, 0.7, -0.7, 1.4, -1.4, 2.4] {
+        let (d, open) = look(off);
+        if open && d <= far * 1.1 {
+            return (off, d);
+        }
+    }
+    let mut best = (f32::MAX, 0.0, near);
+    for i in -11..=12 {
+        let off = i as f32 * std::f32::consts::PI / 12.0;
+        let (d, open) = look(off);
+        // A little further ahead of the player is better than behind them
+        let cost = d * (1.0 + 0.15 * off.abs()) + if open { 0.0 } else { 1.0e5 };
+        if cost < best.0 {
+            best = (cost, off, d);
+        }
+    }
+    (best.1, best.2)
 }
 
 fn emit_audio(host: HostPtr, clip: &str, pos: [f32; 3], near: f32, far: f32, vol: f32) {
@@ -551,6 +673,19 @@ fn emit_audio(host: HostPtr, clip: &str, pos: [f32; 3], near: f32, far: f32, vol
 /// scale with the Reaper, so it's heard across the map. `HORN_GAIN` multiplies the
 /// ini's `audio_volume` (the audio script caps the result at 4). The horn clips peak at 0 dBFS,
 /// so no boost.
+/// Taking off (at 320 m tall): how hard it speeds up (m/s2) once it has eased into it over `AWAY_EASE_S`,
+/// a glider's top speed (m/s), and how high it is out of sight and taken away (m). The big ones never
+/// stop speeding up: 2 km of Reaper takes a lot of sky to get lost in.
+const AWAY_EASE_S: f32 = 2.5;
+const AWAY_ACC_320: f32 = 8.0;
+const AWAY_UP_320: f32 = 2400.0;
+const AWAY_ACC_GLIDE_320: f32 = 50.0;
+const AWAY_FAST_GLIDE_320: f32 = 500.0;
+const AWAY_UP_GLIDE_320: f32 = 5000.0;
+/// The slope a glider climbs away at, and how far its nose comes up.
+const AWAY_CLIMB_RAD: f32 = 0.55;
+const AWAY_NOSE_RAD: f32 = 0.30;
+
 const HORN_NEAR_320: f32 = 450.0;
 const HORN_FAR_320: f32 = 4000.0;
 const HORN_GAIN: f32 = 1.0;
@@ -563,6 +698,10 @@ fn call_gain(clip: &str) -> f32 {
 
 /// Seconds after a horn before a hunt may sound another (the clip is 8.7 s).
 const HORN_MIN_GAP_S: f32 = 12.0;
+/// And at least this long (s) after any other Reaper's, landings aside.
+const HORN_TURN_S: f32 = 7.0;
+/// When any Reaper last sounded its horn.
+static HORN_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 
 fn stop_all_audio(host: HostPtr) {
     host.emit_event("reaper_vi:audio", r#"{"cmd":"stop_all"}"#);
@@ -586,6 +725,14 @@ fn underfoot(host: HostPtr, on_buildings: bool, x: f32, y: f32, hint: f32, step_
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t.clamp(0.0, 1.0)
+}
+
+/// Where a sight line from `cam` to `p` ends: a little short of it, so that what `p` lies on doesn't hide
+/// it. `None` if the camera is at it.
+fn short_of(cam: [f32; 3], p: [f32; 3]) -> Option<[f32; 3]> {
+    let d = dist3(cam, p);
+    let t = ((d - 4.0) / d).clamp(0.1, 0.99);
+    (d >= 4.0).then(|| std::array::from_fn(|i| lerp(cam[i], p[i], t)))
 }
 
 
@@ -615,8 +762,16 @@ fn hash_unit(x: u32) -> f32 {
 const CONE_HALF_RAD: f32 = 0.24; // +-14 deg
 /// Lateral distance the beam sweeps across its target (each side of it).
 const SWEEP_HALF_320: f32 = 22.0;
+/// How much further than the highest roof it steps onto a foot may be lifted: the body's own ground lies
+/// between its feet's.
+const LIFT_SPARE_320: f32 = 4.5;
+/// How far below the body's own ground a foot may stand (its legs reach 11 down, see `apply_foot_3d_ik`).
+const REACH_DOWN_320: f32 = 10.0;
 /// Two Reapers keep at least this far apart, x the sum of their scales.
 const CLEARANCE_320: f32 = 170.0;
+/// The share of one much bigger, whose hull a small one fits under (Sovereign's and Harbinger's are over 300 m
+/// up at 2 km). Their feet reach 69 out from the middle over a whole walk; the rest is room to turn away.
+const FEET_CLEARANCE_320: f32 = 90.0;
 
 // The Destroyer's gliding approach (`ReaperClass::glide_landing`; m and m/s at 320 m). Its body centre
 // runs GLIDE_DIST along its heading while dropping GLIDE_ALT on
@@ -807,19 +962,92 @@ impl Projector {
 }
 
 impl Controller {
+    /// It leaves: once its shot is over, or `now`.
+    fn leave(&mut self, now: bool) {
+        match self.phase {
+            Phase::Inactive | Phase::TakeOff => {}
+            // (Not to be seen yet)
+            Phase::Spawning | Phase::StaticPreview => self.despawn_now(),
+            _ if now => self.take_off(),
+            _ => self.leave_soon = true,
+        }
+    }
+
+    fn take_off(&mut self) {
+        let pivot = (self.class.anims)().sample_idle(0.0, self.s)[0].pos;
+        self.away = Away {
+            from: ReaperRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, pivot),
+            pose: self.shown_pose,
+            tilt: self.world_pitch_roll,
+            pivot,
+            v: 0.0,
+            up: 0.0,
+            ahead: 0.0,
+        };
+        storm_landed(self.host, 1 << self.index, self.tag);
+        self.rig.let_go(self.host);
+        self.phase = Phase::TakeOff;
+        self.phase_t = 0.0;
+        self.leave_soon = false;
+        self.guns = Projector::all_of(self.class);
+        self.force_fire = false;
+        self.force_charged = false;
+        self.lunge_t = 0.0;
+        self.hunt_active = false;
+        self.hunt_target = [0, 0];
+        log::info(&format!("reaper: {} takes off", self.tag));
+    }
+
+    /// One frame of its take-off: the pose, or `None` once it is out of sight. The body rises, its legs
+    /// hang and then fold; a gliding lander leans forward and climbs away, the others go straight up.
+    fn fly_off(&mut self, dt: f32) -> Option<Pose> {
+        let s = self.s;
+        let glide = self.class.glide_landing;
+        let (acc, fast) = if glide { (AWAY_ACC_GLIDE_320, AWAY_FAST_GLIDE_320) } else { (AWAY_ACC_320, f32::MAX / s) };
+        let a = &mut self.away;
+        a.v = (a.v + acc * s * smoothstep(self.phase_t / AWAY_EASE_S) * dt).min(fast * s);
+        let lean = if glide { smoothstep((a.up / s - 30.0) / 90.0) } else { 0.0 };
+        let climb = lerp(std::f32::consts::FRAC_PI_2, AWAY_CLIMB_RAD, lean);
+        a.up += a.v * climb.sin() * dt;
+        a.ahead += a.v * climb.cos() * dt;
+        if a.up > if glide { AWAY_UP_GLIDE_320 } else { AWAY_UP_320 } * s {
+            return None;
+        }
+
+        // Its legs trail off the ground as they were, then fold for flight
+        let bank = (self.class.anims)();
+        let stand = 1.0 - smoothstep((a.up / s - 15.0) / 130.0);
+        let idle = bank.sample_idle(self.idle_t, s);
+        let flight = match bank.sample_unfold_on(stand, s, &idle) {
+            Some(p) => p,
+            None => anim::blend_pose(&bank.sample_landing(s), &idle, stand),
+        };
+        let pose = anim::blend_pose(&a.pose, &flight, smoothstep(a.up / s / 50.0));
+
+        let level = smoothstep(a.up / s / 40.0);
+        self.world_pitch_roll = [lerp(a.tilt[0], AWAY_NOSE_RAD * lean, level), lerp(a.tilt[1], 0.0, level)];
+        let (sy, cy) = self.world_yaw.sin_cos();
+        let mid = [a.from[0] - sy * a.ahead, a.from[1] + cy * a.ahead, a.from[2] + a.up];
+        let off = ReaperRig::reaper_local_to_world([0.0; 3], self.world_yaw, self.world_pitch_roll, a.pivot);
+        self.world_pos = [mid[0] - off[0], mid[1] - off[1], mid[2] - off[2]];
+        Some(pose)
+    }
+
     fn despawn_now(&mut self) {
         self.rig.despawn(self.host);
+        crate::shape::remove(self.shape_id);
         if self.blip != 0 {
             natives::remove_blip(self.host, self.blip);
             self.blip = 0;
         }
         // The storm is released once no Reaper is still coming down; the sounds are shared, so they
         // stay while the other Reaper is out
-        storm_landed(self.host, self.class);
-        if self.other.is_none() {
+        storm_landed(self.host, 1 << self.index, self.tag);
+        if self.others.is_empty() {
             stop_all_audio(self.host);
         }
         self.phase = Phase::Inactive;
+        self.leave_soon = false;
         self.guns = Projector::all_of(self.class);
         self.force_fire = false;
         self.force_charged = false;
@@ -830,7 +1058,7 @@ impl Controller {
         self.foot_pin_active = [false; 5];
         self.foot_pin_weight = [0.0; 5];
         self.snapshot = HudSnapshot::default();
-        log::info(&format!("reaper: {} despawned cleanly", self.class.tag));
+        log::info(&format!("reaper: {} despawned cleanly", self.tag));
     }
 
     /// Share of the gliding approach's unfold done (0 until the last GLIDE_UNFOLD_FRAC of the run).
@@ -887,8 +1115,8 @@ impl Controller {
 
     /// Starts the planned walk from where its feet stand at the end of its landing.
     fn start_gait(&mut self, bank: &AnimBank, cfg: &Config) {
-        let mut g = Gait::new(bank, self.class.legs, self.s);
-        let (host, hint, step_on, up) = (self.host, self.ground_z, self.class.step_on_320 * self.s, cfg.hover_clearance_m);
+        let mut g = Gait::new(bank, self.class.gait, self.class.legs, self.s);
+        let (host, hint, step_on, up) = (self.host, self.ground_z, self.class.step_on_320 * self.s, cfg.hover_clearance_m + g.sole_up());
         let mut ground = |x: f32, y: f32| underfoot(host, cfg.buildings, x, y, hint, step_on, up);
         self.walk_at = g.begin(&self.shown_feet, self.world_pos, self.world_yaw, self.world_pitch_roll, &mut ground);
         self.gait = Some(g);
@@ -896,12 +1124,12 @@ impl Controller {
 
     /// The planned walk's feet and body for this frame: `step` m on, `turned` rad round.
     #[allow(clippy::too_many_arguments)]
-    fn walk_planned(&mut self, dt: f32, bank: &AnimBank, step: f32, turned: f32, halt: bool, ped_pos: [f32; 3], cfg: &Config) {
+    fn walk_planned(&mut self, dt: f32, step: f32, turned: f32, halt: bool, ped_pos: [f32; 3], cfg: &Config) {
         let Some(mut g) = self.gait.take() else { return };
-        let (host, hint, step_on, up) = (self.host, self.ground_z, self.class.step_on_320 * self.s, cfg.hover_clearance_m);
+        let (host, hint, step_on, up) = (self.host, self.ground_z, self.class.step_on_320 * self.s, cfg.hover_clearance_m + g.sole_up());
         let span = perf::span("feet");
         let mut ground = |x: f32, y: f32| underfoot(host, cfg.buildings, x, y, hint, step_on, up);
-        let landed = g.step(bank, dt, self.walk_at, self.world_yaw, step, turned, halt, &mut ground);
+        let landed = g.step(dt, self.walk_at, self.world_yaw, step, turned, halt, &mut ground);
         drop(span);
         for l in landed {
             self.stomp_recoil = -2.4;
@@ -915,7 +1143,7 @@ impl Controller {
                 natives::shake_gameplay_cam(self.host, (1.0 - d / (520.0 * self.s)) * 1.15 * vol);
             }
             if perf::enabled() {
-                log::info(&format!("reaper: {} foot {} down at ({:.0},{:.0},{:.0}), {:+.0} m", self.class.tag, l.leg, l.pos[0], l.pos[1], l.pos[2], l.climb));
+                log::info(&format!("reaper: {} foot {} down at ({:.0},{:.0},{:.0}), {:+.0} m", self.tag, l.leg, l.pos[0], l.pos[1], l.pos[2], l.climb));
             }
         }
         // The body gives a little as they land
@@ -939,7 +1167,7 @@ impl Controller {
             let up_on: Vec<f32> = legs.iter().filter(|&&k| g.standing(k)).map(|&k| self.foot_ground_z[k] - low).filter(|&z| z > 4.0).collect();
             if !up_on.is_empty() {
                 self.roof_log_t = 6.0;
-                log::info(&format!("reaper: {} standing on roofs or steps: {} feet, up to {:.0} m above its lowest foot", self.class.tag, up_on.len(), up_on.iter().fold(0.0f32, |a, &b| a.max(b))));
+                log::info(&format!("reaper: {} standing on roofs or steps: {} feet, up to {:.0} m above its lowest foot", self.tag, up_on.len(), up_on.iter().fold(0.0f32, |a, &b| a.max(b))));
             }
         }
         self.gait = Some(g);
@@ -968,13 +1196,18 @@ impl Controller {
         self.world_pos = [centre[0] - off[0], centre[1] - off[1], centre[2] - off[2]];
     }
 
-    fn start_spawn(&mut self, ped_pos: [f32; 3], ped_hdg: f32, cfg: &Config, static_mode: bool) {
-        self.despawn_now();
+    /// Calls it down. `drop`: how far round from the player's heading (rad) and how far off (m) an invasion
+    /// wants it; the player's own come down straight ahead.
+    fn start_spawn(&mut self, ped_pos: [f32; 3], ped_hdg: f32, cfg: &Config, static_mode: bool, drop: Option<[f32; 2]>) {
+        if self.phase != Phase::Inactive {
+            self.despawn_now();
+        }
+        self.invader = drop.is_some();
         // The animation bank comes from the player's own ME3 files (`plugins/ReaperVI_assets/`)
         if !anim::bank_ready(self.class.anims) {
             log::warn(&format!(
                 "reaper: can't spawn {}: its animation bank isn't in plugins\\ReaperVI_assets (run the ReaperVI setup)",
-                self.class.tag
+                self.tag
             ));
             return;
         }
@@ -984,40 +1217,22 @@ impl Controller {
             if free < need {
                 log::warn(&format!(
                     "reaper: no room for {}: it needs {need} script entity slots and {free} are free",
-                    self.class.tag
+                    self.tag
                 ));
                 vise_abi::show_toast("ReaperVI", &format!("No room for {} right now. Send another Reaper away first.", self.class.label));
                 return;
             }
         }
-        // Straight ahead of the player, unless the other Reaper is standing there. 300 m out at 320 m
+        // Straight ahead of the player, unless another Reaper is standing there. 300 m out at 320 m
         // tall, but no further than `spawn_dist_max_m`, so a 2 km Reaper doesn't land 1.9 km off, lost
-        // in its own storm (user, 2026-12-22); further out only if the other Reaper leaves no room.
+        // in its own storm (user, 2026-12-22); further out only if the others leave no room.
         let far = 300.0 * self.s;
         let near = if cfg.spawn_dist_max_m > 0.0 { far.min(cfg.spawn_dist_max_m) } else { far };
-        let spot = |off: f32, d: f32| {
-            let h = ped_hdg + off;
-            [ped_pos[0] - h.sin() * d, ped_pos[1] + h.cos() * d, ped_pos[2]]
-        };
-        let mut at = spot(0.0, near);
-        if let Some((op, os)) = self.other {
-            // Each way round in turn, the nearest spot at least `near` out that keeps clear of it;
-            // the first that is no more than a tenth past `far` (the spots further out keep clear)
-            let clear = CLEARANCE_320 * (self.s + os);
-            let (ox, oy) = (op[0] - ped_pos[0], op[1] - ped_pos[1]);
-            for off in [0.0f32, 0.7, -0.7, 1.4, -1.4, 2.4] {
-                let h = ped_hdg + off;
-                // |d * dir - o| < clear for d between the roots of d^2 - 2 b d + c
-                let b = -h.sin() * ox + h.cos() * oy;
-                let disc = b * b - (ox * ox + oy * oy - clear * clear);
-                let d = if disc > 0.0 && near > b - disc.sqrt() && near < b + disc.sqrt() { b + disc.sqrt() } else { near };
-                at = spot(off, d);
-                if d <= far * 1.1 {
-                    break;
-                }
-            }
-        }
-        let (gx, gy) = (at[0], at[1]);
+        let (near, far, ped_hdg) = drop.map_or((near, far, ped_hdg), |[round, off]| (off, off * 1.5, ped_hdg + round));
+        let others: Vec<_> = self.others.iter().map(|&(p, s)| ([p[0], p[1]], clearance(self.s, s))).collect();
+        let run = if self.class.glide_landing && !static_mode { GLIDE_DIST_320 * self.s } else { 0.0 };
+        let (off, d) = landing_spot([ped_pos[0], ped_pos[1]], ped_hdg, near, far, run, &others);
+        let (gx, gy) = (ped_pos[0] - (ped_hdg + off).sin() * d, ped_pos[1] + (ped_hdg + off).cos() * d);
         natives::request_collision_at_coord(self.host, [gx, gy, ped_pos[2]]);
         let gz = natives::get_ground_z(self.host, gx, gy, ped_pos[2]);
 
@@ -1042,6 +1257,7 @@ impl Controller {
         self.glide_front_done = false;
         self.gait = None;
         self.step_log_t = 30.0;
+        self.leave_soon = false;
         self.dip = 0.0;
         self.kick = 0.0;
         if self.class.glide_landing && !static_mode {
@@ -1085,11 +1301,12 @@ impl Controller {
         self.fire_anim_w = 0.0;
         self.plates_open = 0.0;
 
-        if cfg.storm_weather && !static_mode {
+        // (An invasion brings its own storm, over its first landings)
+        if cfg.storm_weather && !static_mode && !self.invader {
             crate::weather::begin(self.host);
             natives::force_lightning_flash(self.host);
             STORM_ON.store(true, Ordering::Relaxed);
-            STORM_LANDING.fetch_or(storm_bit(self.class), Ordering::Relaxed);
+            STORM_LANDING.fetch_or(1 << self.index, Ordering::Relaxed);
             emit_haze(self.host, cfg, None);
         }
         if cfg.show_blip {
@@ -1105,7 +1322,7 @@ impl Controller {
         );
         log::info(&format!(
             "reaper: starting {:.0} m {} spawn (static={static_mode}) at ({:.1}, {:.1}, {:.1}) ground_z={:.1}",
-            self.class.model.height_m, self.class.tag, self.world_pos[0], self.world_pos[1], self.world_pos[2], gz
+            self.class.model.height_m, self.tag, self.world_pos[0], self.world_pos[1], self.world_pos[2], gz
         ));
     }
 
@@ -1196,7 +1413,8 @@ impl Controller {
     /// True if a leg hides `pt` from the camera at `cam`. The sight line stops up to 5 m × S short of
     /// `pt` so points on or beside a leg (the projectors) aren't hidden by that same leg.
     fn sight_blocked_by_legs(&self, cam: [f32; 3], pt: [f32; 3]) -> bool {
-        if !self.legs_valid {
+        // (`sight_clear` goes by the legs' real shapes when it has them)
+        if !self.legs_valid || crate::shape::ready() {
             return false;
         }
         let d = dist3(cam, pt);
@@ -1281,7 +1499,7 @@ impl Controller {
         // A random ground point in the cone; a few tries to find one the legs don't cover
         let cy = self.cone_yaw(idx);
         // (One that fires as it walks: on the side it is turning to, so it can go on turning)
-        let side = (self.class.planned_steps && self.hunt_active).then(|| {
+        let side = (self.class.bow_gun && self.hunt_active).then(|| {
             wrap_angle((origin[0] - self.hunt_pos[0]).atan2(self.hunt_pos[1] - origin[1]) - self.world_yaw).signum()
         });
         for _ in 0..6 {
@@ -1293,7 +1511,7 @@ impl Controller {
             let yaw = wrap_angle(cy + rel);
             let gx = origin[0] - yaw.sin() * dist;
             let gy = origin[1] + yaw.cos() * dist;
-            let gz = natives::get_ground_z(self.host, gx, gy, self.ground_z);
+            let gz = natives::surface(self.host, gx, gy, self.ground_z).top;
             if let Some(half) = self.sweep_clearance(idx, origin, [gx, gy, gz]) {
                 return Some((TargetKind::Ground, [0, 0], [gx, gy, gz], half));
             }
@@ -1392,7 +1610,7 @@ impl Controller {
                     let moves: Vec<_> = [LUNGE_BACK_S, 0.8, 1.0, LUNGE_OUT_S].iter().filter_map(|&t| bank.fire_body_move(t, self.s)).collect();
                     self.lunge_w = g.room_for(bank, pose, &moves, self.world_pos, self.world_yaw, self.world_pitch_roll);
                     self.lunge_t = 1e-3;
-                    log::info(&format!("reaper: {} braced after {:.1} s, lunging {:.0}% of the way", self.class.tag, gun.t, self.lunge_w * 100.0));
+                    log::info(&format!("reaper: {} braced after {:.1} s, lunging {:.0}% of the way", self.tag, gun.t, self.lunge_w * 100.0));
                 }
                 if self.lunge_t > 0.0 {
                     self.lunge_t = (self.lunge_t + dt * LUNGE_BACK_S / LUNGE_WIND_S).min(LUNGE_BACK_S);
@@ -1476,7 +1694,7 @@ impl Controller {
         (g.charge_s, g.fire_s) = c.map_or((class.charge_s, class.fire_s), |c| (c.charge_s, c.fire_s));
         g.near = s * if g.charged {
             CHARGED_NEAR_320
-        } else if class.planned_steps {
+        } else if class.bow_gun {
             MOVING_SHOT_NEAR_320
         } else {
             class.range_min_320
@@ -1527,7 +1745,7 @@ impl Controller {
         let what = if charged { "charging fully" } else { "charging" };
         log::info(&format!(
             "reaper: {} {name} projector {what} -> {kind:?} at ({:.0},{:.0}) rel={:.1}deg dist={:.0}m",
-            self.class.tag, pos[0], pos[1], rel.to_degrees(), dist
+            self.tag, pos[0], pos[1], rel.to_degrees(), dist
         ));
     }
 
@@ -1585,15 +1803,21 @@ impl Controller {
     /// Sounds a horn from high on the hull and shakes the camera when the player is near.
     /// `clip` "horn_land" is the landing horn; "horn" a random hunting horn and "har_vox" a random
     /// Harbinger call (the script picks).
+    /// None of the Reapers has sounded its horn just now: with several out they take turns.
+    fn horns_quiet() -> bool {
+        HORN_AT.lock().unwrap_or_else(|e| e.into_inner()).is_none_or(|t| t.elapsed().as_secs_f32() >= HORN_TURN_S)
+    }
+
     fn sound_horn(&mut self, clip: &str, ped_pos: [f32; 3], cfg: &Config, why: &str) {
         let hull = [self.world_pos[0], self.world_pos[1], self.world_pos[2] + 120.0 * self.s];
         emit_audio(self.host, clip, hull, HORN_NEAR_320 * self.s, HORN_FAR_320 * self.s, cfg.audio_volume * call_gain(clip));
         self.last_horn_t = self.clock_t;
+        *HORN_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
         let pdist = dist3(hull, ped_pos);
         if pdist < 650.0 * self.s {
             natives::shake_gameplay_cam(self.host, (1.0 - pdist / (650.0 * self.s)) * 0.55);
         }
-        log::info(&format!("reaper: {} {clip} ({why}), {:.0} m from the player", self.class.tag, pdist));
+        log::info(&format!("reaper: {} {clip} ({why}), {:.0} m from the player", self.tag, pdist));
     }
 
     fn hunt_clip(&mut self) -> &'static str {
@@ -1654,10 +1878,10 @@ impl Controller {
         self.hunt_commit_s = 20.0 + 15.0 * self.next_rand();
         log::info(&format!(
             "reaper: {} hunting {:?} at ({:.0},{:.0}) d={:.0}m for {:.0}s",
-            self.class.tag, pick.0, pick.2[0], pick.2[1], Self::horiz_dist(self.world_pos, pick.2), self.hunt_commit_s
+            self.tag, pick.0, pick.2[0], pick.2[1], Self::horiz_dist(self.world_pos, pick.2), self.hunt_commit_s
         ));
         // A horn as each hunt begins, unless one sounded moments ago; then every 22-34 s
-        if self.clock_t - self.last_horn_t >= HORN_MIN_GAP_S {
+        if self.clock_t - self.last_horn_t >= HORN_MIN_GAP_S && Self::horns_quiet() {
             let clip = self.hunt_clip();
             self.sound_horn(clip, ped_pos, cfg, "hunt begins");
             self.horn_cooldown_t = 22.0 + 12.0 * self.next_rand();
@@ -1666,8 +1890,13 @@ impl Controller {
 
     /// Heading that takes this Reaper round the other one when that is close and ahead of it.
     fn steer_clear_yaw(&self) -> Option<f32> {
-        let (op, os) = self.other?;
-        if Self::horiz_dist(self.world_pos, op) > CLEARANCE_320 * (self.s + os) {
+        // (Of several too close, the one furthest inside its clearance)
+        let (share, op) = self
+            .others
+            .iter()
+            .map(|&(p, s)| (Self::horiz_dist(self.world_pos, p) / clearance(self.s, s), p))
+            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        if share > 1.0 {
             return None;
         }
         let bearing = (-(op[0] - self.world_pos[0])).atan2(op[1] - self.world_pos[1]);
@@ -1705,7 +1934,7 @@ impl Controller {
         if hit.first {
             log::info(&format!(
                 "reaper: {} leg hit a building at ({:.0},{:.0},{:.0}), {:.0} m from the player",
-                self.class.tag, hit.pos[0], hit.pos[1], hit.pos[2], d
+                self.tag, hit.pos[0], hit.pos[1], hit.pos[2], d
             ));
         }
     }
@@ -1830,7 +2059,7 @@ impl Controller {
                         let len = Self::horiz_dist(origin, first).hypot(first[2] - origin[2]);
                         log::info(&format!(
                             "reaper: {} {name} {what} fires: muzzle ({:.1}, {:.1}, {:.1}) -> ({:.1}, {:.1}, {:.1}), {len:.0} m",
-                            self.class.tag, origin[0], origin[1], origin[2], first[0], first[1], first[2]
+                            self.tag, origin[0], origin[1], origin[2], first[0], first[1], first[2]
                         ));
                         for clip in self.class.fire_clips {
                             emit_audio(self.host, clip, origin, 260.0, 2400.0, cfg.audio_volume * power);
@@ -1854,13 +2083,13 @@ impl Controller {
                     self.track_target(idx, origin);
                     let g = self.guns[idx];
                     // Fired on the move, it can walk past its target or turn away from it round a tower
-                    if self.class.planned_steps && !g.charged {
+                    if self.class.bow_gun && !g.charged {
                         let (dx, dy) = (g.hit[0] - origin[0], g.hit[1] - origin[1]);
                         let off_bow = wrap_angle((-dx).atan2(dy) - self.world_yaw).abs();
                         if off_bow > MOVING_SHOT_MAX_RAD || dx.hypot(dy) < MOVING_SHOT_MIN_320 * self.s {
                             log::info(&format!(
                                 "reaper: {} breaks off its shot after {:.1} s: the target is {:.0} deg off its bow, {:.0} m away",
-                                self.class.tag, g.t, off_bow.to_degrees(), dx.hypot(dy)
+                                self.tag, g.t, off_bow.to_degrees(), dx.hypot(dy)
                             ));
                             self.guns[idx].t = g.fire_s;
                             self.end_burst(idx, cfg);
@@ -1946,25 +2175,13 @@ impl Controller {
     }
 
     fn has_los(&self, cam: [f32; 3], world_pt: [f32; 3]) -> bool {
-        // The Reaper's props have no collision, so test its legs separately (cheap, and done first)
         !self.sight_blocked_by_legs(cam, world_pt) && self.world_los(cam, world_pt)
     }
 
     /// Nothing in the game world stands between the camera and `world_pt`.
     fn world_los(&self, cam: [f32; 3], world_pt: [f32; 3]) -> bool {
-        let d = dist3(cam, world_pt);
-        if d < 4.0 {
-            return true;
-        }
-        // Pull probe slightly short of target so ground/surface hits at the target itself don't self-occlude
-        let frac = ((d - 4.0) / d).clamp(0.1, 0.99);
-        let end = [
-            lerp(cam[0], world_pt[0], frac),
-            lerp(cam[1], world_pt[1], frac),
-            lerp(cam[2], world_pt[2], frac),
-        ];
         // Own parts block too, except within 8 m x scale of the point (a projector's or eye's housing)
-        natives::sight_clear(self.host, cam, end, 8.0 * self.s)
+        short_of(cam, world_pt).is_none_or(|end| natives::sight_clear(self.host, cam, end, 8.0 * self.s))
     }
 
     /// Projects one jagged 3D lightning bolt from `a` to `b` with lateral 3D displacement `amp_m`
@@ -2088,7 +2305,9 @@ impl Controller {
         // Points behind the camera are dropped first: GET_SCREEN_COORD_FROM_WORLD_COORD can answer
         // for them with a mirrored position, which drew a stray line pointing away from the real beam
         // whenever the beam ran past the camera (seen 2026-12-22 with a camera in front of the Destroyer).
-        // 17 cheap screen samples; LOS probes only on on-screen samples (every 2nd, odd ones inferred).
+        // 33 samples of it, the on-screen ones tested against the Reapers and the far map, which costs
+        // little. Rays (dear) are only cast along what that leaves in view: its ends and every 4th
+        // sample, and to find where it changes between two that differ.
         let cam_fwd = natives::get_final_rendered_cam_rot(self.host).map(|rot| {
             let (pitch, yaw) = (rot[0], rot[2]);
             [-yaw.sin() * pitch.cos(), yaw.cos() * pitch.cos(), pitch.sin()]
@@ -2102,30 +2321,46 @@ impl Controller {
             }
             natives::world_to_screen(host, p)
         };
-        const N: usize = 17;
+        const N: usize = 33;
+        const RAY: usize = 4;
         let step = 1.0 / ((N - 1) as f32);
         let at = |t: f32| [lerp(proj[0], hit[0], t), lerp(proj[1], hit[1], t), lerp(proj[2], hit[2], t)];
         let mut scr: [Option<[f32; 2]>; N] = [None; N];
         for (k, v) in scr.iter_mut().enumerate() {
             *v = to_screen(at(k as f32 * step));
         }
+        let own = 8.0 * self.s;
+        let big = |p: [f32; 3]| short_of(cam, p).is_none_or(|end| natives::clear_of_big_things(host, cam, end, own));
+        let ray = |p: [f32; 3]| {
+            !self.sight_blocked_by_legs(cam, p) && short_of(cam, p).is_none_or(|end| natives::ray_clear(host, cam, end, own))
+        };
+        let open: [bool; N] = std::array::from_fn(|k| scr[k].is_some() && big(at(k as f32 * step)));
         let mut los = [false; N];
-        for k in (0..N).step_by(2) {
-            if scr[k].is_some() {
-                los[k] = self.has_los(cam, at(k as f32 * step));
+        let mut k = 0;
+        while k < N {
+            if !open[k] {
+                k += 1;
+                continue;
             }
-        }
-        for k in (1..N).step_by(2) {
-            if scr[k].is_some() {
-                los[k] = if scr[k - 1].is_some() && scr[k + 1].is_some() {
-                    los[k - 1] && los[k + 1]
-                } else {
-                    self.has_los(cam, at(k as f32 * step))
-                };
+            let end = (k..N).take_while(|&i| open[i]).last().unwrap_or(k);
+            los[k] = ray(at(k as f32 * step));
+            while k < end {
+                let next = (k + RAY).min(end);
+                los[next] = ray(at(next as f32 * step));
+                let (mut a, mut b) = (k, next);
+                while los[k] != los[next] && b - a > 1 {
+                    let mid = (a + b) / 2;
+                    if ray(at(mid as f32 * step)) == los[k] { a = mid } else { b = mid }
+                }
+                for i in k + 1..next {
+                    los[i] = if i <= a { los[k] } else { los[next] };
+                }
+                k = next;
             }
+            k += 1;
         }
-        // Every continuous visible run (on screen and unoccluded), longest first, up to 4: the beam
-        // can leave the projector, pass behind a leg and come out again.
+        // Every continuous visible run (on screen and unoccluded), longest first, up to `MAX_RUNS`: the beam
+        // can leave the projector, pass behind a leg and come out again, and then pass behind towers.
         let mut runs: Vec<(usize, usize)> = Vec::new();
         let mut k = 0usize;
         while k < N {
@@ -2139,14 +2374,23 @@ impl Controller {
             k += 1;
         }
         runs.sort_by(|x, y| (y.1 - y.0).cmp(&(x.1 - x.0)));
-        runs.truncate(4);
-        // (t at the run's end, t of the neighbour outside it, whether that neighbour is off-screen)
-        let mut spans: Vec<((f32, Option<(f32, bool)>), (f32, Option<(f32, bool)>))> = Vec::new();
+        runs.truncate(MAX_RUNS);
+        // What a run ends at
+        #[derive(Clone, Copy, PartialEq)]
+        enum End {
+            Screen,
+            Big,
+            Ray,
+        }
+        let ends_at = |k: usize| if scr[k].is_none() { End::Screen } else if !open[k] { End::Big } else { End::Ray };
+        // (t at the run's end, t of the neighbour outside it and what hides that)
+        type Edge = (f32, Option<(f32, End)>);
+        let mut spans: Vec<(Edge, Edge)> = Vec::new();
         for &(k0, k1) in &runs {
             let t0 = k0 as f32 * step;
             let t1 = k1 as f32 * step;
-            let n0 = if k0 > 0 { Some((t0 - step, scr[k0 - 1].is_none())) } else { None };
-            let n1 = if k1 + 1 < N { Some((t1 + step, scr[k1 + 1].is_none())) } else { None };
+            let n0 = if k0 > 0 { Some((t0 - step, ends_at(k0 - 1))) } else { None };
+            let n1 = if k1 + 1 < N { Some((t1 + step, ends_at(k1 + 1))) } else { None };
             spans.push(((t0, n0), (t1, n1)));
         }
         if spans.is_empty() {
@@ -2156,30 +2400,32 @@ impl Controller {
                 let far = [cam[0] + fwd[0] * 4000.0, cam[1] + fwd[1] * 4000.0, cam[2] + fwd[2] * 4000.0];
                 let (tc, _, _) = seg_seg_closest(proj, hit, cam, far);
                 if to_screen(at(tc)).is_some() && self.has_los(cam, at(tc)) {
-                    let n0 = if tc > 0.0 { Some(((tc - step).max(0.0), true)) } else { None };
-                    let n1 = if tc < 1.0 { Some(((tc + step).min(1.0), true)) } else { None };
+                    let n0 = if tc > 0.0 { Some(((tc - step).max(0.0), End::Screen)) } else { None };
+                    let n1 = if tc < 1.0 { Some(((tc + step).min(1.0), End::Screen)) } else { None };
                     spans.push(((tc, n0), (tc, n1)));
                 }
             }
         }
-        // Bisect each open end towards its outside neighbour: off-screen ends by the (cheap)
-        // screen test, occluded ends by 2 LOS probes.
-        let refine = |t_in: f32, n: Option<(f32, bool)>| -> (f32, bool) {
-            let Some((t_out, off)) = n else { return (t_in, false) };
+        // Bisect each open end towards its outside neighbour, by the test that hid that one
+        let refine = |(t_in, n): Edge| -> (f32, bool) {
+            let Some((t_out, end)) = n else { return (t_in, false) };
             let (mut lo, mut hi) = (t_in, t_out);
-            let steps = if off { 5 } else { 3 };
-            for _ in 0..steps {
+            for _ in 0..if end == End::Ray { 3 } else { 5 } {
                 let mid = (lo + hi) * 0.5;
-                let ok = to_screen(at(mid)).is_some()
-                    && (off || self.has_los(cam, at(mid)));
+                let p = at(mid);
+                let ok = to_screen(p).is_some()
+                    && match end {
+                        End::Screen => true,
+                        End::Big => big(p),
+                        End::Ray => ray(p),
+                    };
                 if ok { lo = mid; } else { hi = mid; }
             }
-            (lo, off)
+            (lo, end == End::Screen)
         };
         let mut segs: Vec<BeamSeg2D> = Vec::new();
-        for ((t0, n0), (t1, n1)) in spans {
-            let (t0, ext0) = refine(t0, n0);
-            let (t1, ext1) = refine(t1, n1);
+        for (e0, e1) in spans {
+            let ((t0, ext0), (t1, ext1)) = (refine(e0), refine(e1));
             let p0 = at(t0);
             let p1 = at(t1);
             let (Some(a_raw), Some(b_raw)) = (to_screen(p0), to_screen(p1)) else {
@@ -2223,7 +2469,7 @@ impl Controller {
             s.start_inv_d = first.inv_a;
             s.end_inv_d = first.inv_b;
             s.avg_dist_m = first.avg_dist_m;
-            for (i, seg) in segs.iter().skip(1).take(3).enumerate() {
+            for (i, seg) in segs.iter().skip(1).take(MAX_RUNS - 1).enumerate() {
                 s.extra[i] = *seg;
                 s.extra_count = i + 1;
             }
@@ -2328,8 +2574,8 @@ impl Controller {
         let cmds: Vec<Command> = self.pending_cmds.drain(..).collect();
         for cmd in cmds {
             match cmd {
-                Command::SpawnPatrol => self.start_spawn(ped_pos, ped_hdg, &cfg, false),
-                Command::SpawnStatic => self.start_spawn(ped_pos, ped_hdg, &cfg, true),
+                Command::SpawnPatrol => self.start_spawn(ped_pos, ped_hdg, &cfg, false, None),
+                Command::SpawnStatic => self.start_spawn(ped_pos, ped_hdg, &cfg, true, None),
                 Command::Despawn => self.despawn_now(),
                 Command::PlayHorn => {
                     let pos = if self.phase != Phase::Inactive {
@@ -2357,7 +2603,15 @@ impl Controller {
             return;
         }
 
-        let hull_ready = self.rig.ensure_spawned(self.host, ped_pos, dt, cfg.solid_body);
+        if self.leave_soon && self.phase == Phase::Patrol && self.lunge_t <= 0.0 && self.guns.iter().all(|g| g.state == GunState::Ready) {
+            self.take_off();
+            if Self::horns_quiet() {
+                let clip = self.hunt_clip();
+                self.sound_horn(clip, ped_pos, &cfg, "leaving");
+            }
+        }
+
+        let hull_ready = self.rig.ensure_spawned(self.host, ped_pos, dt, cfg.solid_body && !matches!(self.phase, Phase::TakeOff));
         self.clock_t += dt;
         self.idle_t += dt;
         self.phase_t += dt;
@@ -2397,13 +2651,20 @@ impl Controller {
                     self.phase_t = 0.0;
                     log::info(&format!(
                         "reaper: {} rig ready ({}/{} parts), entering {:?}",
-                        self.class.tag,
+                        self.tag,
                         self.rig.ready_count(),
                         self.rig.part_count(),
                         self.phase
                     ));
                 }
             }
+            Phase::TakeOff => match self.fly_off(dt) {
+                Some(p) => pose = p,
+                None => {
+                    self.despawn_now();
+                    return;
+                }
+            },
             Phase::StaticPreview => {
                 self.world_pos[2] = target_ground_z;
                 self.world_pitch_roll = [0.0, 0.0];
@@ -2442,7 +2703,7 @@ impl Controller {
                     natives::shake_gameplay_cam(self.host, 0.9);
                     log::info(&format!(
                         "reaper: {} glided in, hind feet down at {:.0} m/s -> LandedBrace",
-                        self.class.tag, self.glide_v
+                        self.tag, self.glide_v
                     ));
                 }
             }
@@ -2477,7 +2738,7 @@ impl Controller {
                     emit_audio(self.host, "stomp", self.world_pos, 260.0, 2200.0, cfg.audio_volume);
                     natives::shake_gameplay_cam(self.host, 1.6);
                     natives::force_lightning_flash(self.host);
-                    log::info(&format!("reaper: {} touchdown complete -> LandedBrace (BioWare SOV_Idle)", self.class.tag));
+                    log::info(&format!("reaper: {} touchdown complete -> LandedBrace (BioWare SOV_Idle)", self.tag));
                 }
             }
             Phase::LandedBrace => {
@@ -2490,7 +2751,7 @@ impl Controller {
                         emit_audio(self.host, "stomp", self.world_pos, 260.0, 2200.0, cfg.audio_volume);
                         natives::shake_gameplay_cam(self.host, 1.6);
                         natives::force_lightning_flash(self.host);
-                        log::info(&format!("reaper: {} front feet down", self.class.tag));
+                        log::info(&format!("reaper: {} front feet down", self.tag));
                     }
                 } else {
                     self.world_pos[2] = lerp(self.world_pos[2], target_ground_z + self.stomp_recoil, (dt * 3.5).min(1.0));
@@ -2503,7 +2764,7 @@ impl Controller {
                     self.phase_t = 0.0;
                     self.walk_blend = 0.0;
                     log::info("reaper: entering foot-pinned step-turning BioWare SOV_Walk patrol");
-                    storm_landed(self.host, self.class);
+                    storm_landed(self.host, 1 << self.index, self.tag);
                 }
             }
             Phase::Patrol => {
@@ -2524,48 +2785,17 @@ impl Controller {
                 self.walk_blend = lerp(self.walk_blend, walk_to, (dt * walk_rate).min(1.0));
 
                 // The planned walk paces itself by its feet (`gait.rs`)
-                let mut planned = 0.0;
-                if self.class.planned_steps {
-                    if self.gait.is_none() {
-                        self.start_gait(bank, &cfg);
-                    }
-                    if let Some(g) = &mut self.gait {
-                        planned = g.advance(bank, dt, speed_scale * self.walk_blend / bank.walk_duration_s(), halt).travel;
-                        self.walk_t = g.phase * bank.walk_duration_s();
-                    }
+                let mut step = 0.0;
+                if self.gait.is_none() {
+                    self.start_gait(bank, &cfg);
                 }
-                let prev_walk_t = self.walk_t;
-                if !self.class.planned_steps {
-                    self.walk_t += dt * speed_scale * self.walk_blend;
+                if let Some(g) = &mut self.gait {
+                    step = g.advance(dt, speed_scale * self.walk_blend / bank.walk_duration_s(), halt).travel;
+                    self.walk_t = g.phase * bank.walk_duration_s();
                 }
-                let (walk_pose, base_vel_mps) = bank.sample_walk(self.walk_t, self.s);
+                let walk_pose = bank.sample_walk(self.walk_t, self.s);
                 let idle_pose = (self.class.anims)().sample_idle(self.idle_t, self.s);
                 pose = anim::blend_pose(&idle_pose, &walk_pose, self.walk_blend);
-
-                if self.walk_blend > 0.5 && !self.class.planned_steps {
-                    if let Some(foot_local) = bank.check_stomp(prev_walk_t, self.walk_t, self.s, self.class.legs) {
-                        let foot_world = ReaperRig::reaper_local_to_world(
-                            self.world_pos,
-                            self.world_yaw,
-                            self.world_pitch_roll,
-                            foot_local,
-                        );
-                        self.stomp_recoil = -2.4;
-                        self.stomp_roll_kick = if foot_local[0] >= 0.0 { 0.022 } else { -0.022 };
-                        if self.stomp_audio_cd <= 0.0 {
-                            self.stomp_audio_cd = 1.5;
-                            emit_audio(self.host, "stomp", foot_world, 240.0, 1800.0, cfg.audio_volume * 0.95);
-                            let pdist = dist3(foot_world, ped_pos);
-                            if pdist < 520.0 * self.s {
-                                natives::shake_gameplay_cam(self.host, (1.0 - pdist / (520.0 * self.s)) * 1.10);
-                            }
-                        }
-                    }
-                }
-
-                // Sweeping district patrol heading + foot-pinned step-turning
-                let forward_speed = base_vel_mps * speed_scale * self.walk_blend;
-                let step = if self.class.planned_steps { planned } else { forward_speed * dt };
 
                 {
                     let _span = perf::span("hunt");
@@ -2576,7 +2806,7 @@ impl Controller {
                 let turn_fast = (step * self.class.turn_rate / (100.0 * self.s)).min(0.06 * self.class.turn_rate * dt);
                 // Firing straight ahead on the move, it walks at what it is shooting; at the ground, only
                 // if that would be left too far to one side
-                let aim_yaw = self.guns.iter().find(|g| self.class.planned_steps && g.state != GunState::Ready).and_then(|g| {
+                let aim_yaw = self.guns.iter().find(|g| self.class.bow_gun && g.state != GunState::Ready).and_then(|g| {
                     let (tx, ty) = (g.aim_center[0] - self.world_pos[0], g.aim_center[1] - self.world_pos[1]);
                     let yaw = (-tx).atan2(ty);
                     (g.target != [0, 0] || wrap_angle(yaw - self.world_yaw).abs() > MOVING_SHOT_SLACK_RAD).then_some(yaw)
@@ -2630,19 +2860,8 @@ impl Controller {
 
                 let fx = -self.world_yaw.sin();
                 let fy = self.world_yaw.cos();
-                if self.class.planned_steps {
-                    self.walk_at = [self.walk_at[0] + fx * step, self.walk_at[1] + fy * step];
-                    self.walk_planned(dt, bank, step, turned, halt, ped_pos, &cfg);
-                } else {
-                    self.world_pos[0] += fx * step;
-                    self.world_pos[1] += fy * step;
-                    self.world_pos[2] = lerp(
-                        self.world_pos[2],
-                        target_ground_z + self.stomp_recoil,
-                        (dt * 3.0).min(1.0),
-                    );
-                    self.world_pitch_roll = [0.0, self.stomp_roll_kick];
-                }
+                self.walk_at = [self.walk_at[0] + fx * step, self.walk_at[1] + fy * step];
+                self.walk_planned(dt, step, turned, halt, ped_pos, &cfg);
 
                 if self.class.spine_lights {
                     let spine_hi = ReaperRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, [0.0, -14.0 * self.s, 210.0 * self.s]);
@@ -2655,7 +2874,7 @@ impl Controller {
                 // Periodic horn while hunting (every 22-34 s)
                 if self.hunt_active {
                     self.horn_cooldown_t -= dt;
-                    if self.horn_cooldown_t <= 0.0 {
+                    if self.horn_cooldown_t <= 0.0 && Self::horns_quiet() {
                         self.horn_cooldown_t = 22.0 + 12.0 * self.next_rand();
                         let clip = self.hunt_clip();
                         self.sound_horn(clip, ped_pos, &cfg, "hunting");
@@ -2681,15 +2900,16 @@ impl Controller {
                 .iter()
                 .map(|&k| ReaperRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, tips_local[k]))
                 .collect();
-            self.buildings.report_collision(self.host, dt, self.class.tag, &feet);
+            self.buildings.report_collision(self.host, dt, self.tag, &feet);
         }
         // One foot at a time, each every `FOOT_PROBE_S`: all of them in one frame was a spike. (The
         // planned walk knows what its feet stand on.)
-        let walking = self.class.planned_steps && self.phase == Phase::Patrol;
+        let walking = self.phase == Phase::Patrol;
         let foot_gap = FOOT_PROBE_S / legs.len() as f32;
         self.ground_probe_t = (self.ground_probe_t + dt).min(FOOT_PROBE_S);
         let mut round_done = false;
-        while !walking && self.ground_probe_t >= foot_gap && !round_done {
+        let away = self.phase == Phase::TakeOff;
+        while !walking && !away && self.ground_probe_t >= foot_gap && !round_done {
             let _span = perf::span("feet");
             self.ground_probe_t -= foot_gap;
             let k = legs[self.next_foot];
@@ -2719,27 +2939,14 @@ impl Controller {
         }
         if round_done {
             let mean_gz = legs.iter().map(|&k| self.foot_ground_z[k]).sum::<f32>() / legs.len() as f32;
+            // No higher than its lowest foot can still reach down from
+            let low = legs.iter().map(|&k| self.foot_ground_z[k]).fold(f32::MAX, f32::min);
+            let mean_gz = mean_gz.min(low + REACH_DOWN_320 * self.s);
             // A gliding lander's feet are still far short of its touchdown spot, over whatever it flies
             // across, so the spot's own height (probed at spawn) holds until they are nearly there
             let gliding_far = self.phase == Phase::OrbitDescend && self.class.glide_landing && self.glide_d > 40.0 * self.s;
             if !gliding_far {
                 self.ground_z = lerp(self.ground_z, mean_gz, 0.35);
-            }
-            // How high its feet stand over its lowest one: on roofs when that is more than a storey
-            // (the game's street height can be the roof itself, so the feet are compared instead)
-            self.roof_log_t -= FOOT_PROBE_S;
-            let low = legs.iter().map(|&k| self.foot_ground_z[k]).fold(f32::MAX, f32::min);
-            let (mut on_roofs, mut highest) = (0, 0.0f32);
-            for &k in legs {
-                let up = self.foot_ground_z[k] - low;
-                if self.foot_pin_active[k] && up > 4.0 {
-                    on_roofs += 1;
-                    highest = highest.max(up);
-                }
-            }
-            if on_roofs > 0 && self.roof_log_t <= 0.0 && self.phase == Phase::Patrol {
-                self.roof_log_t = 6.0;
-                log::info(&format!("reaper: {} standing on roofs: {on_roofs} planted feet, up to {highest:.0} m above its lowest foot", self.class.tag));
             }
         }
 
@@ -2784,8 +2991,8 @@ impl Controller {
                 if gliding && !touched {
                     foot_dz[k] = foot_dz[k].max(0.0);
                 }
-                // Pinned in patrol, and while a gliding lander's touched-down feet take its momentum
-                let allow_pin = self.phase == Phase::Patrol || (gliding && touched);
+                // Pinned while a gliding lander's touched-down feet take its momentum
+                let allow_pin = gliding && touched;
 
                 let fw = ReaperRig::reaper_local_to_world(
                     self.world_pos,
@@ -2822,15 +3029,17 @@ impl Controller {
                     foot_pin_dxy[k] = [ldx * self.foot_pin_weight[k], ldy * self.foot_pin_weight[k]];
                 }
             }
-            // Room to lift a foot onto the highest roof it walks on (15 x scale at least, as before)
-            let max_lift = (self.class.step_on_320 - 3.0).max(15.0) * self.s;
+            // Room to lift a foot onto the highest roof it walks on (their legs fold this far: checked
+            // over the whole walk, 2026-12-24)
+            let max_lift = (self.class.step_on_320 + LIFT_SPARE_320) * self.s;
             let max_reach = self.class.ik_reach_320 * self.s;
             bank.apply_foot_3d_ik(&mut pose, foot_dz, foot_pin_dxy, ik_strength, self.s, max_lift, max_reach, legs);
         } else {
             self.foot_pin_active = [false; 5];
             self.foot_pin_weight = [0.0; 5];
         }
-        if self.class.planned_steps && self.phase == Phase::LandedBrace {
+        self.shown_pose = pose;
+        if self.phase == Phase::LandedBrace {
             // The planned walk sets off from here
             let tips = bank.foot_tips_local(&pose, self.s);
             self.shown_feet = tips.map(|p| ReaperRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, p));
@@ -2843,7 +3052,7 @@ impl Controller {
                 if let Some(st) = self.gait.as_mut().map(|g| g.take_stats()) {
                     log::info(&format!(
                         "reaper: {} feet: {} steps in the last 30 s ({} to another spot than straight ahead, {} up or down, {:.0} m at most), legs at most {:.0}% stretched, feet {:.2} m and claws {:.2} m off their spots, waited {:.1} s",
-                        self.class.tag, st.steps, st.picked, st.climbs, st.highest, st.stretch * 100.0, st.miss, st.claw_miss, st.waited
+                        self.tag, st.steps, st.picked, st.climbs, st.highest, st.stretch * 100.0, st.miss, st.claw_miss, st.waited
                     ));
                 }
             }
@@ -2855,6 +3064,8 @@ impl Controller {
         // glow) are kept hidden: the user disliked them, 2026-12-22. The overlay draws ME3's charge-up
         // (a pulsing red glow and electric crackle) in their place.
         let eyes_visible = false;
+        let view = natives::get_gameplay_cam_coord(self.host).unwrap_or(ped_pos);
+        let fov = natives::get_cam_fov(self.host).unwrap_or(0.9);
         let span = perf::span("place");
         self.rig.apply_anim_pose(
             self.host,
@@ -2865,18 +3076,24 @@ impl Controller {
             self.clock_t,
             eyes_visible,
             &self.proj_aim,
+            view,
+            fov,
         );
         drop(span);
         // With perf_log on, checks once that its parts are in place and solid
         if perf::enabled() && self.phase == Phase::Patrol && self.check_t < PART_CHECK_T {
             self.check_t += dt;
             if self.check_t >= PART_CHECK_T {
-                self.rig.check_parts(self.host, self.world_pos, self.world_yaw, self.world_pitch_roll, &pose, self.class.tag);
+                let _span = perf::span("check (only with perf_log)");
+                self.rig.check_parts(self.host, self.world_pos, self.world_yaw, self.world_pitch_roll, &pose, self.tag);
             }
         }
         let muzzles = self.rig.projector_world_positions(self.world_pos, self.world_yaw, self.world_pitch_roll, &pose, &self.proj_aim);
-        let can_fire = matches!(self.phase, Phase::Patrol | Phase::StaticPreview | Phase::LandedBrace);
+        let can_fire = matches!(self.phase, Phase::Patrol | Phase::StaticPreview | Phase::LandedBrace) && !self.leave_soon;
         self.update_leg_caps(&pose);
+        if let Some(i) = crate::model::CLASSES.iter().position(|c| std::ptr::eq(c, self.class)) {
+            crate::shape::place(self.shape_id, i, self.world_pos, self.world_yaw, self.world_pitch_roll, &pose);
+        }
         if cfg.buildings && self.phase == Phase::Patrol {
             let _span = perf::span("legs");
             self.smash_buildings(dt, ped_pos, &cfg);
@@ -2920,7 +3137,9 @@ impl Controller {
                 _ => {}
             }
         }
-        let hunt_label = if !self.hunt_active || self.phase != Phase::Patrol {
+        let hunt_label = if self.leave_soon {
+            "Leaving"
+        } else if !self.hunt_active || self.phase != Phase::Patrol {
             ""
         } else {
             match self.hunt_kind {
@@ -2937,6 +3156,7 @@ impl Controller {
 
         self.snapshot = HudSnapshot {
             label: self.class.label,
+            class: CLASSES.iter().position(|c| std::ptr::eq(c, self.class)).unwrap_or(0),
             phase: self.phase,
             ready_parts: self.rig.ready_count(),
             total_parts: self.rig.part_count(),
@@ -3026,20 +3246,249 @@ fn dist3(a: [f32; 3], b: [f32; 3]) -> f32 {
     (dx * dx + dy * dy + dz * dz).sqrt()
 }
 
+/// The invasions, and what they need to know between ticks.
+struct Director {
+    inv: Invasion,
+    /// Looked at twice a second.
+    look_t: f32,
+    scene: natives::Scene,
+    was_dead: bool,
+    /// The game couldn't say whether a mission runs (logged once).
+    told: bool,
+    /// What a frame of the Reapers costs the plugin, and how long the game's frames are (ms, eased).
+    cost_ms: f32,
+    frame_ms: f32,
+    banner: Option<Banner>,
+}
+
+/// The invasion's own line over the Reapers' banners.
+#[derive(Clone, Copy)]
+pub struct Banner {
+    pub text: &'static str,
+    /// Seconds until they leave, while they are here.
+    pub left_s: Option<f32>,
+}
+
+static DIRECTOR: Mutex<Option<Director>> = Mutex::new(None);
+
+/// The plugin may take this long a frame (ms) with one more Reaper out, and the game's frames be this long
+/// (ms), for an invasion to send another.
+const BUDGET_MS: f32 = 5.0;
+const SLOW_FRAME_MS: f32 = 40.0;
+/// Its first sign is a horn this far off (m).
+const WARNING_HORN_M: f32 = 2500.0;
+
+fn rules(cfg: &Config) -> Rules {
+    Rules {
+        on: cfg.invasions,
+        gap_s: [cfg.invasion_gap_min * 60.0, cfg.invasion_gap_max.max(cfg.invasion_gap_min) * 60.0],
+        length_s: cfg.invasion_length * 60.0,
+        most: cfg.invasion_most as usize,
+    }
+}
+
+/// Starts an invasion now, or ends the one there is.
+pub fn ask_invasion(start: bool) {
+    if let Some(d) = DIRECTOR.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        d.inv.ask(start);
+    }
+}
+
+/// How the invasions stand, for the menu.
+pub fn invasion_state(at: Option<(Stage, bool)>) -> String {
+    let Some((stage, can_tell)) = at else { return "waiting for the game".into() };
+    let min = |s: f32| (s / 60.0).ceil() as i32;
+    match stage {
+        Stage::Quiet { .. } if !can_tell => "VISE can't say whether a mission runs, so none will start".into(),
+        Stage::Quiet { left } if config::current().invasions => format!("next after about {} min of free roam", min(left)),
+        Stage::Quiet { .. } => "none will start by themselves".into(),
+        Stage::Warning { left } => format!("the first Reaper comes in {left:.0} s"),
+        Stage::Landing { .. } => "they are landing".into(),
+        Stage::Here { left } => format!("they leave in about {} min", min(left)),
+        Stage::Leaving { .. } => "they are leaving".into(),
+    }
+}
+
+/// Where a Reaper of an invasion comes down, near where it was asked to (round from the player's heading,
+/// rad, and off, m): of a dozen spots, the first with the fewest squares of the map too tall for it to stand
+/// on. `None` if they are all under too much water for it.
+fn landing_ground(host: HostPtr, class: &ReaperClass, ped: [f32; 3], hdg: f32, round: f32, off: f32) -> Option<[f32; 2]> {
+    let size = class.model.height_m;
+    let deepest = -0.06 * size;
+    let tall = class.tower_z_320 * class.scale();
+    let mut best: Option<(usize, [f32; 2])> = None;
+    for i in 0..12 {
+        // To either side by turns, and a little further off each time
+        let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let (r, d) = (round + side * ((i + 1) / 2) as f32 * 0.35, off * (1.0 + 0.04 * i as f32));
+        let (x, y) = (ped[0] - (hdg + r).sin() * d, ped[1] + (hdg + r).cos() * d);
+        let street = natives::surface(host, x, y, ped[2]).street;
+        if street < deepest {
+            continue;
+        }
+        let mut towers = 0;
+        for a in -3..=3 {
+            for b in -3..=3 {
+                let step = 0.12 * size;
+                let cell = natives::height_cell(host, x + a as f32 * step, y + b as f32 * step);
+                towers += cell.is_some_and(|c| c[0] > street + tall) as usize;
+            }
+        }
+        if best.is_none_or(|b| towers < b.0) {
+            best = Some((towers, [r, d]));
+            if towers == 0 {
+                break;
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// The invasions' share of a tick, after the Reapers have had theirs.
+fn direct(all: &mut Vec<Controller>, dt: f32) {
+    let Some(host) = all.first().map(|c| c.host) else { return };
+    let Some(ped) = natives::player_ped_id(host) else { return };
+    let cfg = config::current();
+    let rules = rules(&cfg);
+    let mut slot = DIRECTOR.lock().unwrap_or_else(|e| e.into_inner());
+    let d = slot.get_or_insert_with(|| {
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.subsec_nanos() ^ t.as_secs() as u32);
+        Director {
+            inv: Invasion::new(seed, &rules),
+            look_t: 0.0,
+            scene: natives::Scene::default(),
+            was_dead: false,
+            told: false,
+            cost_ms: 0.0,
+            frame_ms: 16.0,
+            banner: None,
+        }
+    });
+    d.frame_ms += (dt * 1000.0 - d.frame_ms) * 0.02;
+    let mut back = false;
+    d.look_t -= dt;
+    if d.look_t <= 0.0 {
+        d.look_t = 0.5;
+        d.scene = natives::scene(host, ped);
+        let dead = d.scene.dead == Some(true);
+        back = d.was_dead && !dead;
+        d.was_dead = dead;
+        if d.scene.mission.is_none() && !d.told {
+            d.told = true;
+            log::warn("invasion: VISE can't say whether a mission runs, so none will start (it needs VISE 0.6 or later)");
+        }
+    }
+    let sc = d.scene;
+    let on = |b: Option<bool>| b == Some(true);
+    let out: Vec<Out> = all
+        .iter()
+        .filter(|c| c.invader && c.phase != Phase::Inactive)
+        .map(|c| Out {
+            id: c.index,
+            class: CLASSES.iter().position(|k| std::ptr::eq(k, c.class)).unwrap_or(0),
+            dist_m: c.snapshot.dist_m,
+            leaving: c.leave_soon || c.phase == Phase::TakeOff,
+        })
+        .collect();
+    let seen = Seen {
+        dt,
+        free_roam: sc.mission.map(|m| !m && !on(sc.cutscene) && !on(sc.dead) && !on(sc.indoors) && on(sc.faded_in)),
+        mission: on(sc.mission) || on(sc.cutscene),
+        // (Back on their feet after dying: the picture was cut in between)
+        dark: on(sc.faded_out) || back,
+        out: &out,
+        harbinger_out: all.iter().any(|c| c.phase != Phase::Inactive && std::ptr::eq(c.class, &CLASSES[crate::model::HARBINGER])),
+    };
+    let there = all.iter().filter(|c| c.phase != Phase::Inactive).count();
+    let to_come: usize = all.iter().filter(|c| c.phase != Phase::Inactive).map(|c| c.rig.parts_to_come()).sum();
+    let (cost, frame) = (d.cost_ms, d.frame_ms);
+    let room = |class: usize| {
+        let each = cost / there.max(1) as f32;
+        let slots = crate::pools::free_slots().is_none_or(|n| n >= to_come + all[class].rig.part_count());
+        slots && there < rules.most && (there == 0 || cost + each <= BUDGET_MS && frame <= SLOW_FRAME_MS)
+    };
+    let was = d.inv.stage;
+    let orders = d.inv.tick(&seen, &rules, room);
+    let waits = |s: Stage| matches!(s, Stage::Landing { waited, .. } if waited > 0.0);
+    if waits(d.inv.stage) && !waits(was) {
+        log::info(&format!("invasion: no room for another yet: {there} out, {cost:.1} ms a frame, the game's frames {frame:.0} ms, {:?} slots free", crate::pools::free_slots()));
+    }
+    d.banner = match d.inv.stage {
+        Stage::Quiet { .. } => None,
+        Stage::Warning { .. } => Some(Banner { text: "REAPER SIGNALS DETECTED", left_s: None }),
+        Stage::Landing { .. } => Some(Banner { text: "REAPER INVASION", left_s: None }),
+        Stage::Here { left } => Some(Banner { text: "REAPER INVASION", left_s: Some(left) }),
+        Stage::Leaving { .. } => Some(Banner { text: "THE REAPERS ARE LEAVING", left_s: None }),
+    };
+    if orders.is_empty() {
+        return;
+    }
+    let Some(ped_pos) = natives::get_entity_coords(host, ped) else { return };
+    let hdg = natives::get_gameplay_cam_rot(host).map_or_else(|| natives::get_entity_heading(host, ped), |r| r[2]);
+    for o in orders {
+        match o {
+            Order::Warn => {
+                log::info(&format!("invasion: the first sign; {there} out already"));
+                if cfg.storm_weather {
+                    crate::weather::gather(host, WARNING_S);
+                    STORM_ON.store(true, Ordering::Relaxed);
+                    STORM_LANDING.fetch_or(INVASION_BIT, Ordering::Relaxed);
+                    emit_haze(host, &cfg, None);
+                }
+                let at = [ped_pos[0] - hdg.sin() * WARNING_HORN_M, ped_pos[1] + hdg.cos() * WARNING_HORN_M, ped_pos[2] + 800.0];
+                let s = CLASSES[crate::model::SOVEREIGN].scale();
+                emit_audio(host, "horn", at, HORN_NEAR_320 * s, HORN_FAR_320 * s, cfg.audio_volume * HORN_GAIN);
+                vise_abi::show_toast("ReaperVI", "Reaper signals detected. Something is coming.");
+            }
+            Order::Send { class, bearing, dist } => {
+                let Some(spot) = landing_ground(host, &CLASSES[class], ped_pos, hdg, bearing, dist) else {
+                    log::info(&format!("invasion: nowhere but deep water for {}, it doesn't come", CLASSES[class].tag));
+                    continue;
+                };
+                let free = all.iter().position(|c| c.index >= CLASS_COUNT && c.phase == Phase::Inactive && std::ptr::eq(c.class, &CLASSES[class]));
+                let i = free.unwrap_or_else(|| {
+                    all.push(new_controller(host, &CLASSES[class], all.len()));
+                    all.len() - 1
+                });
+                log::info(&format!(
+                    "invasion: {} comes down {:.0} deg round and {:.0} m off ({there} out, {cost:.1} ms a frame, the game's frames {frame:.0} ms)",
+                    all[i].tag, spot[0].to_degrees(), spot[1]
+                ));
+                all[i].others = others_of(all, i);
+                all[i].slots_spoken_for = to_come;
+                all[i].start_spawn(ped_pos, hdg, &cfg, false, Some(spot));
+            }
+            Order::AllSent => storm_landed(host, INVASION_BIT, "all sent, the last of them"),
+            Order::Leave { id, now } => all[id].leave(now),
+            Order::Remove { id } => {
+                all[id].others = others_of(all, id);
+                all[id].despawn_now();
+            }
+            Order::Over(why) => log::info(&format!("invasion: over, {why}; {:?}", d.inv.stage)),
+        }
+    }
+}
+
 pub unsafe extern "C" fn on_tick(_user: *mut std::ffi::c_void, dt_seconds: f64) {
     let Ok(mut guard) = slot().try_lock() else { return };
-    let frame = perf::enabled().then(std::time::Instant::now);
+    let began = std::time::Instant::now();
+    let frame = perf::begin_frame();
     crate::pools::tick();
     crate::maptypes::pump();
     // The steering probes are shared, so more Reapers out don't mean more probes a frame
     let walking = guard.iter().filter(|c| c.phase == Phase::Patrol).count().max(1);
     let to_come: Vec<usize> = guard.iter().map(|c| if c.phase == Phase::Inactive { 0 } else { c.rig.parts_to_come() }).collect();
     for i in 0..guard.len() {
-        guard[i].other = other_of(&guard, i);
+        guard[i].others = others_of(&guard, i);
         guard[i].slots_spoken_for = to_come.iter().sum::<usize>() - to_come[i];
         guard[i].probe_share = (buildings::PROBES_PER_TICK / walking).max(2);
         guard[i].tick(dt_seconds);
     }
+    if let Some(d) = DIRECTOR.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        d.cost_ms += (began.elapsed().as_secs_f32() * 1000.0 - d.cost_ms) * 0.02;
+    }
+    direct(&mut guard, (dt_seconds as f32).clamp(0.001, 0.1));
+    publish(&guard);
     if let Some(c) = guard.first() {
         crate::weather::tick(c.host, dt_seconds as f32);
         // Keep the cloud layer above the tallest Reaper out (0 when none is)
@@ -3072,14 +3521,15 @@ pub unsafe extern "C" fn on_key(
         | vise_abi::VISE_KEY_MOD_REPEAT;
     if (modifiers & blocked) != 0 { return; }
     let cfg = config::current();
-    let snaps = snapshots();
+    let snaps = shown().reapers;
+    let out = |class: usize| snaps.iter().any(|s| s.class == class);
     for (class, vk) in [
         (crate::model::SOVEREIGN, cfg.hotkey_vk),
         (crate::model::HARBINGER, cfg.hotkey_harbinger_vk),
         (crate::model::DESTROYER, cfg.hotkey_destroyer_vk),
     ] {
         if vk > 0 && vk_code == vk as u32 {
-            let cmd = if snaps[class].phase == Phase::Inactive { Command::SpawnPatrol } else { Command::Despawn };
+            let cmd = if out(class) { Command::Despawn } else { Command::SpawnPatrol };
             push_command(class, cmd);
         }
     }
@@ -3104,6 +3554,43 @@ mod tests {
         assert_eq!(at_the_surface([0.0, 0.0, 40.0], [100.0, 50.0, 3.0]), [100.0, 50.0, 3.0]);
     }
 
+    #[test]
+    fn lands_near_the_player_and_clear_of_the_others() {
+        let (big, des) = (6.25f32, 0.5f32);
+        let at = |off: f32, d: f32| [-off.sin() * d, off.cos() * d];
+        let gap = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+        let call = |s: f32, near: f32, run: f32, out: &[([f32; 2], f32)]| {
+            let others: Vec<_> = out.iter().map(|&(p, o)| (p, clearance(s, o))).collect();
+            let (off, d) = landing_spot([0.0; 2], 0.0, near, 300.0 * s, run, &others);
+            for (p, clear) in &others {
+                // Its spot, and the way in to it
+                for i in 0..=20 {
+                    assert!(gap(at(off, d + run * i as f32 / 20.0), *p) > clear - 2.0, "{off} {d} {out:?}");
+                }
+            }
+            (off, d)
+        };
+        let destroyer = |out: &[([f32; 2], f32)]| call(des, 150.0, GLIDE_DIST_320 * des, out);
+        assert_eq!(destroyer(&[]), (0.0, 150.0));
+        assert_eq!(call(big, 1100.0, 0.0, &[]), (0.0, 1100.0));
+        // The second of the big two, with the first where it lands (2,015 m, 1.4 rad round, as in 0.8.0)
+        let (off, d) = call(big, 1100.0, 0.0, &[([0.0, 1100.0], big)]);
+        assert!(off == 1.4 && (d - 2015.0).abs() < 5.0, "{off} {d}");
+        // A Destroyer lands by the player with a big one where that lands, and out from under one that has
+        // come to the player
+        assert_eq!(destroyer(&[([0.0, 1100.0], big)]).1, 150.0);
+        for walk in 0..12 {
+            for way in 0..12 {
+                let one = (at(way as f32 * 0.52, walk as f32 * 100.0), big);
+                let (_, d) = destroyer(&[one]);
+                assert!(d < 800.0, "{d:.0} m off with a big one at {one:?}");
+                // And with the other big one out as well
+                let far = destroyer(&[one, (at(way as f32 * 0.52 + 1.4, 2015.0), big)]).1;
+                assert!(far < 1000.0, "{far:.0} m off with two, one at {one:?}");
+            }
+        }
+    }
+
     /// How often a walking Destroyer's own legs are in the way of a shot, by where in the walk it is and
     /// how far off the bow it fires (its clip's legs; the planned feet stand within a few metres of them).
     #[test]
@@ -3116,7 +3603,7 @@ mod tests {
         for deg in [-14.0f32, -10.0, -5.0, 0.0, 5.0, 10.0, 14.0] {
             let mut row = String::new();
             for i in 0..24 {
-                let (pose, _) = bank.sample_walk(i as f32 / 24.0 * bank.walk_duration_s(), s);
+                let pose = bank.sample_walk(i as f32 / 24.0 * bank.walk_duration_s(), s);
                 let from = ReaperRig::muzzle_local(&gun, &pose, [0.0, 0.0, 0.0, 1.0]);
                 let hit = [50.0f32, 80.0, 150.0, 300.0].map(|d| {
                     let to = [from[0] - deg.to_radians().sin() * d, from[1] + deg.to_radians().cos() * d, 0.0];

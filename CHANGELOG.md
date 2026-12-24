@@ -7,6 +7,14 @@ Every version of ReaperVI, newest first. Only v0.8.0 was published as a [release
 These changes are in the source but not in a release yet, so `Cargo.toml` and the plugin's log still say 0.8.0. The v0.8.0 plugin doesn't work with models built from this source: to use it, build and install both with `setup_reaper.py`.
 
 ### Added
+- **Invasions.** Now and then, in free roam, the Reapers come by themselves (`src/invasion.rs`).
+  - A horn sounds far off and a storm gathers over 40 seconds. Then up to five Reapers come down round you, one after another, with several of one kind at once.
+  - They stay for about 6 minutes, then take off one by one. If you travel on, others come down near you in place of those left behind.
+  - Never in a mission: none starts until you have been in free roam for a minute, and one that is on ends when a mission or cutscene begins.
+  - How many come depends on your frame rate and on what the game has room for. On the test PC, five at once (Sovereign, Harbinger and three Destroyers) was the most.
+  - With several out, their horns take turns.
+  - **They are on by default,** 20 to 45 minutes of free roam apart. The VISE menu can start or end one, change the settings, or turn them off. `ReaperVI.ini` has the same settings (`invasions`, `invasion_gap_min`, `invasion_gap_max`, `invasion_length`, `invasion_most`).
+- **Reapers can take off.** At the end of an invasion each rises with its legs hanging, folds them, and flies out of sight. A Reaper that is leaving isn't solid, so it doesn't fling what it touches.
 - **The Destroyer has two kinds of shot.**
   - Its ordinary shot is now fired on the move. It used to stop for every shot.
   - After every two or three of those it takes a charged shot. It stops, plants its feet and charges for 6 s. Its body draws back, then lunges forward as it fires, as in Mass Effect 3. The beam is 2.2 times as thick and lasts 5 s, with bigger blasts and a wider sweep.
@@ -16,6 +24,7 @@ These changes are in the source but not in a release yet, so `Cargo.toml` and th
   - A foot that is down stays exactly where it landed until it lifts again, on turns too.
   - The body rises, dips and leans with what its feet stand on, and slows down when a leg is near full stretch.
   - Footstep sounds, camera shake and the body's dip now come from real landings.
+- **Sovereign and Harbinger plan their steps too.** They used to play Mass Effect 3's walk as it is, and their feet slid 4 to 18 m a step. Now one foot steps after another, each onto a spot it has picked, and none of them slides. The hull lowers itself in good time for legs near full stretch, and walks at an even pace.
 - **The Destroyer's feet grip.** The claws on each foot stand spread on the ground, close as the foot lifts, and open again just before it lands, as in Mass Effect 3. The dew claws and hydraulic pistons move too.
 - **Sovereign and Harbinger move more of their bodies.** The spire, shoulders, hips and upper claws were frozen to the hull. They now follow BioWare's animations.
 - **Room for several Reapers** (`src/pools.rs`). GTA VI keeps script-made objects in lists of a fixed size and crashes when one is full. With their new moving parts, all three Reapers together need more than the first list holds. The plugin asks for bigger lists in memory while the game starts, then puts the game's code back. No game files are changed.
@@ -26,13 +35,21 @@ These changes are in the source but not in a release yet, so `Cargo.toml` and th
   | `0x3EEA2DA9` | 500 | 4,000 |
   | `0x89F23F04` | 2,000 | 6,000 |
 
-- A Reaper is refused, with a message on screen, if the game has no room left for all of its parts. This hasn't been seen in game yet.
+- Each hotkey now sends away every Reaper of its class that is out.
+- A Reaper is refused, with a message on screen, if the game has no room left for all of its parts.
 - `ReaperVI.ini`: `attach_parts` (on) and `perf_log` (off, for testing). See the README.
 
 ### Fixed
 - **A freeze of about 0.3 s the first time a Reaper was called.** The models are now registered a few at a time.
 - **Slow frames while a Reaper was being built:** about 2 ms a frame, was about 15 ms.
-- **Feet standing in the air over open water.** They now go down to the seabed.
+- **Feet standing in the air** over open water, at the water's edge and beside tall buildings. Away from the player the game has no solid ground to test, and the mod took a building's roof for the street. It now tells the two apart, and feet go down to the seabed.
+- **Sovereign's and Harbinger's feet sinking into roofs over 94 m high.** They reach every roof they are meant to step on (up to 112 m).
+- **The Destroyer's claws coming up to 3 m off their spots** on steep or uneven ground, and a foot being pushed off its spot as the body passed low over it.
+- **The Destroyer landing up to 1.8 km away** when it was called with Sovereign or Harbinger standing near you.
+- **With three Reapers out, each one ignored one of the others** when it landed or steered clear.
+- **A beam's glow starting late, or missing, near a leg.** What hides it is now judged by the legs' real shapes, not by the boxes round them. The setup builds these from your ME3 files (`reaper_*_shape.bin`).
+- **A beam's glow showing over distant buildings** it passes behind.
+- **The beams' glow and the banners blinking out for single frames.** The overlay drew nothing whenever the plugin was busy at that moment: with three Reapers out, in 3 of 12 test pictures.
 - **Sovereign's and Harbinger's back thighs poking through their shins** when the knee bent far.
 - **The Destroyer's face and neck cables**, which were drawn inside out.
 - Planted feet no longer twitch slightly.
@@ -50,16 +67,13 @@ These changes are in the source but not in a release yet, so `Cargo.toml` and th
   | Harbinger | 124 | 141 | 75 | 92 |
   | Destroyer | 76 | 154 | 63 | 123 |
 
-- With all three walking, the plugin takes about 3 to 4.5 ms a frame (RTX 3080 test PC). It was 4 to 5 ms in v0.8.0, with far fewer moving parts.
+- Parts are only moved when it would show from where the camera is.
+- With all three walking and firing, the plugin takes about 3 ms a frame (RTX 3080 test PC). It was 4 to 5 ms in v0.8.0, with far fewer moving parts.
 
 ### Known issues
 - One crash seen on v0.8.0 with three Reapers out is not explained. It came from a different full list and hasn't come back.
-- Single slow frames of up to 31 ms with three Reapers out, cause not found yet.
-- A foot can still stand too high at the water's edge, where a building shares the same patch of map.
-- Sovereign's and Harbinger's feet sink into roofs higher than their legs can lift (about 94 m).
-- The pistons on Sovereign's centre front leg can hang loose when that leg swings back.
-- A beam's glow can start late when a leg is close to your line of sight.
-- The Destroyer can land up to 1.8 km away if it's called while a bigger Reaper stands near you.
+- Now and then the game holds the plugin up for 2 to 7 ms in a single frame.
+- Far from you, a foot at the very edge of a roof can stand on the street inside the building, because the game only gives rough heights there.
 
 ## v0.8.0 (2026-12-23)
 
