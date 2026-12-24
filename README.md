@@ -10,7 +10,8 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - They stay for about 6 minutes, then take off one by one. If you travel on, those left behind leave and others come down near you.
   - **Never in a mission.** One only starts after a minute of free roam, with you alive and outdoors. If a mission or a cutscene begins during one, the Reapers leave at once.
   - Another only joins while there is room: the plugin's time per frame, your frame rate and the game's own lists all count.
-  - By default 20 to 45 minutes of free roam lie between two. Start or end one, or turn them off, in the VISE menu.
+  - By default 20 to 45 minutes of free roam lie between two. Start or end one, or turn them off, in the pause menu (**VISE Plugins > ReaperVI**) or the VISE menu.
+- **Its own page in the pause menu,** under **VISE Plugins**. Call Reapers, start invasions and change the settings from there, with the keyboard, the mouse or a controller. See [Controls](#controls-and-configuration).
 - **Destroyer (`F1`): 160 m (its canon size), 120 body parts, 123 add-on models.**
   - ME3's destroyer without the cannon on its back, built from its own four meshes, textures and skeleton, with its own BioWare animations (`CB_Idle`, `CB_Walk`, `CB_Fire`, `CB_OpenMouthPose`).
   - **Gliding landing.** It doesn't drop straight down like the others. It picks a way in with few buildings in it, and comes in folded up for flight, nose down, on a long glide. It flares nose-up as it brakes, unfolds its legs (ME3's fold, staggered leg by leg) in the last few seconds, and sinks onto them. Its hind feet touch down first, like an airliner's main gear. Its nose then comes down onto its front feet with a stomp, a crouch and a flash, and it slides to a stop on its planted feet.
@@ -66,7 +67,7 @@ Each [release](https://github.com/lanadelslayo/ReaperVI/releases) has a zip with
 1. Close GTA VI. Extract the zip anywhere.
 2. Run `ReaperVI Setup.exe`. It finds Python, Mass Effect 3 LE, GTA VI and your launcher. Any launcher works: it looks for the folder that has VISE in it (`vise_core.dll`), and if there are several, picks the one you played with last. Use *Browse* for any folder it misses.
 3. Press **Install**. The window shows each step and the log. It takes about 7 minutes on the test PC, most of it in step 5.
-4. Start GTA VI with VISE. Press `F8` for Sovereign, `F3` for Harbinger or `F1` for the Destroyer.
+4. Start GTA VI with VISE. Press `F8` for Sovereign, `F3` for Harbinger or `F1` for the Destroyer. Or pause the game and open **VISE Plugins > ReaperVI**.
 
 *Uninstall* in the same window removes every ReaperVI file.
 
@@ -156,7 +157,15 @@ Other flags:
 
 ## Controls and configuration
 - **`F8`** spawns or despawns Sovereign, **`F3`** Harbinger and **`F1`** the Destroyer. During an invasion each key sends away every Reaper of its class. Change them with `hotkey_vk`, `hotkey_harbinger_vk` and `hotkey_destroyer_vk` in `plugins/ReaperVI.ini`.
-- **Pause menu > VISE Plugins > ReaperVI** (VISE v0.9.8 or newer): call a Reaper or send it away, make it fire or sound its horn, start or end an invasion, and change the main settings. Works with the keyboard, the mouse and a controller. The settings are kept in `ReaperVI.ini` when you leave the page.
+- **The VISE Plugins menu:** pause the game, open **VISE Plugins** and pick **ReaperVI** (VISE v0.9.8 or newer). It works with the keyboard, the mouse and a controller.
+
+  | Part of the page | What it has |
+  |---|---|
+  | Reapers | Sovereign, Harbinger and the Destroyer: call one, or send it away, make it fire or sound its horn. The Destroyer also has its charged shot. |
+  | Invasions | Start or end one, turn the random ones on or off, the shortest and longest gap between two, how long they last, and the most Reapers at once |
+  | Settings | Whether they fire, the time between shots, the storm, smashing and avoiding buildings, solid bodies, the status banner and the volume |
+
+  What you ask for happens when you close the menu, because the game is paused until then. The settings are kept in `ReaperVI.ini` when you leave the page.
 - **VISE menu** (Insert): start or end an invasion, turn the random ones on or off, and set how often they come, how long they last and how many Reapers there are at most. For each Reaper: spawn (patrol or static), despawn, fire a beam, sound the horn. The Destroyer also has a button for its charged shot.
 - **`plugins/ReaperVI.ini`** is created on first launch. Its keys:
 
