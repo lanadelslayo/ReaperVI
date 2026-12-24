@@ -54,6 +54,14 @@ pub struct Config {
     /// Parts that ride the same bone are attached to one of them, so far fewer are moved each frame.
     /// Read when it spawns.
     pub attach_parts: bool,
+    /// Invasions (`invasion.rs`) start by themselves in free roam, `invasion_gap_min` to
+    /// `invasion_gap_max` minutes of it apart. Each lasts `invasion_length` minutes from the last landing,
+    /// with at most `invasion_most` Reapers out at once (fewer if the game can't take that many).
+    pub invasions: bool,
+    pub invasion_gap_min: f32,
+    pub invasion_gap_max: f32,
+    pub invasion_length: f32,
+    pub invasion_most: f32,
     /// Logs where the plugin's time goes every 10 s (`perf.rs`). Read at start-up.
     pub perf_log: bool,
 }
@@ -87,6 +95,11 @@ impl Default for Config {
             solid_body: true,
             buildings: true,
             attach_parts: true,
+            invasions: true,
+            invasion_gap_min: 20.0,
+            invasion_gap_max: 45.0,
+            invasion_length: 6.0,
+            invasion_most: 5.0,
             perf_log: false,
         }
     }
@@ -153,6 +166,11 @@ pub fn load_or_create(dir: &Path) -> Config {
                 "solid_body" => cfg.solid_body = v.eq_ignore_ascii_case("true") || v == "1",
                 "buildings" => cfg.buildings = v.eq_ignore_ascii_case("true") || v == "1",
                 "attach_parts" => cfg.attach_parts = v.eq_ignore_ascii_case("true") || v == "1",
+                "invasions" => cfg.invasions = v.eq_ignore_ascii_case("true") || v == "1",
+                "invasion_gap_min" => if let Ok(n) = v.parse::<f32>() { cfg.invasion_gap_min = n.clamp(1.0, 600.0); },
+                "invasion_gap_max" => if let Ok(n) = v.parse::<f32>() { cfg.invasion_gap_max = n.clamp(1.0, 600.0); },
+                "invasion_length" => if let Ok(n) = v.parse::<f32>() { cfg.invasion_length = n.clamp(1.0, 60.0); },
+                "invasion_most" => if let Ok(n) = v.parse::<f32>() { cfg.invasion_most = n.clamp(1.0, 8.0); },
                 "perf_log" => cfg.perf_log = v.eq_ignore_ascii_case("true") || v == "1",
                 _ => {}
             }
@@ -200,6 +218,11 @@ beam_2d_glow = {}\n\
 solid_body = {}\n\
 buildings = {}\n\
 attach_parts = {}\n\
+invasions = {}\n\
+invasion_gap_min = {:.0}\n\
+invasion_gap_max = {:.0}\n\
+invasion_length = {:.0}\n\
+invasion_most = {:.0}\n\
 perf_log = {}\n",
         c.hotkey_vk,
         c.hotkey_harbinger_vk,
@@ -227,6 +250,11 @@ perf_log = {}\n",
         c.solid_body,
         c.buildings,
         c.attach_parts,
+        c.invasions,
+        c.invasion_gap_min,
+        c.invasion_gap_max,
+        c.invasion_length,
+        c.invasion_most,
         c.perf_log,
     );
     let _ = std::fs::write(path, content);

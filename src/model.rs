@@ -92,16 +92,16 @@ pub struct ReaperClass {
     pub anims: fn() -> &'static AnimBank,
     /// Legs it has: indices into its bank's leg chains (0 = front centre, FL, FR, BL, BR).
     pub legs: &'static [usize],
-    /// A foot this low (m at 320 m, above the Reaper's ground) counts as planted and is pinned.
+    /// Landing, a foot this low (m at 320 m, above the Reaper's ground) counts as planted and is pinned.
     pub planted_z_320: f32,
     /// How far (m at 320 m) a pinned foot may lag behind its animated spot before it is dragged.
     pub pin_slack_320: f32,
     /// How far (m at 320 m) the foot IK may hold a pinned foot away from its animated spot.
     pub ik_reach_320: f32,
-    /// It chooses where each foot goes and keeps it there (`gait.rs`, the Destroyer), instead of
-    /// playing its walk clip with the planted feet pinned. The four fields above then only serve its
-    /// landing.
-    pub planned_steps: bool,
+    /// How it walks, choosing where each foot goes (`gait.rs`).
+    pub gait: &'static crate::gait::Habit,
+    /// It fires over its bow as it walks (the Destroyer), so it walks at what it is shooting.
+    pub bow_gun: bool,
     /// Buildings up to this tall (m at 320 m) are walked on: feet plant on their roofs.
     pub step_on_320: f32,
     /// Buildings taller than this (m at 320 m) are walked round. Between the two, legs smash in.
@@ -168,7 +168,8 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         planted_z_320: 0.675,
         pin_slack_320: 14.0,
         ik_reach_320: 12.0,
-        planned_steps: false,
+        gait: &crate::gait::HEAVY,
+        bow_gun: false,
         step_on_320: 18.0,
         tower_z_320: 66.0,
         walk_rate: None,
@@ -209,7 +210,8 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         planted_z_320: 0.675,
         pin_slack_320: 14.0,
         ik_reach_320: 12.0,
-        planned_steps: false,
+        gait: &crate::gait::HEAVY,
+        bow_gun: false,
         step_on_320: 18.0,
         tower_z_320: 66.0,
         walk_rate: None,
@@ -248,7 +250,8 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         pin_slack_320: 26.0,
         // Holds a planted foot as far as its pin may lag (it was 12, so feet slid from 6 m on)
         ik_reach_320: 26.0,
-        planned_steps: true,
+        gait: &crate::gait::LIGHT,
+        bow_gun: true,
         // 35 m: its hips stand 27-35 m up on 23 + 51 m legs, so it can plant a foot on an
         // 11-storey roof; anything taller it walks round
         step_on_320: 70.0,

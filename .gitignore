@@ -13,6 +13,7 @@ ReaperVI.ini
 # Extracted / baked game assets (NEVER commit Mass Effect 3 or GTA VI files!)
 src/reaper_anims.bin
 src/reaper_des_anims.bin
+src/reaper_*_shape.bin
 *.zdr
 *.ztyp
 *.dgtex

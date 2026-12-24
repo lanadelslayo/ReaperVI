@@ -15,12 +15,46 @@ fn cstr(s: &str) -> CString {
 pub unsafe extern "C" fn on_ui(_user: *mut c_void) {
     let Some(b) = vise_abi::ui_bridge() else { return };
     let ctx = b.ctx;
-    let snaps = reaper::snapshots();
+    let shown = reaper::shown();
+    let snaps = shown.reapers;
     let mut cfg = config::current();
     let mut changed = false;
 
-    for (i, snap) in snaps.iter().enumerate() {
-        let c = &CLASSES[i];
+    // The invasions
+    if let Some(f) = b.text {
+        unsafe { f(ctx, cstr(&format!("INVASION  |  {}", reaper::invasion_state(shown.invasion))).as_ptr()) };
+    }
+    if let Some(btn) = b.button {
+        if unsafe { btn(ctx, cstr("Start Invasion").as_ptr()) } != 0 {
+            reaper::ask_invasion(true);
+        }
+        if let Some(sl) = b.same_line { unsafe { sl(ctx) }; }
+        if unsafe { btn(ctx, cstr("End Invasion").as_ptr()) } != 0 {
+            reaper::ask_invasion(false);
+        }
+    }
+    if let Some(cb) = b.checkbox {
+        let mut v = if cfg.invasions { 1 } else { 0 };
+        if unsafe { cb(ctx, cstr("Random Invasions In Free Roam").as_ptr(), &mut v) } != 0 {
+            cfg.invasions = v != 0; changed = true;
+        }
+    }
+    if let Some(sf) = b.slider_float {
+        for (name, v, lo, hi) in [
+            ("Shortest Gap (min)", &mut cfg.invasion_gap_min, 5.0, 120.0),
+            ("Longest Gap (min)", &mut cfg.invasion_gap_max, 5.0, 180.0),
+            ("Invasion Length (min)", &mut cfg.invasion_length, 2.0, 30.0),
+            ("Most Reapers At Once", &mut cfg.invasion_most, 1.0, 8.0),
+        ] {
+            changed |= unsafe { sf(ctx, cstr(name).as_ptr(), v, lo, hi) } != 0;
+        }
+    }
+    if let Some(f) = b.separator { unsafe { f(ctx) }; }
+
+    for (i, c) in CLASSES.iter().enumerate() {
+        // The nearest of its class that is out
+        let near = snaps.iter().filter(|s| s.class == i).min_by(|a, b| a.dist_m.total_cmp(&b.dist_m));
+        let snap = near.copied().unwrap_or_default();
         if let Some(f) = b.text {
             let mut line = format!("{} ({:.0} m)  |  {}", c.label, c.model.height_m, snap.phase.label());
             if snap.phase != Phase::Inactive {
@@ -28,6 +62,10 @@ pub unsafe extern "C" fn on_ui(_user: *mut c_void) {
                     "  |  Parts {}/{}  |  {:.0} m away, {:.0} m up",
                     snap.ready_parts, snap.total_parts, snap.dist_m, snap.altitude_m
                 );
+                let n = snaps.iter().filter(|s| s.class == i).count();
+                if n > 1 {
+                    line += &format!("  |  {n} out");
+                }
             }
             unsafe { f(ctx, cstr(&line).as_ptr()) };
         }
@@ -589,15 +627,44 @@ unsafe fn draw_visual_fx(d: &ViseDrawApiV1, fx: &VisualFxData) {
 pub unsafe extern "C" fn on_hud(_user: *mut c_void, draw: *const ViseDrawApiV1) {
     if draw.is_null() { return; }
     let d = unsafe { &*draw };
-    let show_hud = config::current().show_hud;
-    let mut y = 22.0f32;
-    for snap in reaper::snapshots().iter().filter(|s| s.phase != Phase::Inactive) {
-        // Glow underneath the banner
+    let shown = reaper::shown();
+    let mut snaps = shown.reapers;
+    // Glows underneath the banners
+    for snap in &snaps {
         unsafe { draw_visual_fx(d, &snap.fx) };
-        if show_hud {
-            y += unsafe { draw_banner(d, snap, y) } + 6.0;
-        }
     }
+    if !config::current().show_hud {
+        return;
+    }
+    let mut y = 22.0f32;
+    if let Some(b) = shown.banner {
+        let time = b.left_s.map(|s| s.max(0.0) as i32).map_or(String::new(), |s| format!("  |  {}:{:02}", s / 60, s % 60));
+        // (Of several, only the nearest get a banner of their own)
+        let more = snaps.len().saturating_sub(MOST_BANNERS);
+        let more = if more > 0 { format!("  |  {} OUT", snaps.len()) } else { String::new() };
+        y += unsafe { draw_heading(d, &format!("{}{more}{time}", b.text), y) } + 6.0;
+        snaps.sort_by(|a, b| a.dist_m.total_cmp(&b.dist_m));
+        snaps.truncate(MOST_BANNERS);
+    }
+    for snap in &snaps {
+        y += unsafe { draw_banner(d, snap, y) } + 6.0;
+    }
+}
+
+/// Banners shown under an invasion's own.
+const MOST_BANNERS: usize = 3;
+
+/// An invasion's own line at height `y`; returns its height.
+unsafe fn draw_heading(d: &ViseDrawApiV1, label: &str, y: f32) -> f32 {
+    let (w, h) = (380.0f32, 30.0f32);
+    let x = (d.viewport_width - w) * 0.5;
+    if let Some(rect) = d.draw_rect {
+        unsafe { rect(d.ctx, x, y, w, h, 0.42, 0.04, 0.05, 0.86, 4.0) };
+    }
+    if let Some(text) = d.draw_text {
+        unsafe { text(d.ctx, x + w * 0.5, y + 6.0, ViseStrView::from_str(label), 1.0, 1.0, 0.95, 0.95, 1.0, VISE_TEXT_ALIGN_CENTER) };
+    }
+    h
 }
 
 /// One Reaper's threat banner at height `y`; returns its height.

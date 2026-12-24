@@ -5,6 +5,12 @@ A **2 km Sovereign-class Reaper**, the **2 km Harbinger** and a **160 m Destroye
 This repository ships **code only**. Every model, texture and sound is rebuilt on your PC from your own copies of *Mass Effect 3 Legendary Edition* and *GTA VI* by the setup script.
 
 ## Features
+- **Invasions** (`src/invasion.rs`). Now and then, in free roam, the Reapers come by themselves.
+  - A horn sounds far off and a storm gathers over 40 seconds. Then one to five of them come down round you, one after another: Destroyers alone, or behind Sovereign, or behind Sovereign and Harbinger.
+  - They stay for about 6 minutes, then take off one by one. If you travel on, those left behind leave and others come down near you.
+  - **Never in a mission.** One only starts after a minute of free roam, with you alive and outdoors. If a mission or a cutscene begins during one, the Reapers leave at once.
+  - Another only joins while there is room: the plugin's time per frame, your frame rate and the game's own lists all count.
+  - By default 20 to 45 minutes of free roam lie between two. Start or end one, or turn them off, in the VISE menu.
 - **Destroyer (`F1`): 160 m (its canon size), 120 body parts, 123 add-on models.**
   - ME3's destroyer without the cannon on its back, built from its own four meshes, textures and skeleton, with its own BioWare animations (`CB_Idle`, `CB_Walk`, `CB_Fire`, `CB_OpenMouthPose`).
   - **Gliding landing.** It doesn't drop straight down like the others. It comes in folded up for flight, nose down, on a long shallow glide. It flares nose-up as it brakes, and unfolds its legs (ME3's fold, staggered leg by leg) in the last few seconds. Its hind feet touch down first, like an airliner's main gear. Its nose then comes down onto its front feet with a stomp, a crouch and a flash, and it slides to a stop on its planted feet.
@@ -25,7 +31,7 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - Sizes are set at build time (`--height`, `--harbinger-height`, `--destroyer-height`). `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs` are generated to match.
   - They are built at canon size by default (ME3's own meshes are 2 km tall). At that size Sovereign splits into 83 body pieces and Harbinger into 90 (cut so no piece reaches past the game's streaming limit), all shown at once, and is drawn and textured from up to 10 km away. Smaller builds still work, e.g. `--height 640 --harbinger-height 960`.
 - **Real ME3 textures.** Sovereign's 2K diffuse and 1K normal maps stream at runtime through `vise-textures.asi` (`.dgtex`), with no `.rpf` repacking.
-- **Terrain IK and foot pinning.** Each leg uses a two-bone IK that fits its foot to slopes, and planted feet stay pinned while the others step.
+- **Planned steps.** All three choose where each foot goes (`src/gait.rs`) and step there with a two-bone IK. Sovereign and Harbinger lift one foot at a time, the Destroyer two. A foot that is down stays exactly where it landed until it lifts again.
 - **Sovereign's twin beams.**
   - They fire from the round ports on the two underside projector arms (each beside the barrel with the lit holes, pointing forward and down along it). The left one covers from 2° across the bow to 26° out; the right one from 4° across to 24° out, fitted to where its own legs leave it a clear shot.
   - The beams are **self-lit 3D rods**, on a stock GTA VI emissive shader, so they stay red in any weather or time of day. A soft 2D glow is drawn around them.
@@ -37,7 +43,7 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - Its range scales with the Reaper, so you hear it across the map. Footstep stomps, servo whine and beam charge/sweep sounds play too, all positioned in 3D through VISE's XAudio2 audio (`scripts/reaper_vi_audio.luau`).
 - **Solid bodies.** Every body part, hull to feet, carries 16 collision boxes fitted to its mesh, so vehicles, aircraft and people can hit it. The Reapers themselves move by script: nothing can push them over.
 - **Several at once.** Each part of a Reaper takes a slot in a few of the game's fixed-size lists, and GTA VI stops when one is full. ReaperVI asks for bigger lists in memory while the game starts (`src/pools.rs`), and doesn't send a Reaper there is no room for.
-- **Buildings.** It scans ahead for buildings too tall to walk on and walks round them, choosing the clear heading nearest its goal. If it is boxed in, it slows down while it turns out. Its feet plant on lower roofs: up to 36 m for Sovereign, 54 m for Harbinger and 35 m (about 11 storeys) for the Destroyer, whose hips stand only 27–35 m up. A swinging foot rises before it reaches the wall. Legs that still go into a building set off a blast, a crash and camera shake.
+- **Buildings.** It scans ahead for buildings too tall to walk on and walks round them, choosing the clear heading nearest its goal. If it is boxed in, it slows down while it turns out. Its feet plant on lower roofs: up to 112 m for Sovereign and Harbinger, and 35 m (about 11 storeys) for the Destroyer, whose hips stand only 27–35 m up. A swinging foot rises before it reaches the wall. Legs that still go into a building set off a blast, a crash and camera shake.
 - **Storm weather and lightning** as it arrives (optional).
   - While the storm is in, its rain fog and far haze are held down, so you can see the Reaper from a long way off.
   - Once every Reaper has landed, the storm clears over two minutes. It blends back into the weather the game had before, and the game's own weather then carries on from there.
@@ -62,7 +68,7 @@ Each [release](https://github.com/lanadelslayo/ReaperVI/releases) has a zip with
 
 *Uninstall* in the same window removes every ReaperVI file.
 
-The prebuilt plugin contains code only. Everything that comes from Mass Effect 3 (models, textures, animations, sounds) is built on your PC from your own copy. That includes the two animation banks the plugin reads from `plugins/ReaperVI_assets/` at load time. The prebuilt plugin is compiled for the canon sizes. To use custom sizes, pick *Custom sizes* in the app, which rebuilds the plugin with Rust.
+The prebuilt plugin contains code only. Everything that comes from Mass Effect 3 (models, textures, animations, sounds) is built on your PC from your own copy. That includes the two animation banks and three shape files the plugin reads from `plugins/ReaperVI_assets/` at load time. The prebuilt plugin is compiled for the canon sizes. To use custom sizes, pick *Custom sizes* in the app, which rebuilds the plugin with Rust.
 
 The app is built from [`app/ReaperVISetup.cs`](app/ReaperVISetup.cs) by [`app/build_app.cmd`](app/build_app.cmd). That script uses the C# compiler that ships with Windows' .NET Framework 4.x, so nothing else needs installing.
 
@@ -84,9 +90,9 @@ It does the whole job, start to finish:
 5. Converts everything:
    - 300 `.zdr` + 300 `.ztyp` props (Sovereign 85, Harbinger 92, Destroyer 123)
    - 16 `.dgtex` textures
-   - `src/reaper_anims.bin`, `src/reaper_des_anims.bin`, `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs`
+   - `src/reaper_anims.bin`, `src/reaper_des_anims.bin`, `src/reaper_sov_shape.bin`, `src/reaper_har_shape.bin`, `src/reaper_des_shape.bin`, `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs`
 6. Compiles `ReaperVI.asi`. If a prebuilt `ReaperVI.asi` sits beside the script (a release) and the sizes are the defaults, it uses that instead and needs no Rust.
-7. Installs into `vodka-win64`, including the animation banks in `plugins/ReaperVI_assets/`. Sets up the `vise-textures` pool junction and checks the result.
+7. Installs into `vodka-win64`, including the animation banks and shape files in `plugins/ReaperVI_assets/`. Sets up the `vise-textures` pool junction and checks the result.
 
 Pass the paths yourself if they aren't detected. Add `--dry-run` to preview without changing anything:
 
@@ -133,25 +139,29 @@ Other flags:
    ```
    Run it again with `--class harbinger --psk <HarbingerA_MDL.psk> --height 2000` and the same output folders, then with `--class destroyer --height 160 --destroyer-dir <umodel output folder>` (it reads `BioD_Gth002_999Reaper\SkeletalMesh3\RPR_BOS_*_NKDa_MDL.psk`, `...\Texture2D\RPR_BOS_*` and `BioD_Kro002_875Reaper\AnimSet\BioAnimSetData_5.psa` there).
 
-   This step also writes `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs`, which the plugin compiles against (rebuild the plugin after it). It also writes `src/reaper_anims.bin` and `src/reaper_des_anims.bin`, the animation banks the plugin reads at load time.
+   This step also writes `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs`, which the plugin compiles against (rebuild the plugin after it). It also writes `src/reaper_anims.bin` and `src/reaper_des_anims.bin`, the animation banks the plugin reads at load time, and `src/reaper_sov_shape.bin`, `src/reaper_har_shape.bin` and `src/reaper_des_shape.bin`, the shapes it uses to tell when a leg hides a beam's glow.
 5. **Build `ReaperVI.asi`** (use a Visual Studio x64 Developer Prompt if linking fails):
    ```powershell
    cargo build --release --offline
    ```
 6. **Install into `vodka-win64`:**
    - `target/release/reaper_vi.dll` goes to `plugins/ReaperVI.asi`.
-   - The `.zdr`/`.ztyp` files go to `plugins/ReaperVI_assets/`, and so do `src/reaper_anims.bin` and `src/reaper_des_anims.bin`.
+   - The `.zdr`/`.ztyp` files go to `plugins/ReaperVI_assets/`, and so do `src/reaper_anims.bin`, `src/reaper_des_anims.bin` and the three `src/reaper_*_shape.bin` files (without those, beam glows near a leg can start late).
    - The `.dgtex` files go to `mods/textures/reaper_vi/`.
    - `scripts/reaper_vi_audio.luau` goes to `scripts/`, and the 22 `.wav` clips to `scripts/reaper_vi_audio/`.
 
 ## Controls and configuration
-- **`F8`** spawns or despawns Sovereign, **`F3`** Harbinger and **`F1`** the Destroyer. Change them with `hotkey_vk`, `hotkey_harbinger_vk` and `hotkey_destroyer_vk` in `plugins/ReaperVI.ini`.
-- **VISE menu**, for each Reaper: spawn (patrol or static), despawn, fire a beam, sound the horn. The Destroyer also has a button for its charged shot.
+- **`F8`** spawns or despawns Sovereign, **`F3`** Harbinger and **`F1`** the Destroyer. During an invasion each key sends away every Reaper of its class. Change them with `hotkey_vk`, `hotkey_harbinger_vk` and `hotkey_destroyer_vk` in `plugins/ReaperVI.ini`.
+- **VISE menu**: start or end an invasion, turn the random ones on or off, and set how often they come, how long they last and how many Reapers there are at most. For each Reaper: spawn (patrol or static), despawn, fire a beam, sound the horn. The Destroyer also has a button for its charged shot.
 - **`plugins/ReaperVI.ini`** is created on first launch. Its keys:
 
 | Key | What it sets |
 |---|---|
 | `hotkey_vk`, `hotkey_harbinger_vk`, `hotkey_destroyer_vk` | Spawn/despawn keys for Sovereign, Harbinger and the Destroyer |
+| `invasions` | Invasions start by themselves in free roam (on) |
+| `invasion_gap_min`, `invasion_gap_max` | Minutes of free roam between two (20 to 45) |
+| `invasion_length` | Minutes from the last landing until they leave (6) |
+| `invasion_most` | The most Reapers out at once in one, your own included (5, up to 8) |
 | `patrol_radius_m`, `patrol_speed_mps`, `follow_player_district` | Where and how fast it roams |
 | `beam_enabled`, `beam_interval_s`, `target_player` | Firing |
 | `beam_3d`, `beam_2d_glow` | Self-lit rods, and the glow drawn around them |
@@ -175,7 +185,7 @@ Logs go to `plugins/ReaperVI.log` and `vise.log`. What changed in each version i
 python setup_reaper.py --uninstall
 ```
 It removes:
-- `plugins/ReaperVI.asi`, `ReaperVI.ini`, `ReaperVI.log` and `ReaperVI_assets/` (props and animation banks)
+- `plugins/ReaperVI.asi`, `ReaperVI.ini`, `ReaperVI.log` and `ReaperVI_assets/` (props, animation banks and shapes)
 - `mods/textures/reaper_vi/`
 - `scripts/reaper_vi_audio.luau` and `scripts/reaper_vi_audio/`
 

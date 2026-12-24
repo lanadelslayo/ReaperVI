@@ -48,11 +48,13 @@ struct PartSlot {
     shown: Option<bool>,
     /// The part it is attached to, which carries it along.
     attached: Option<Entity>,
+    /// Where it was last put, and how it was turned.
+    placed: Option<([f32; 3], [f32; 4])>,
 }
 
 impl Default for PartSlot {
     fn default() -> Self {
-        Self { state: SlotState::Empty, handle: [0, 0], task_idx: None, timer: 0.0, retries: 0, shown: None, attached: None }
+        Self { state: SlotState::Empty, handle: [0, 0], task_idx: None, timer: 0.0, retries: 0, shown: None, attached: None, placed: None }
     }
 }
 
@@ -77,6 +79,25 @@ pub struct ReaperRig {
     attach: bool,
     /// Whether body parts were spawned solid.
     solid: bool,
+    /// For each part others are attached to, how far the outermost point of them all is from it (m).
+    reach: Vec<f32>,
+}
+
+/// A part is left where it is until it would move this share of the view's height: a third of a pixel at
+/// 1080 lines. Moving one costs the game about 20 us, and far off most move less than that a frame.
+const UNSEEN_MOVE: f32 = 0.0003;
+
+/// Whether anything within `reach` (m) of a part put at `was` would be seen to move, from `cam`, if the
+/// part went to `now`: by its shift, and by its turn (each is a call of its own). `per_m`: the smallest
+/// move that shows, per metre of distance.
+fn seen_to_move(was: ([f32; 3], [f32; 4]), now: ([f32; 3], [f32; 4]), reach: f32, cam: [f32; 3], per_m: f32) -> [bool; 2] {
+    let len = |v: [f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let gap = |a: [f32; 3], b: [f32; 3]| len([a[0] - b[0], a[1] - b[1], a[2] - b[2]]);
+    // A small turn is twice the distance between its quaternions (q and -q are the same turn)
+    let apart = |s: f32| (0..4).map(|k| (was.1[k] - s * now.1[k]).powi(2)).sum::<f32>().sqrt();
+    let turn = 2.0 * apart(1.0).min(apart(-1.0));
+    let least = per_m * (gap(now.0, cam) - reach).max(0.0);
+    [gap(was.0, now.0) > least, turn * reach > least]
 }
 
 impl ReaperRig {
@@ -97,6 +118,8 @@ impl ReaperRig {
             anchor: anchors(model),
             attach: false,
             solid: false,
+            // (With no shapes to measure: further than any part reaches)
+            reach: crate::shape::reaches(model, &anchors(model)).unwrap_or_else(|| vec![model.height_m * 0.25; model.body_parts.len()]),
         }
     }
 
@@ -304,6 +327,22 @@ impl ReaperRig {
         self.attach = true;
     }
 
+    /// Nothing hits its parts any more. For a Reaper taking off: at hundreds of metres a second, solid
+    /// legs fling what they touch so hard that the game stretches people and cars across the sky.
+    pub fn let_go(&mut self, host: HostPtr) {
+        if !self.solid {
+            return;
+        }
+        self.solid = false;
+        for (i, bp) in self.model.body_parts.iter().enumerate() {
+            if self.slots[i].state == SlotState::Ready && !is_glow(bp.name) {
+                natives::disable_entity_collision(host, self.slots[i].handle);
+                // Attached ones took their collision with them, so they are attached again without it
+                self.slots[i].attached = None;
+            }
+        }
+    }
+
     /// Attaches the parts that aren't yet (or whose carrier was replaced). Both must be spawned.
     fn update_attachments(&mut self, host: HostPtr) {
         for (i, bp) in self.model.body_parts.iter().enumerate() {
@@ -320,6 +359,8 @@ impl ReaperRig {
             let offset = [bp.origin[0] - from[0], bp.origin[1] - from[1], bp.origin[2] - from[2]];
             natives::attach_entity(host, self.slots[i].handle, to, offset, self.solid && !is_glow(bp.name));
             self.slots[i].attached = Some(to);
+            // Its carrier has to be put in place again to bring it along
+            self.slots[a].placed = None;
         }
     }
 
@@ -427,17 +468,21 @@ impl ReaperRig {
         clock_t: f32,
         eyes_visible: bool,
         aim: &Aim,
+        cam: [f32; 3],
+        fov: f32,
     ) {
         if self.attach {
             self.update_attachments(host);
         }
         let world_q = anim::quat_from_zxy(world_pitch_roll[0], world_pitch_roll[1], world_yaw);
 
-        let place = |slot_i: usize, local_pos: [f32; 3], local_quat: [f32; 4]| {
-            if self.slots[slot_i].state != SlotState::Ready {
-                return;
+        let reach = &self.reach;
+        // Puts a part where its bone is; false if it was left where it is
+        let place = |slot: &mut PartSlot, i: usize, local_pos: [f32; 3], local_quat: [f32; 4]| -> bool {
+            if slot.state != SlotState::Ready {
+                return false;
             }
-            let h = self.slots[slot_i].handle;
+            let h = slot.handle;
             let p_rot = anim::quat_rot(world_q, local_pos);
             let p_world = [
                 ground_origin[0] + p_rot[0],
@@ -445,17 +490,28 @@ impl ReaperRig {
                 ground_origin[2] + p_rot[2],
             ];
             let q_world = anim::quat_mul(world_q, local_quat);
-            let rot_rad = anim::quat_to_rage_zxy_rad(q_world);
-            natives::set_entity_coords_no_offset(host, h, p_world);
-            natives::set_entity_rotation_rad(host, h, rot_rad);
+            let now = (p_world, q_world);
+            let [shifts, turns] = slot.placed.map_or([true; 2], |was| seen_to_move(was, now, reach[i], cam, UNSEEN_MOVE * fov));
+            let put = slot.placed.get_or_insert(now);
+            if shifts {
+                put.0 = p_world;
+                natives::set_entity_coords_no_offset(host, h, p_world);
+            }
+            if turns {
+                put.1 = q_world;
+                natives::set_entity_rotation_rad(host, h, anim::quat_to_rage_zxy_rad(q_world));
+            }
+            shifts || turns
         };
 
         // Every body part rides one pose bone, its model origin offset in that bone's frame
         let mut carries = vec![false; self.model.body_parts.len()];
+        let mut moved = vec![false; self.model.body_parts.len()];
         for (i, bp) in self.model.body_parts.iter().enumerate() {
             let a = self.anchor[i];
             if self.slots[i].attached.is_some_and(|to| self.slots[a].state == SlotState::Ready && self.slots[a].handle == to) {
                 carries[a] = true;
+                self.slots[i].placed = None;
                 continue;
             }
             let bone = pose[bp.pose_idx];
@@ -465,11 +521,11 @@ impl ReaperRig {
                 Some(k) => anim::quat_mul(aim[k], bone.quat),
                 None => bone.quat,
             };
-            place(i, [bone.pos[0] + off[0], bone.pos[1] + off[1], bone.pos[2] + off[2]], quat);
+            moved[i] = place(&mut self.slots[i], i, [bone.pos[0] + off[0], bone.pos[1] + off[1], bone.pos[2] + off[2]], quat);
         }
 
         // The attached parts follow now, not when the game next gets to them
-        for (i, _) in carries.iter().enumerate().filter(|c| *c.1) {
+        for (i, _) in carries.iter().enumerate().filter(|&(i, c)| *c && moved[i]) {
             natives::process_attachments(host, self.slots[i].handle);
         }
 
@@ -634,4 +690,29 @@ pub fn face_camera_roll(pitch: f32, yaw: f32, pos: [f32; 3], cam: [f32; 3]) -> f
     let z2 = -sp * y1 + cp * z1;
     // Ry(roll) * (1, 0, 0) = (cos roll, 0, -sin roll) must point along (x1, z2)
     (-z2).atan2(x1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parts_are_moved_before_it_shows() {
+        let still = ([1000.0, 0.0, 50.0], [0.0, 0.0, 0.0, 1.0]);
+        let turned = |a: f32| [0.0, 0.0, (a / 2.0).sin(), (a / 2.0).cos()];
+        let per_m = UNSEEN_MOVE * 0.87; // 50 degrees
+        let cam = [0.0, 0.0, 2.0];
+        let shows = |now, reach| seen_to_move(still, now, reach, cam, per_m);
+        assert_eq!(shows(still, 100.0), [false, false]);
+        // 0.26 mm for each metre away: 0.23 m at 900 m
+        assert_eq!(shows(([1000.2, 0.0, 50.0], still.1), 100.0), [false, false]);
+        assert_eq!(shows(([1000.3, 0.0, 50.0], still.1), 100.0), [true, false]);
+        // Turning moves its far end: 0.002 rad at 100 m is 0.2 m
+        assert_eq!(shows((still.0, turned(0.002)), 100.0), [false, false]);
+        assert_eq!(shows((still.0, turned(0.003)), 100.0), [false, true]);
+        // The same turn the other way round is no move at all
+        assert_eq!(shows((still.0, turned(0.0).map(|c| -c)), 100.0), [false, false]);
+        // Close by, every move shows
+        assert_eq!(seen_to_move(([90.0, 0.0, 0.0], still.1), ([90.001, 0.0, 0.0], still.1), 100.0, cam, per_m), [true, false]);
+    }
 }

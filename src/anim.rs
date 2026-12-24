@@ -94,6 +94,9 @@ impl PartTransform {
 
 pub type Pose = [PartTransform; POSE_SLOTS];
 
+/// No pose at all: every part at the origin.
+pub const REST: Pose = [PartTransform { pos: [0.0; 3], quat: [0.0, 0.0, 0.0, 1.0] }; POSE_SLOTS];
+
 /// A move of the whole body: `by` metres, and turned about the point `about`.
 #[derive(Clone, Copy, Debug)]
 pub struct BodyMove {
@@ -145,13 +148,6 @@ impl FootRig {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct StompEvent {
-    pub time_s: f32,
-    pub part_idx: u32,
-    pub foot_local: [f32; 3],
-}
-
 /// One skeleton's baked animations. The samplers take the Reaper's own scale `s` and enlarge or
 /// shrink the bank from the scale it was baked at.
 pub struct AnimBank {
@@ -165,7 +161,6 @@ pub struct AnimBank {
     idle: Vec<Pose>,
     walk_vel: Vec<f32>,
     walk: Vec<Pose>,
-    stomps: Vec<StompEvent>,
     fire: Vec<Pose>,
     /// Open-face-plates clip, closed to open (Destroyer; empty otherwise).
     open: Vec<Pose>,
@@ -286,13 +281,8 @@ fn parse(b: &[u8], scale: f32) -> AnimBank {
         walk_vel.push(read_f32(b, &mut o));
         walk.push(read_pose(b, &mut o, n));
     }
-    let mut stomps = Vec::with_capacity(stomp_n);
-    for _ in 0..stomp_n {
-        let time_s = read_f32(b, &mut o);
-        let part_idx = read_u32(b, &mut o);
-        let foot_local = [read_f32(b, &mut o), read_f32(b, &mut o), read_f32(b, &mut o)];
-        stomps.push(StompEvent { time_s, part_idx, foot_local });
-    }
+    // The clip's foot-plants (time, part, x, y, z): `gait.rs` lands the feet itself
+    o += stomp_n * 20;
     let fire: Vec<Pose> = (0..fire_n).map(|_| read_pose(b, &mut o, n)).collect();
     let open: Vec<Pose> = (0..open_n).map(|_| read_pose(b, &mut o, n)).collect();
     let unfold: Vec<Pose> = (0..unfold_n).map(|_| read_pose(b, &mut o, n)).collect();
@@ -304,7 +294,7 @@ fn parse(b: &[u8], scale: f32) -> AnimBank {
     } else {
         BIOWARE_BASE_WALK_SPEED_320
     };
-    AnimBank { fps, scale, base_walk_320, chains, landing, idle, walk_vel, walk, stomps, fire, open, head_kids, plates, unfold, feet }
+    AnimBank { fps, scale, base_walk_320, chains, landing, idle, walk_vel, walk, fire, open, head_kids, plates, unfold, feet }
 }
 
 #[inline]
@@ -448,11 +438,10 @@ impl AnimBank {
         self.rescaled(blend_pose(&self.idle[i0], &self.idle[i1], frac), s)
     }
 
-    /// Samples the walk at `time_s`, returning `(pose, zero_slip_forward_vel_mps)`.
-    pub fn sample_walk(&self, time_s: f32, s: f32) -> (Pose, f32) {
+    /// The walk's pose at `time_s`.
+    pub fn sample_walk(&self, time_s: f32, s: f32) -> Pose {
         let (i0, i1, frac) = self.frame_at(time_s, self.walk.len(), true);
-        let vel = self.walk_vel[i0] + (self.walk_vel[i1] - self.walk_vel[i0]) * frac;
-        (self.rescaled(blend_pose(&self.walk[i0], &self.walk[i1], frac), s), vel * s / self.scale)
+        self.rescaled(blend_pose(&self.walk[i0], &self.walk[i1], frac), s)
     }
 
     /// Length of the bank's fire clip (0 if it has none).
@@ -810,37 +799,18 @@ impl AnimBank {
             pose[rod].quat = quat_norm(quat_mul(q, rod0.quat));
         }
     }
-
-    /// Returns local foot position if the walk crossed an exact BioWare foot-plant timestamp
-    /// between `prev_t` and `cur_t` (handling loop wrap cleanly).
-    pub fn check_stomp(&self, prev_t: f32, cur_t: f32, s: f32, legs: &[usize]) -> Option<[f32; 3]> {
-        let b = self;
-        let dur = (b.walk.len() as f32) / b.fps;
-        let a = prev_t.rem_euclid(dur);
-        let c = cur_t.rem_euclid(dur);
-        let k = s / self.scale;
-        for ev in &b.stomps {
-            // A stomp names the foot's pose part; skip feet this Reaper doesn't have
-            if !legs.iter().any(|&l| self.chains[l].2.unwrap_or(self.chains[l].1) == ev.part_idx as usize) {
-                continue;
-            }
-            let hit = if c >= a {
-                ev.time_s > a && ev.time_s <= c
-            } else {
-                ev.time_s > a || ev.time_s <= c
-            };
-            if hit {
-                return Some([ev.foot_local[0] * k, ev.foot_local[1] * k, ev.foot_local[2] * k]);
-            }
-        }
-        None
-    }
 }
 
 /// The Destroyer's bank as the builder wrote it, for tests elsewhere.
 #[cfg(test)]
 pub fn test_destroyer() -> AnimBank {
     parse(&std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(DES_BANK_FILE)).unwrap(), 0.0)
+}
+
+/// Sovereign's and Harbinger's, made for a Reaper `s` times as tall as the 320 m one.
+#[cfg(test)]
+pub fn test_big_one(s: f32) -> AnimBank {
+    parse(&std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(SOV_BANK_FILE)).unwrap(), s)
 }
 
 #[cfg(test)]
@@ -863,7 +833,7 @@ mod tests {
     fn print_leg_reach() {
         for (name, raw, s) in [("sov", &test_bank(SOV_BANK_FILE), 2.0f32), ("des", &test_bank(DES_BANK_FILE), 0.5)] {
             let b = parse(raw, if name == "sov" { 2.0 } else { 0.0 });
-            let (p, _) = b.sample_walk(0.0, s);
+            let p = b.sample_walk(0.0, s);
             for (k, &(up, lo, ank, tip)) in b.chains.iter().enumerate() {
                 let fi = ank.unwrap_or(lo);
                 let t = quat_rot(p[fi].quat, [tip[0] * s, tip[1] * s, tip[2] * s]);
@@ -892,7 +862,7 @@ mod tests {
             let over = |lift: f32, reach: [f32; 2]| {
                 let (mut lo_a, mut hi_a) = (f32::MAX, 0.0f32);
                 for i in 0..b.walk.len() {
-                    let (mut p, _) = b.sample_walk(i as f32 / b.fps, s);
+                    let mut p = b.sample_walk(i as f32 / b.fps, s);
                     let (mut dz, mut dxy) = ([0.0; 5], [[0.0; 2]; 5]);
                     (dz[k], dxy[k]) = (lift, reach);
                     b.apply_foot_3d_ik(&mut p, dz, dxy, 1.0, s, 15.0 * s, 12.0 * s, &[k]);

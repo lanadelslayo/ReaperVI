@@ -1,0 +1,371 @@
+//! The Reapers' real shapes, for telling what of a beam's glow they hide.
+//!
+//! The game only knows the boxes fitted round each part. Those stick out past the legs, so a glow well
+//! in view was hidden near them: a quarter of Sovereign's shots started bare (offline check,
+//! 2026-12-24). The meshes come from the player's own ME3 LE: the asset builder writes them to
+//! `plugins/ReaperVI_assets/` with the models. Without them the boxes and leg capsules are used, as before.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+use crate::anim::{self, Pose};
+use crate::model::{BodyPart, ReaperModel, CLASSES, CLASS_COUNT};
+
+type V3 = [f32; 3];
+
+/// One file per class, in the order of `CLASSES`.
+pub const FILES: [&str; CLASS_COUNT] = ["reaper_sov_shape.bin", "reaper_har_shape.bin", "reaper_des_shape.bin"];
+/// Triangles in a leaf of the search tree.
+const LEAF: usize = 4;
+
+/// A box round some triangles: `count` of them from `first`, or, with none, the two boxes from `first`.
+struct Node {
+    lo: V3,
+    hi: V3,
+    first: u32,
+    count: u32,
+}
+
+/// One body part's mesh, in the frame of its pose bone (m).
+struct Part {
+    pose: usize,
+    centre: V3,
+    radius: f32,
+    tris: Vec<[V3; 3]>,
+    nodes: Vec<Node>,
+}
+
+pub struct Shape(Vec<Part>);
+
+/// A Reaper that is out, as it stands this frame.
+struct Placed {
+    id: usize,
+    shape: &'static Shape,
+    pos: V3,
+    /// Turns world directions into its own frame.
+    inv: [f32; 4],
+    pose: Pose,
+}
+
+static SHAPES: OnceLock<Vec<Shape>> = OnceLock::new();
+static PLACED: Mutex<Vec<Placed>> = Mutex::new(Vec::new());
+static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+
+fn sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: V3, b: V3) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: V3, b: V3) -> V3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn conj(q: [f32; 4]) -> [f32; 4] {
+    [-q[0], -q[1], -q[2], q[3]]
+}
+
+/// Reads every class's shape from `assets_dir` (once). Returns the files that are missing or don't
+/// match this plugin's part tables; with any of those, none is used.
+pub fn load(assets_dir: &Path) -> Vec<&'static str> {
+    let mut bad = Vec::new();
+    let mut all = Vec::new();
+    for (class, file) in CLASSES.iter().zip(FILES) {
+        match std::fs::read(assets_dir.join(file)).ok().and_then(|b| Shape::parse(&b, class.model.body_parts)) {
+            Some(s) => all.push(s),
+            None => bad.push(file),
+        }
+    }
+    if bad.is_empty() {
+        let _ = SHAPES.set(all);
+    }
+    bad
+}
+
+/// For each part of `model`, how far the outermost point of the parts whose `anchor` it is lies from
+/// its own origin (m). `None` without shapes.
+pub fn reaches(model: &ReaperModel, anchor: &[usize]) -> Option<Vec<f32>> {
+    let shape = &SHAPES.get()?[CLASSES.iter().position(|c| std::ptr::eq(c.model, model))?];
+    let mut out = vec![0.0f32; anchor.len()];
+    for (p, &a) in shape.0.iter().zip(anchor) {
+        let from = model.body_parts[a].origin;
+        let far = p.tris.iter().flatten().map(|v| dot(sub(*v, from), sub(*v, from))).fold(0.0, f32::max).sqrt();
+        out[a] = out[a].max(far);
+    }
+    Some(out)
+}
+
+pub fn ready() -> bool {
+    SHAPES.get().is_some()
+}
+
+/// A number for one Reaper, to place and remove it by.
+pub fn new_id() -> usize {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Where Reaper `id`, of class `class` in `CLASSES`, stands this frame.
+pub fn place(id: usize, class: usize, pos: V3, yaw: f32, pitch_roll: [f32; 2], pose: &Pose) {
+    let Some(shape) = SHAPES.get().and_then(|s| s.get(class)) else { return };
+    let Ok(mut all) = PLACED.lock() else { return };
+    let now = Placed { id, shape, pos, inv: conj(anim::quat_from_zxy(pitch_roll[0], pitch_roll[1], yaw)), pose: *pose };
+    match all.iter_mut().find(|p| p.id == id) {
+        Some(p) => *p = now,
+        None => all.push(now),
+    }
+}
+
+pub fn remove(id: usize) {
+    if let Ok(mut all) = PLACED.lock() {
+        all.retain(|p| p.id != id);
+    }
+}
+
+/// A Reaper stands between `from` and `to`, leaving out the last `margin` metres before `to`.
+pub fn blocks(from: V3, to: V3, margin: f32) -> bool {
+    PLACED.lock().is_ok_and(|all| all.iter().any(|p| p.blocks(from, to, margin)))
+}
+
+impl Placed {
+    fn blocks(&self, from: V3, to: V3, margin: f32) -> bool {
+        let a = anim::quat_rot(self.inv, sub(from, self.pos));
+        let b = anim::quat_rot(self.inv, sub(to, self.pos));
+        self.shape.blocks(&self.pose, a, b, margin)
+    }
+}
+
+impl Shape {
+    /// (Self-lit parts have no triangles.) "RVS1", the number of parts, then for each its pose bone, its counts of points and triangles,
+    /// the points (f32) and the triangles (u16 indices).
+    fn parse(b: &[u8], body: &[BodyPart]) -> Option<Shape> {
+        fn word(b: &[u8], o: &mut usize) -> Option<u32> {
+            let v = b.get(*o..*o + 4)?;
+            *o += 4;
+            Some(u32::from_le_bytes(v.try_into().ok()?))
+        }
+        let mut o = 4;
+        if b.get(..4)? != b"RVS1" || word(b, &mut o)? as usize != body.len() {
+            return None;
+        }
+        let mut parts = Vec::with_capacity(body.len());
+        for bp in body {
+            let pose = word(b, &mut o)? as usize;
+            if pose != bp.pose_idx || pose >= anim::POSE_SLOTS {
+                return None;
+            }
+            let (nv, nt) = (word(b, &mut o)? as usize, word(b, &mut o)? as usize);
+            let mut verts = Vec::new();
+            for _ in 0..nv {
+                let mut v = [0.0f32; 3];
+                for c in &mut v {
+                    *c = f32::from_bits(word(b, &mut o)?);
+                }
+                verts.push(v.iter().all(|c| c.is_finite()).then_some(v)?);
+            }
+            let mut tris = Vec::new();
+            for t in b.get(o..o + nt * 6)?.chunks_exact(6) {
+                let at = |k: usize| verts.get(u16::from_le_bytes([t[2 * k], t[2 * k + 1]]) as usize).copied();
+                tris.push([at(0)?, at(1)?, at(2)?]);
+            }
+            o += nt * 6;
+            parts.push(Part::new(pose, tris));
+        }
+        (o == b.len()).then_some(Shape(parts))
+    }
+
+    /// `a`, `b`: the sight line in the Reaper's own frame.
+    fn blocks(&self, pose: &Pose, a: V3, b: V3, margin: f32) -> bool {
+        let d = sub(b, a);
+        let len2 = dot(d, d);
+        let end = 1.0 - margin / len2.sqrt();
+        if !(end > 0.0) {
+            return false;
+        }
+        self.0.iter().filter(|p| p.radius > 0.0).any(|p| {
+            let bone = &pose[p.pose];
+            // Past the ball round it?
+            let c = anim::quat_rot(bone.quat, p.centre);
+            let c = [bone.pos[0] + c[0] - a[0], bone.pos[1] + c[1] - a[1], bone.pos[2] + c[2] - a[2]];
+            let t = (dot(c, d) / len2).clamp(0.0, end);
+            let off = sub(c, [d[0] * t, d[1] * t, d[2] * t]);
+            if dot(off, off) > p.radius * p.radius {
+                return false;
+            }
+            let inv = conj(bone.quat);
+            p.hit(anim::quat_rot(inv, sub(a, bone.pos)), anim::quat_rot(inv, d), end)
+        })
+    }
+}
+
+impl Part {
+    fn new(pose: usize, mut tris: Vec<[V3; 3]>) -> Part {
+        if tris.is_empty() {
+            return Part { pose, centre: [0.0; 3], radius: -1.0, tris, nodes: Vec::new() };
+        }
+        let mut nodes = vec![Node { lo: [0.0; 3], hi: [0.0; 3], first: 0, count: tris.len() as u32 }];
+        let mut next = 0;
+        while next < nodes.len() {
+            let (first, count) = (nodes[next].first as usize, nodes[next].count as usize);
+            let mine = &mut tris[first..first + count];
+            let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for v in mine.iter().flatten() {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(v[k]);
+                    hi[k] = hi[k].max(v[k]);
+                }
+            }
+            nodes[next].lo = lo;
+            nodes[next].hi = hi;
+            if count > LEAF {
+                // In two halves along its longest side
+                let k = (0..3).max_by(|&a, &b| (hi[a] - lo[a]).total_cmp(&(hi[b] - lo[b]))).unwrap_or(0);
+                let mid = |t: &[V3; 3]| t[0][k] + t[1][k] + t[2][k];
+                mine.select_nth_unstable_by(count / 2, |a, b| mid(a).total_cmp(&mid(b)));
+                let kids = nodes.len() as u32;
+                nodes.push(Node { lo, hi, first: first as u32, count: (count / 2) as u32 });
+                nodes.push(Node { lo, hi, first: (first + count / 2) as u32, count: (count - count / 2) as u32 });
+                nodes[next].first = kids;
+                nodes[next].count = 0;
+            }
+            next += 1;
+        }
+        let (lo, hi) = (nodes[0].lo, nodes[0].hi);
+        let centre = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
+        let radius = tris.iter().flatten().map(|v| dot(sub(*v, centre), sub(*v, centre))).fold(0.0, f32::max).sqrt();
+        Part { pose, centre, radius, tris, nodes }
+    }
+
+    /// Whether `a + d * t` meets the mesh, from either side, for some t up to `end`.
+    fn hit(&self, a: V3, d: V3, end: f32) -> bool {
+        let mut todo = [0u32; 48];
+        let mut n = 1;
+        while n > 0 {
+            n -= 1;
+            let node = &self.nodes[todo[n] as usize];
+            let (mut t0, mut t1) = (0.0f32, end);
+            for k in 0..3 {
+                // (Along a side, 1/0 is infinite and the comparisons still come out right)
+                let (x, y) = ((node.lo[k] - a[k]) / d[k], (node.hi[k] - a[k]) / d[k]);
+                t0 = t0.max(x.min(y));
+                t1 = t1.min(x.max(y));
+            }
+            if t0 > t1 {
+                continue;
+            }
+            if node.count == 0 {
+                if n + 2 > todo.len() {
+                    return true;
+                }
+                todo[n] = node.first;
+                todo[n + 1] = node.first + 1;
+                n += 2;
+                continue;
+            }
+            let of = node.first as usize..(node.first + node.count) as usize;
+            if self.tris[of].iter().any(|t| meets(a, d, end, t)) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Moller-Trumbore, both sides.
+fn meets(a: V3, d: V3, end: f32, tri: &[V3; 3]) -> bool {
+    let (e1, e2) = (sub(tri[1], tri[0]), sub(tri[2], tri[0]));
+    let q = cross(d, e2);
+    let det = dot(e1, q);
+    if det.abs() < 1e-9 {
+        return false;
+    }
+    let s = sub(a, tri[0]);
+    let u = dot(s, q) / det;
+    let r = cross(s, e1);
+    let v = dot(d, r) / det;
+    let t = dot(e2, r) / det;
+    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && t < end
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::anim::PartTransform;
+
+    /// A bumpy ball of `n` x `n` squares, radius about 10, open at one side.
+    fn ball(n: usize) -> Vec<[V3; 3]> {
+        let at = |i: usize, j: usize| {
+            let (u, v) = (i as f32 / n as f32 * 5.0, j as f32 / n as f32 * 3.1 - 1.55);
+            let r = 10.0 + (u * 7.0).sin() * (v * 5.0).cos();
+            [r * u.cos() * v.cos(), r * u.sin() * v.cos(), r * v.sin()]
+        };
+        (0..n * n).flat_map(|k| {
+            let (i, j) = (k / n, k % n);
+            [[at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)]]
+        }).collect()
+    }
+
+    #[test]
+    fn finds_what_testing_every_triangle_finds() {
+        let tris = ball(24);
+        let part = Part::new(3, tris.clone());
+        let mut seed = 7u32;
+        let mut rnd = |r: f32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed as f32 / u32::MAX as f32 * 2.0 - 1.0) * r
+        };
+        let mut hits = 0;
+        for i in 0..4000 {
+            let mut a = [rnd(30.0), rnd(30.0), rnd(30.0)];
+            let mut b = [rnd(30.0), rnd(30.0), rnd(30.0)];
+            if i % 5 == 0 {
+                // Along an axis
+                b = [a[0], a[1], b[2]];
+            }
+            if i % 11 == 0 {
+                a = [0.0; 3];
+            }
+            let d = sub(b, a);
+            let all = tris.iter().any(|t| meets(a, d, 0.9, t));
+            assert_eq!(part.hit(a, d, 0.9), all, "{a:?} {b:?}");
+            hits += all as u32;
+        }
+        assert!((800..3200).contains(&hits), "{hits}");
+    }
+
+    #[test]
+    fn hides_what_is_behind_it_where_it_stands() {
+        static WALL: OnceLock<Shape> = OnceLock::new();
+        // A wall 10 m square facing +X on pose bone 1, whose bone is 5 m up and turned a quarter to the left
+        let shape = WALL.get_or_init(|| {
+            let v = |y: f32, z: f32| [0.0, y, z];
+            let tris = vec![[v(-5.0, -5.0), v(5.0, -5.0), v(5.0, 5.0)], [v(-5.0, -5.0), v(5.0, 5.0), v(-5.0, 5.0)]];
+            Shape(vec![Part::new(1, tris)])
+        });
+        let mut pose: Pose = [PartTransform::default(); anim::POSE_SLOTS];
+        pose[1] = PartTransform { pos: [0.0, 0.0, 5.0], quat: anim::quat_from_zxy(0.0, 0.0, std::f32::consts::FRAC_PI_2) };
+        // It faces +Y now. The Reaper stands at (100, 0) and is turned a quarter too, so it faces -X
+        let p = Placed { id: 0, shape, pos: [100.0, 0.0, 0.0], inv: conj(anim::quat_from_zxy(0.0, 0.0, std::f32::consts::FRAC_PI_2)), pose };
+        assert!(p.blocks([0.0, 1.0, 5.0], [200.0, 1.0, 5.0], 0.0));
+        assert!(!p.blocks([0.0, 1.0, 12.0], [200.0, 1.0, 12.0], 0.0)); // over it
+        assert!(!p.blocks([100.5, -50.0, 5.0], [100.5, 50.0, 5.0], 0.0)); // past its face
+        assert!(!p.blocks([0.0, 1.0, 5.0], [99.0, 1.0, 5.0], 0.0)); // in front of it
+        assert!(!p.blocks([0.0, 1.0, 5.0], [104.0, 1.0, 5.0], 8.0)); // the point's own housing
+        assert!(!p.blocks([0.0, 1.0, 5.0], [4.0, 1.0, 5.0], 8.0));
+    }
+
+    /// The shapes the builder wrote to `src/` (git-ignored) match the part tables.
+    #[test]
+    #[ignore]
+    fn built_shapes_match_the_parts() {
+        for (class, file) in CLASSES.iter().zip(FILES) {
+            let b = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(file)).unwrap();
+            let s = Shape::parse(&b, class.model.body_parts).unwrap_or_else(|| panic!("{file} doesn't match"));
+            println!("{file}: {} parts, {} triangles, {} boxes", s.0.len(), s.0.iter().map(|p| p.tris.len()).sum::<usize>(), s.0.iter().map(|p| p.nodes.len()).sum::<usize>());
+        }
+    }
+}
