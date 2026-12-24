@@ -8,6 +8,7 @@
 //!
 //! Every probe here tests the map only; `natives::probe_mask` looks through the Reapers' own parts.
 
+use crate::gait::Stand;
 use crate::log;
 use crate::natives::{self, MASK_WORLD};
 use crate::vise_abi::HostPtr;
@@ -21,7 +22,7 @@ const SCAN_STEP: f32 = 0.35;
 const SCAN_HALF: usize = 7; // 7 x 0.35 = 2.45 rad (140 deg) either side
 const SCAN_N: usize = 2 * SCAN_HALF + 1;
 const RAYS: usize = 5;
-const PROBES_PER_TICK: usize = 8;
+pub const PROBES_PER_TICK: usize = 8;
 /// How far ahead it looks, and half its width at the legs (x scale).
 const LOOK_320: f32 = 300.0;
 const HALF_WIDTH_320: f32 = 110.0;
@@ -137,9 +138,9 @@ impl Buildings {
     ///
     /// Each heading is tested with five level rays at tower height from the body's centre: one down
     /// the heading, two that reach the leg lines `look` metres ahead and two that reach them 40% of
-    /// the way out. The rays are spread over ticks (`PROBES_PER_TICK`); a scan takes about
-    /// `SCAN_N * RAYS / PROBES_PER_TICK` ticks and is restarted from where the Reaper stands.
-    pub fn steer(&mut self, host: HostPtr, dt: f32, pos: [f32; 3], goal_yaw: f32, scale: f32, ground_z: f32, tower_z: f32, target_dist: f32) -> Option<f32> {
+    /// the way out. The rays are spread over ticks (`probes` a tick, this Reaper's share of
+    /// `PROBES_PER_TICK`); a scan takes about `SCAN_N * RAYS / probes` ticks and is restarted from where the Reaper stands.
+    pub fn steer(&mut self, host: HostPtr, dt: f32, pos: [f32; 3], goal_yaw: f32, scale: f32, ground_z: f32, tower_z: f32, target_dist: f32, probes: usize) -> Option<f32> {
         self.hold_t -= dt;
         self.log_t -= dt;
         // The full distance even when the target is near: towers between it and the target are
@@ -154,7 +155,7 @@ impl Buildings {
             self.scan_pos[2] = natives::get_ground_z(host, pos[0], pos[1], ground_z).min(ground_z);
         }
         let z = self.scan_pos[2] + tower_z;
-        for _ in 0..PROBES_PER_TICK {
+        for _ in 0..probes {
             let i = self.next_probe;
             let (hi, ray) = (i / RAYS, i % RAYS);
             // From the body's centre: down the heading, and out to either leg line at the far end. (Rays
@@ -230,7 +231,6 @@ impl Buildings {
     }
 }
 
-/// Where a foot should stand at (x, y): the top of a low building, else street level.
 /// Where a foot at (x, y) stands: the roof of a building up to `step_on` tall, else the ground.
 /// (`get_ground_z` already returns low roofs, up to ~10 m over the game's street estimate.)
 pub fn foothold_z(host: HostPtr, x: f32, y: f32, hint_z: f32, step_on: f32) -> f32 {
@@ -238,6 +238,16 @@ pub fn foothold_z(host: HostPtr, x: f32, y: f32, hint_z: f32, step_on: f32) -> f
     match roof_z(host, x, y, street) {
         Some(top) if top - street <= step_on => top,
         _ => street,
+    }
+}
+
+/// Like `foothold_z`, but says if something too tall to step onto stands there.
+pub fn stand_at(host: HostPtr, x: f32, y: f32, hint_z: f32, step_on: f32) -> Stand {
+    let street = natives::get_ground_z(host, x, y, hint_z);
+    match roof_z(host, x, y, street) {
+        Some(top) if top - street <= step_on => Stand { z: top, tall: false },
+        Some(_) => Stand { z: street, tall: true },
+        None => Stand { z: street, tall: false },
     }
 }
 

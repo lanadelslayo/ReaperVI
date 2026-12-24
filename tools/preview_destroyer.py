@@ -20,16 +20,16 @@ from PIL import Image, ImageDraw
 
 TEX_DIR = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Gth002_999Reaper\Texture2D"
 SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
-TINT = [(1.0, 1.0, 1.0), (1.0, 1.0, 1.0)] + [(1.15, 0.95, 0.95), (0.95, 1.15, 0.95), (0.95, 0.95, 1.2)] * 4 + [(1.0, 1.0, 1.0)] * 26
+TINT = [(1.0, 1.0, 1.0), (1.0, 1.0, 1.0)] + [(1.15, 0.95, 0.95), (0.95, 1.15, 0.95), (0.95, 0.95, 1.2)] * 4 + [(1.0, 1.0, 1.0)] * 68
 
 
 def load_bank(path):
     b = open(path, "rb").read()
     magic, n, fps, idle_n, walk_n, stomp_n, fire_n = struct.unpack_from("<4sIfIIII", b, 0)
-    assert magic in (b"RVI3", b"RVI4", b"RVI5")
+    assert magic in (b"RVI3", b"RVI4", b"RVI5", b"RVI6")
     o = 28 + 4 + 5 * 24
     open_n, kids, plates = 0, [], []
-    if magic in (b"RVI4", b"RVI5"):
+    if magic in (b"RVI4", b"RVI5", b"RVI6"):
         open_n, nk = struct.unpack_from("<II", b, o)
         kids = list(struct.unpack_from(f"<{nk}I", b, o + 8))
         o += 8 + 4 * nk
@@ -37,9 +37,12 @@ def load_bank(path):
         plates = list(struct.unpack_from(f"<{np_}I", b, o + 4))
         o += 4 + 4 * np_
     unfold_n = 0
-    if magic == b"RVI5":
+    if magic in (b"RVI5", b"RVI6"):
         (unfold_n,) = struct.unpack_from("<I", b, o)
         o += 4
+    if magic == b"RVI6":
+        (n_foot,) = struct.unpack_from("<I", b, o)
+        o += 4 + 5 * (4 * n_foot + 32)
 
     def pose():
         nonlocal o

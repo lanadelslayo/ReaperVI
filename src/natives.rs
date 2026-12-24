@@ -48,6 +48,9 @@ pub mod hash {
     pub const SET_ENTITY_LOD_DIST: u64 = 0x5837_8840_A04B_F80F;
     pub const SET_ENTITY_AS_MISSION_ENTITY: u64 = 0xF7D1_A791_23E6_3D77;
 
+    pub const ATTACH_ENTITY_TO_ENTITY: u64 = 0x54F8_6920_9464_42C7;
+    pub const PROCESS_ENTITY_ATTACHMENTS: u64 = 0xB318_4092_7210_04CE;
+
     pub const GET_PED_NEARBY_VEHICLES: u64 = 0x05DE_F27D_3007_9634;
     pub const GET_PED_NEARBY_PEDS: u64 = 0x8173_B594_DC07_0A03;
 
@@ -70,6 +73,7 @@ pub mod hash {
 
     pub const GET_GROUND_Z_AND_NORMAL: u64 = 0x9CE6_1954_D5D6_3565;
     pub const PATH_GET_APPROX_HEIGHT_FOR_POINT: u64 = 0x1275_4704_D63D_B404;
+    pub const PATH_GET_APPROX_FLOOR_FOR_POINT: u64 = 0xB0D1_AE7A_CC9A_EE5C;
     pub const START_EXPENSIVE_SYNC_LOS_PROBE: u64 = 0x5CE1_AA79_C886_F927;
     pub const GET_SHAPE_TEST_RESULT: u64 = 0xAEF7_04E2_1217_5383;
 
@@ -89,6 +93,66 @@ pub mod hash {
     pub const SET_BLIP_COORDS: u64 = 0x1DC2_B631_B009_8B0A;
     pub const BLIP_OVERRIDE_COLOUR: u64 = 0xB812_2E32_2D15_FD34;
     pub const REMOVE_BLIP: u64 = 0xB855_5AB5_0D3C_3625;
+}
+
+/// A native's name, for the timing report.
+pub fn name_of(h: u64) -> &'static str {
+    match h {
+        hash::PLAYER_PED_ID => "PLAYER_PED_ID",
+        hash::DOES_ENTITY_EXIST => "DOES_ENTITY_EXIST",
+        hash::GET_ENTITY_COORDS => "GET_ENTITY_COORDS",
+        hash::GET_ENTITY_HEADING => "GET_ENTITY_HEADING",
+        hash::GET_ENTITY_MODEL => "GET_ENTITY_MODEL",
+        hash::SET_ENTITY_COORDS_NO_OFFSET => "SET_ENTITY_COORDS_NO_OFFSET",
+        hash::SET_ENTITY_ROTATION => "SET_ENTITY_ROTATION",
+        hash::SET_ENTITY_COLLISION => "SET_ENTITY_COLLISION",
+        hash::SET_ENTITY_COMPLETELY_DISABLE_COL => "SET_ENTITY_COMPLETELY_DISABLE_COL",
+        hash::FREEZE_ENTITY_POSITION => "FREEZE_ENTITY_POSITION",
+        hash::SET_ENTITY_VISIBLE => "SET_ENTITY_VISIBLE",
+        hash::SET_ENTITY_VISIBLE_REAL => "SET_ENTITY_VISIBLE_REAL",
+        hash::SET_ENTITY_ALPHA => "SET_ENTITY_ALPHA",
+        hash::RESET_ENTITY_ALPHA => "RESET_ENTITY_ALPHA",
+        hash::SET_ENTITY_LOD_DIST => "SET_ENTITY_LOD_DIST",
+        hash::SET_ENTITY_AS_MISSION_ENTITY => "SET_ENTITY_AS_MISSION_ENTITY",
+        hash::ATTACH_ENTITY_TO_ENTITY => "ATTACH_ENTITY_TO_ENTITY",
+        hash::PROCESS_ENTITY_ATTACHMENTS => "PROCESS_ENTITY_ATTACHMENTS",
+        hash::GET_PED_NEARBY_VEHICLES => "GET_PED_NEARBY_VEHICLES",
+        hash::GET_PED_NEARBY_PEDS => "GET_PED_NEARBY_PEDS",
+        hash::DELETE_OBJECT => "DELETE_OBJECT",
+        hash::GET_CLOSEST_OBJECT_OF_TYPE => "GET_CLOSEST_OBJECT_OF_TYPE",
+        hash::IS_MODEL_VALID => "IS_MODEL_VALID",
+        hash::REQUEST_MODEL => "REQUEST_MODEL",
+        hash::HAS_MODEL_LOADED => "HAS_MODEL_LOADED",
+        hash::SET_ENTITY_LOAD_COLLISION_FLAG => "SET_ENTITY_LOAD_COLLISION_FLAG",
+        hash::HAS_COLLISION_LOADED_AROUND_POSITION => "HAS_COLLISION_LOADED_AROUND_POSITION",
+        hash::REQUEST_COLLISION_AT_COORD => "REQUEST_COLLISION_AT_COORD",
+        hash::GET_GAMEPLAY_CAM_COORD => "GET_GAMEPLAY_CAM_COORD",
+        hash::GET_GAMEPLAY_CAM_ROT => "GET_GAMEPLAY_CAM_ROT",
+        hash::GET_FINAL_RENDERED_CAM_COORD => "GET_FINAL_RENDERED_CAM_COORD",
+        hash::GET_FINAL_RENDERED_CAM_ROT => "GET_FINAL_RENDERED_CAM_ROT",
+        hash::GET_SCREEN_COORD_FROM_WORLD_COORD => "GET_SCREEN_COORD_FROM_WORLD_COORD",
+        hash::SHAKE_GAMEPLAY_CAM => "SHAKE_GAMEPLAY_CAM",
+        hash::GET_GROUND_Z_AND_NORMAL => "GET_GROUND_Z_AND_NORMAL",
+        hash::PATH_GET_APPROX_HEIGHT_FOR_POINT => "PATH_GET_APPROX_HEIGHT_FOR_POINT",
+        hash::PATH_GET_APPROX_FLOOR_FOR_POINT => "PATH_GET_APPROX_FLOOR_FOR_POINT",
+        hash::START_EXPENSIVE_SYNC_LOS_PROBE => "START_EXPENSIVE_SYNC_LOS_PROBE",
+        hash::GET_SHAPE_TEST_RESULT => "GET_SHAPE_TEST_RESULT",
+        hash::ADD_EXPLOSION => "ADD_EXPLOSION",
+        hash::START_SCRIPT_FIRE => "START_SCRIPT_FIRE",
+        hash::DRAW_LIGHT_WITH_RANGE => "DRAW_LIGHT_WITH_RANGE",
+        hash::SET_CURR_WEATHER_STATE => "SET_CURR_WEATHER_STATE",
+        hash::SET_WEATHER_TYPE_FROZEN => "SET_WEATHER_TYPE_FROZEN",
+        hash::GET_CURR_WEATHER_STATE => "GET_CURR_WEATHER_STATE",
+        hash::IS_WEATHER_TYPE_FROZEN => "IS_WEATHER_TYPE_FROZEN",
+        hash::GET_FORCED_WEATHER => "GET_FORCED_WEATHER",
+        hash::FORCE_LIGHTNING_FLASH => "FORCE_LIGHTNING_FLASH",
+        hash::FORCE_LIGHTNING_STRIKE_AT_COORDS => "FORCE_LIGHTNING_STRIKE_AT_COORDS",
+        hash::BLIP_ADD_FOR_COORDS => "BLIP_ADD_FOR_COORDS",
+        hash::SET_BLIP_COORDS => "SET_BLIP_COORDS",
+        hash::BLIP_OVERRIDE_COLOUR => "BLIP_OVERRIDE_COLOUR",
+        hash::REMOVE_BLIP => "REMOVE_BLIP",
+        _ => "other",
+    }
 }
 
 pub const fn joaat32(s: &str) -> u32 {
@@ -318,6 +382,51 @@ pub fn set_entity_rotation_rad(host: HostPtr, e: Entity, rot: [f32; 3]) {
     let _ = host.call_native(hash::SET_ENTITY_ROTATION, &mut c);
 }
 
+/// Attaches `e` to `to` at `offset` (in `to`'s frame), turned the same way. `solid` keeps its collision.
+/// 14 argument cells, turn in radians (VISE `docs/re-deep/wardrobe-ped-models-1.0.2.1.md`).
+pub fn attach_entity(host: HostPtr, e: Entity, to: Entity, offset: [f32; 3], solid: bool) {
+    if !finite3(offset, "attach_entity") { return; }
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    c.push_handle(to);
+    c.push_i32(-1); // no bone: the entity itself
+    c.push_vec3(offset);
+    c.push_vec3([0.0; 3]);
+    c.push_bool(false);
+    c.push_bool(false); // soft pin
+    c.push_bool(solid);
+    c.push_bool(false); // ped
+    c.push_i32(2);
+    let _ = host.call_native(hash::ATTACH_ENTITY_TO_ENTITY, &mut c);
+}
+
+/// Moves everything attached to `e` to where it belongs now, rather than when the game next gets to it.
+pub fn process_attachments(host: HostPtr, e: Entity) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    let _ = host.call_native(hash::PROCESS_ENTITY_ATTACHMENTS, &mut c);
+}
+
+/// Whether a ray between two points meets `e`, looking through whatever else it meets first.
+pub fn ray_meets(host: HostPtr, from: [f32; 3], to: [f32; 3], e: Entity) -> bool {
+    let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(0.01);
+    let (mut t, mut skip) = (0.0f32, [0u64; 2]);
+    for _ in 0..40 {
+        let at = [from[0] + d[0] * t / len, from[1] + d[1] * t / len, from[2] + d[2] * t / len];
+        let Some((p, hit)) = probe_once(host, at, to, MASK_WORLD, skip) else { return false };
+        if hit == e {
+            return true;
+        }
+        t = (((p[0] - from[0]) * d[0] + (p[1] - from[1]) * d[1] + (p[2] - from[2]) * d[2]) / len).max(t) + 0.05;
+        skip = hit;
+        if t >= len {
+            return false;
+        }
+    }
+    false
+}
+
 pub fn freeze_entity_position(host: HostPtr, e: Entity, frozen: bool) {
     let mut c = ViseNativeCtxV1::new();
     c.push_handle(e);
@@ -421,7 +530,25 @@ pub fn get_ground_z(host: HostPtr, x: f32, y: f32, hint_z: f32) -> f32 {
             return gz;
         }
     }
-    approx_z.unwrap_or(hint_z)
+    // Nothing solid is loaded there (the map's collision is only in memory near the player)
+    let Some(height) = approx_z else { return hint_z };
+    let mut c = ViseNativeCtxV1::new();
+    c.push_f32(x);
+    c.push_f32(y);
+    let floor = if host.call_native(hash::PATH_GET_APPROX_FLOOR_FOR_POINT, &mut c) { c.ret_f32() } else { height };
+    unloaded_ground(height, floor)
+}
+
+/// The ground where no collision is loaded, from the highest and lowest points the game keeps for
+/// that square of the map. Open water has the shore's height (2.5) as its highest point, so feet stood
+/// in the air over it (seen in game 2026-12-23): there it is the seabed. A square with a quay or
+/// a building in it as well keeps its height.
+fn unloaded_ground(height: f32, floor: f32) -> f32 {
+    if height < 4.0 && floor < -4.0 {
+        floor.max(-15.0)
+    } else {
+        height
+    }
 }
 
 /// Every solid part of every Reaper that is out. The game files them under "map" (mask 1), like
@@ -738,4 +865,19 @@ pub fn remove_blip(host: HostPtr, mut blip: i32) {
     let mut c = ViseNativeCtxV1::new();
     c.push_u64((&mut blip as *mut i32) as usize as u64);
     let _ = host.call_native(hash::REMOVE_BLIP, &mut c);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unloaded_ground;
+
+    /// Values read from the game at Bayfront, 2026-12-23.
+    #[test]
+    fn feet_stand_on_the_seabed_where_no_map_is_loaded() {
+        assert_eq!(unloaded_ground(2.5, -8.5), -8.5); // the bay (-8 with the map loaded)
+        assert_eq!(unloaded_ground(2.5, -40.0), -15.0); // deep water: deep enough to look right
+        assert_eq!(unloaded_ground(2.5, -0.2), 2.5); // the quay
+        assert_eq!(unloaded_ground(21.9, -5.8), 21.9); // a building at the water's edge
+        assert_eq!(unloaded_ground(46.8, 40.0), 46.8);
+    }
 }

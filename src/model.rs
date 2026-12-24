@@ -74,9 +74,10 @@ pub struct ReaperClass {
     pub pin_slack_320: f32,
     /// How far (m at 320 m) the foot IK may hold a pinned foot away from its animated spot.
     pub ik_reach_320: f32,
-    /// A planted foot twisted far from its spot (turning, or the walk's own slip) takes a quick step
-    /// back under the body instead of being dragged across the ground (the Destroyer).
-    pub catchup_steps: bool,
+    /// It chooses where each foot goes and keeps it there (`gait.rs`, the Destroyer), instead of
+    /// playing its walk clip with the planted feet pinned. The four fields above then only serve its
+    /// landing.
+    pub planned_steps: bool,
     /// Buildings up to this tall (m at 320 m) are walked on: feet plant on their roofs.
     pub step_on_320: f32,
     /// Buildings taller than this (m at 320 m) are walked round. Between the two, legs smash in.
@@ -143,7 +144,7 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         planted_z_320: 0.675,
         pin_slack_320: 14.0,
         ik_reach_320: 12.0,
-        catchup_steps: false,
+        planned_steps: false,
         step_on_320: 18.0,
         tower_z_320: 66.0,
         walk_rate: None,
@@ -184,7 +185,7 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         planted_z_320: 0.675,
         pin_slack_320: 14.0,
         ik_reach_320: 12.0,
-        catchup_steps: false,
+        planned_steps: false,
         step_on_320: 18.0,
         tower_z_320: 66.0,
         walk_rate: None,
@@ -223,7 +224,7 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         pin_slack_320: 26.0,
         // Holds a planted foot as far as its pin may lag (it was 12, so feet slid from 6 m on)
         ik_reach_320: 26.0,
-        catchup_steps: true,
+        planned_steps: true,
         // 35 m: its hips stand 27-35 m up on 23 + 51 m legs, so it can plant a foot on an
         // 11-storey roof; anything taller it walks round
         step_on_320: 70.0,

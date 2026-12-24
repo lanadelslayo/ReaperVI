@@ -3,11 +3,14 @@
 mod anim;
 mod buildings;
 mod config;
+mod gait;
 mod log;
 mod maptypes;
+mod perf;
 mod model;
 mod natives;
 mod object_spawn;
+mod pools;
 mod parts_gen;
 mod parts_har;
 mod parts_des;
@@ -94,6 +97,7 @@ pub unsafe extern "C" fn vise_plugin_init(
     let dir = resolve_plugin_dir(MODULE_HANDLE.load(Ordering::Acquire));
     log::init(&dir);
     maptypes::set_plugin_dir(&dir);
+    pools::raise_limits();
     let cfg = config::load_or_create(&dir);
     let (sov_bank, des_bank) = anim::load_banks(&dir.join("ReaperVI_assets"));
     let missing: Vec<&str> = [(sov_bank, anim::SOV_BANK_FILE), (des_bank, anim::DES_BANK_FILE)]
@@ -121,6 +125,7 @@ pub unsafe extern "C" fn vise_plugin_init(
         cfg.beam_enabled
     ));
 
+    perf::set_enabled(cfg.perf_log);
     reaper::init(host_ptr);
 
     let mut tick_handle = ViseHandle::default();
@@ -180,6 +185,7 @@ pub unsafe extern "C" fn vise_plugin_shutdown(host: *const ViseHostApiV1) {
         }
     }
     reaper::shutdown();
+    pools::shutdown();
     vise_abi::reset_bridges();
     log::info("ReaperVI shut down cleanly");
 }

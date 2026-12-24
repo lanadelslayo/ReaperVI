@@ -86,10 +86,12 @@ struct TaskHolder {
 
 struct SpawnerState {
     holders: Box<[TaskHolder; HOLDER_COUNT]>,
-    cached_program: usize,
-    cached_token: u32,
+    /// The token found in each script program's type table. Plugins are ticked from several game
+    /// scripts in turn, and each has the type at a different token (three seen, 2026-12-23).
+    tokens: Vec<(usize, u32)>,
     cached_tls_slot: Option<usize>,
-    logged_ready: bool,
+    /// Full searches of a type table so far.
+    searches: u32,
     logged_no_token: bool,
 }
 
@@ -97,10 +99,9 @@ impl SpawnerState {
     fn new() -> Self {
         Self {
             holders: Box::new([TaskHolder::default(); HOLDER_COUNT]),
-            cached_program: 0,
-            cached_token: 0,
+            tokens: Vec::new(),
             cached_tls_slot: None,
-            logged_ready: false,
+            searches: 0,
             logged_no_token: false,
         }
     }
@@ -128,49 +129,55 @@ pub(crate) fn safe_read<T: Copy>(addr: usize) -> Option<T> {
     if ok != 0 && copied == sz { Some(out) } else { None }
 }
 
+/// Fills `out` from `addr`; false if any of it can't be read.
+fn safe_read_into(addr: usize, out: &mut [u8]) -> bool {
+    if addr < 0x10000 || addr.checked_add(out.len()).is_none() {
+        return false;
+    }
+    let mut copied: usize = 0;
+    let ok = unsafe {
+        ReadProcessMemory(GetCurrentProcess(), addr as *const c_void, out.as_mut_ptr().cast::<c_void>(), out.len(), &mut copied)
+    };
+    ok != 0 && copied == out.len()
+}
+
+/// Whether every page of a range can be read: a one-byte test read in each, which fails safely.
+/// (This used to ask `VirtualQuery`, which walks the whole region an address is in to report its
+/// size: 15 ms in a 512 MB one, such as the script heap. It was most of what building a Reaper
+/// cost, 2026-12-23.)
 fn is_readable_range(addr: usize, len: usize) -> bool {
     if addr < 0x10000 || len == 0 {
         return false;
     }
-    let Some(end) = addr.checked_add(len) else {
+    let Some(last) = addr.checked_add(len - 1) else {
         return false;
     };
-    let mbi_sz = size_of::<MemoryBasicInformation>();
-    let mut cur = addr;
-    while cur < end {
-        let mut mbi: MemoryBasicInformation = unsafe { zeroed() };
-        let ret = unsafe { VirtualQuery(cur as *const c_void, &mut mbi, mbi_sz) };
-        if ret == 0 {
-            return false;
-        }
-        if mbi.state != MEM_COMMIT || (mbi.protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0 {
-            return false;
-        }
-        let next = (mbi.base_address as usize).saturating_add(mbi.region_size);
-        if next <= cur {
-            return false;
-        }
-        cur = next;
-    }
-    true
+    let next_page = (addr & !0xFFF) + 0x1000;
+    std::iter::once(addr).chain((next_page..=last).step_by(0x1000)).all(|a| safe_read::<u8>(a).is_some())
 }
+
+/// Addresses in the game's image already found to be executable. The image's protection doesn't
+/// change, so each is only asked about once (`VirtualQuery` is slow, see above).
+static EXEC_OK: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
 fn is_exec_in_image(addr: usize, base: usize, img_size: usize) -> bool {
     if addr < base || addr >= base.saturating_add(img_size) {
         return false;
     }
+    let mut known = EXEC_OK.lock().unwrap_or_else(|e| e.into_inner());
+    if known.contains(&addr) {
+        return true;
+    }
     let mut mbi: MemoryBasicInformation = unsafe { zeroed() };
-    let ret = unsafe {
-        VirtualQuery(
-            addr as *const c_void,
-            &mut mbi,
-            size_of::<MemoryBasicInformation>(),
-        )
-    };
-    ret != 0
+    let ret = unsafe { VirtualQuery(addr as *const c_void, &mut mbi, size_of::<MemoryBasicInformation>()) };
+    let ok = ret != 0
         && mbi.state == MEM_COMMIT
         && (mbi.protect & (PAGE_NOACCESS | PAGE_GUARD)) == 0
-        && (mbi.protect & PAGE_EXECUTE_ANY) != 0
+        && (mbi.protect & PAGE_EXECUTE_ANY) != 0;
+    if ok && known.len() < 64 {
+        known.push(addr);
+    }
+    ok
 }
 
 #[inline]
@@ -281,15 +288,26 @@ struct TypeRangeEntry {
     end_token: u32,
 }
 
+const RECORD_STRIDE: usize = 136;
+const RECORD_HASH_OFF: usize = 0x10;
+
+/// The type hash a program's table has at `token`, if the token falls in one of its ranges.
+fn token_type_hash(table: usize, range_count: u32, token: u32) -> Option<u64> {
+    (0..range_count as usize)
+        .filter_map(|i| safe_read::<TypeRangeEntry>(table + i * size_of::<TypeRangeEntry>()))
+        .find(|e| e.mod_ptr >= 0x10000 && (e.base_token..e.end_token).contains(&token))
+        .and_then(|e| {
+            let records = safe_read::<usize>(e.mod_ptr.wrapping_add(0x30)).filter(|&r| r >= 0x10000)?;
+            safe_read::<u64>(records + (token - e.base_token) as usize * RECORD_STRIDE + RECORD_HASH_OFF)
+        })
+}
+
 fn find_object_task_token(st: &mut SpawnerState, base: usize, img_size: usize) -> (u32, usize) {
     let (program, slot) = current_script_program(base, img_size);
     if program == 0 {
         return (0, 0);
     }
     st.cached_tls_slot = Some(slot);
-    if program == st.cached_program && st.cached_token != 0 {
-        return (st.cached_token, slot);
-    }
     let Some(range_count) = safe_read::<u32>(program.wrapping_add(0x144)) else {
         return (0, slot);
     };
@@ -300,9 +318,19 @@ fn find_object_task_token(st: &mut SpawnerState, base: usize, img_size: usize) -
         return (0, slot);
     }
 
-    const RECORD_STRIDE: usize = 136;
+    // A token found before in this program, if its table still has the type there. Only the last
+    // program's token used to be kept, so a Reaper took about 90 searches (2026-12-23).
+    if let Some(i) = st.tokens.iter().position(|t| t.0 == program) {
+        let token = st.tokens[i].1;
+        if token_type_hash(table, range_count, token) == Some(K_OBJECT_TASK_TYPE_HASH) {
+            return (token, slot);
+        }
+        st.tokens.swap_remove(i);
+    }
+
     const BATCH: u32 = 64;
     const MAX_BLOCKS: u32 = 8192;
+    st.searches += 1;
     let mut blocks = 0u32;
 
     for i in 0..range_count {
@@ -329,24 +357,22 @@ fn find_object_task_token(st: &mut SpawnerState, base: usize, img_size: usize) -
             blocks += 1;
             let n = BATCH.min(entry.end_token - first);
             let block = records + ((first - entry.base_token) as usize) * RECORD_STRIDE;
-            if !is_readable_range(block, (n as usize) * RECORD_STRIDE) {
+            // The whole block in one read, which fails safely if it isn't all there.
+            let mut bytes = [0u8; BATCH as usize * RECORD_STRIDE];
+            if !safe_read_into(block, &mut bytes[..n as usize * RECORD_STRIDE]) {
                 break;
             }
             for t in 0..n {
-                let hash_addr = block + (t as usize) * RECORD_STRIDE + 0x10;
-                if let Some(h) = safe_read::<u64>(hash_addr) {
-                    if h == K_OBJECT_TASK_TYPE_HASH {
-                        let tok = first + t;
-                        st.cached_program = program;
-                        st.cached_token = tok;
-                        if !st.logged_ready {
-                            st.logged_ready = true;
-                            log::info(&format!(
-                                "object_spawn: resolved kObjectTaskTypeHash token={tok:#x} via tls_slot={slot} program={program:#x}"
-                            ));
-                        }
-                        return (tok, slot);
-                    }
+                let at = t as usize * RECORD_STRIDE + RECORD_HASH_OFF;
+                let h = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap_or_default());
+                if h == K_OBJECT_TASK_TYPE_HASH {
+                    let tok = first + t;
+                    st.tokens.push((program, tok));
+                    log::info(&format!(
+                        "object_spawn: resolved kObjectTaskTypeHash token={tok:#x} via tls_slot={slot} program={program:#x} (search {})",
+                        st.searches
+                    ));
+                    return (tok, slot);
                 }
             }
             first += BATCH;
@@ -553,5 +579,27 @@ pub fn collect_abandoned(host: HostPtr) {
         if natives::does_entity_exist(host, ent) {
             natives::delete_object(host, ent);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn readable_range_checks_every_page() {
+        unsafe extern "system" {
+            fn VirtualAlloc(addr: *mut c_void, size: usize, kind: u32, protect: u32) -> *mut c_void;
+        }
+        // Four pages reserved, the first two committed
+        let p = unsafe { VirtualAlloc(std::ptr::null_mut(), 0x4000, 0x2000, 0x04) } as usize;
+        assert!(p != 0 && unsafe { VirtualAlloc(p as *mut c_void, 0x2000, 0x1000, 0x04) } as usize == p);
+        assert!(is_readable_range(p, 1));
+        assert!(is_readable_range(p + 0xFF0, 0x20));
+        assert!(is_readable_range(p, 0x2000));
+        assert!(!is_readable_range(p, 0x2001));
+        assert!(!is_readable_range(p + 0x1FFF, 2));
+        assert!(!is_readable_range(p + 0x2000, 1));
+        assert!(!is_readable_range(p, 0) && !is_readable_range(0x10, 4) && !is_readable_range(usize::MAX - 1, 8));
     }
 }

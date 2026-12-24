@@ -61,1033 +61,409 @@
     "reaper_sov_hull": {
       "name": "reaper_sov_hull",
       "mm3_64": "0x863428612D83A869",
-      "verts": 911,
-      "tris": 626,
+      "verts": 1265,
+      "tris": 867,
       "lo": [
-        -97.45,
-        -73.44,
-        -74.85
+        -105.26,
+        -80.83,
+        -90.26
       ],
       "hi": [
-        97.45,
-        73.44,
-        74.85
+        105.26,
+        80.83,
+        90.26
       ],
-      "sym_extent": 160.8,
+      "sym_extent": 173.7,
       "drive_bone": "Root",
       "tex_group": "body",
       "origin_on_bone_m": [
         -0.0,
-        95.28,
-        -311.199
+        87.897,
+        -295.792
       ]
     },
     "reaper_sov_hull_b": {
       "name": "reaper_sov_hull_b",
       "mm3_64": "0xAA2F84565DC69609",
-      "verts": 1128,
-      "tris": 811,
+      "verts": 172,
+      "tris": 112,
       "lo": [
-        -113.03,
-        -98.52,
-        -72.71
+        -57.76,
+        -83.37,
+        -81.52
       ],
       "hi": [
-        113.03,
-        98.52,
-        72.72
+        57.76,
+        83.37,
+        81.52
       ],
-      "sym_extent": 186.5,
+      "sym_extent": 137.6,
       "drive_bone": "Root",
       "tex_group": "body",
       "origin_on_bone_m": [
-        -0.0,
-        54.534,
-        -205.068
+        -57.763,
+        -27.807,
+        -143.764
       ]
     },
     "reaper_sov_hull_c": {
       "name": "reaper_sov_hull_c",
       "mm3_64": "0xBE116A489F342E03",
-      "verts": 252,
-      "tris": 171,
+      "verts": 275,
+      "tris": 180,
       "lo": [
-        -75.41,
-        -91.04,
-        -114.54
+        -70.33,
+        -80.46,
+        -94.67
       ],
       "hi": [
-        75.41,
-        91.04,
-        114.54
+        70.33,
+        80.46,
+        94.68
       ],
-      "sym_extent": 189.0,
+      "sym_extent": 156.2,
       "drive_bone": "Root",
       "tex_group": "body",
       "origin_on_bone_m": [
-        -75.406,
-        -48.195,
-        -45.512
+        -63.986,
+        71.67,
+        -141.672
       ]
     },
     "reaper_sov_hull_d": {
       "name": "reaper_sov_hull_d",
       "mm3_64": "0x584AE643639F4DD1",
-      "verts": 205,
-      "tris": 136,
+      "verts": 172,
+      "tris": 112,
       "lo": [
-        -70.33,
-        -76.01,
-        -80.65
+        -57.76,
+        -83.37,
+        -81.52
       ],
       "hi": [
-        70.33,
-        76.02,
-        80.65
+        57.76,
+        83.37,
+        81.52
       ],
-      "sym_extent": 133.1,
+      "sym_extent": 137.6,
       "drive_bone": "Root",
       "tex_group": "body",
       "origin_on_bone_m": [
-        -63.986,
-        67.223,
-        -100.275
+        57.763,
+        -27.807,
+        -143.764
       ]
     },
     "reaper_sov_hull_e": {
       "name": "reaper_sov_hull_e",
       "mm3_64": "0x8CDAF82B23CA5E82",
-      "verts": 92,
-      "tris": 60,
+      "verts": 276,
+      "tris": 180,
       "lo": [
-        -88.02,
-        -83.06,
-        -77.81
+        -70.23,
+        -80.46,
+        -94.67
       ],
       "hi": [
-        88.02,
-        83.06,
-        77.81
+        70.23,
+        80.46,
+        94.68
       ],
-      "sym_extent": 145.2,
+      "sym_extent": 156.2,
       "drive_bone": "Root",
       "tex_group": "body",
       "origin_on_bone_m": [
-        -80.076,
-        51.759,
-        2.993
+        64.09,
+        71.67,
+        -141.672
       ]
     },
     "reaper_sov_hull_f": {
       "name": "reaper_sov_hull_f",
       "mm3_64": "0x1CC39B0C17A121F6",
-      "verts": 252,
-      "tris": 171,
+      "verts": 204,
+      "tris": 130,
       "lo": [
-        -75.41,
-        -91.04,
-        -114.54
+        -97.61,
+        -75.84,
+        -90.55
       ],
       "hi": [
-        75.41,
-        91.04,
-        114.54
+        97.61,
+        75.84,
+        90.55
       ],
-      "sym_extent": 189.0,
+      "sym_extent": 161.1,
       "drive_bone": "Root",
       "tex_group": "body",
       "origin_on_bone_m": [
-        75.406,
-        -48.195,
-        -45.512
+        -97.612,
+        -63.396,
+        -9.87
       ]
     },
     "reaper_sov_hull_g": {
       "name": "reaper_sov_hull_g",
       "mm3_64": "0x6A833E2647B8E359",
-      "verts": 207,
-      "tris": 137,
+      "verts": 180,
+      "tris": 114,
       "lo": [
-        -70.33,
-        -76.01,
-        -80.65
+        -98.96,
+        -84.73,
+        -108.98
       ],
       "hi": [
-        70.33,
-        76.02,
-        80.65
+        98.96,
+        84.73,
+        108.98
       ],
-      "sym_extent": 133.1,
+      "sym_extent": 179.8,
       "drive_bone": "Root",
       "tex_group": "body",
       "origin_on_bone_m": [
-        63.986,
-        67.223,
-        -100.275
+        -91.014,
+        53.437,
+        -4.243
       ]
     },
     "reaper_sov_hull_h": {
       "name": "reaper_sov_hull_h",
       "mm3_64": "0xB1A090D46B5881EC",
-      "verts": 90,
-      "tris": 59,
+      "verts": 251,
+      "tris": 141,
       "lo": [
-        -87.72,
-        -83.06,
-        -77.81
+        -112.63,
+        -76.13,
+        -96.86
       ],
       "hi": [
-        87.72,
-        83.06,
-        77.81
+        112.63,
+        76.13,
+        96.86
       ],
-      "sym_extent": 144.7,
+      "sym_extent": 185.8,
       "drive_bone": "Root",
       "tex_group": "body",
       "origin_on_bone_m": [
-        80.382,
-        51.759,
-        2.993
+        -112.63,
+        -78.147,
+        123.69
       ]
     },
     "reaper_sov_hull_i": {
       "name": "reaper_sov_hull_i",
       "mm3_64": "0xB59266B27D301562",
-      "verts": 187,
-      "tris": 116,
+      "verts": 120,
+      "tris": 68,
       "lo": [
-        -113.43,
-        -75.49,
-        -68.48
+        -103.74,
+        -77.78,
+        -107.8
       ],
       "hi": [
-        113.43,
-        75.49,
-        68.48
+        103.74,
+        77.78,
+        107.8
       ],
-      "sym_extent": 187.2,
+      "sym_extent": 177.9,
       "drive_bone": "Root",
       "tex_group": "body",
       "origin_on_bone_m": [
-        -113.431,
-        -77.51,
-        69.256
+        -91.487,
+        38.039,
+        122.43
       ]
     },
     "reaper_sov_hull_j": {
       "name": "reaper_sov_hull_j",
       "mm3_64": "0xEF7E3D8EE2D3B211",
-      "verts": 118,
-      "tris": 64,
+      "verts": 204,
+      "tris": 130,
       "lo": [
-        -113.43,
-        -75.71,
-        -80.43
+        -97.61,
+        -75.84,
+        -90.55
       ],
       "hi": [
-        113.43,
-        75.71,
-        80.43
+        97.61,
+        75.84,
+        90.55
       ],
-      "sym_extent": 187.2,
+      "sym_extent": 161.1,
       "drive_bone": "Root",
       "tex_group": "body",
       "origin_on_bone_m": [
-        -113.431,
-        -90.907,
-        173.846
+        97.612,
+        -63.396,
+        -9.87
       ]
     },
     "reaper_sov_hull_k": {
       "name": "reaper_sov_hull_k",
       "mm3_64": "0x2F612E70CF7E64D3",
-      "verts": 42,
-      "tris": 24,
+      "verts": 177,
+      "tris": 113,
       "lo": [
-        -99.87,
-        -80.15,
-        -81.16
+        -98.66,
+        -84.73,
+        -108.98
       ],
       "hi": [
-        99.87,
-        80.15,
-        81.16
+        98.66,
+        84.73,
+        108.98
       ],
-      "sym_extent": 164.8,
+      "sym_extent": 179.8,
       "drive_bone": "Root",
       "tex_group": "body",
       "origin_on_bone_m": [
-        -95.351,
-        35.669,
-        72.182
+        91.32,
+        53.437,
+        -4.243
       ]
     },
     "reaper_sov_hull_l": {
       "name": "reaper_sov_hull_l",
       "mm3_64": "0x372C36D931F925B0",
-      "verts": 100,
-      "tris": 59,
+      "verts": 250,
+      "tris": 140,
       "lo": [
-        -84.97,
-        -54.38,
-        -79.64
+        -112.63,
+        -76.13,
+        -95.9
       ],
       "hi": [
-        84.97,
-        54.38,
-        79.64
+        112.63,
+        76.13,
+        95.9
       ],
-      "sym_extent": 140.2,
+      "sym_extent": 185.8,
       "drive_bone": "Root",
       "tex_group": "body",
       "origin_on_bone_m": [
-        -74.45,
-        23.628,
-        160.44
+        112.63,
+        -78.146,
+        122.728
       ]
     },
     "reaper_sov_hull_m": {
       "name": "reaper_sov_hull_m",
       "mm3_64": "0x2B8C228CB1425B2C",
-      "verts": 158,
-      "tris": 98,
+      "verts": 119,
+      "tris": 69,
       "lo": [
-        -112.86,
-        -98.05,
-        -99.75
+        -102.87,
+        -77.78,
+        -107.78
       ],
       "hi": [
-        112.86,
-        98.05,
-        99.75
+        102.87,
+        77.78,
+        107.78
       ],
-      "sym_extent": 186.2,
+      "sym_extent": 177.8,
       "drive_bone": "Root",
       "tex_group": "body",
       "origin_on_bone_m": [
-        -102.038,
-        -75.443,
-        272.292
-      ]
-    },
-    "reaper_sov_hull_n": {
-      "name": "reaper_sov_hull_n",
-      "mm3_64": "0x9D9EDA497D68BBF2",
-      "verts": 168,
-      "tris": 108,
-      "lo": [
-        -108.09,
-        -75.45,
-        -86.4
-      ],
-      "hi": [
-        108.09,
-        75.45,
-        86.4
-      ],
-      "sym_extent": 178.3,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        -97.7,
-        -107.725,
-        353.843
-      ]
-    },
-    "reaper_sov_hull_o": {
-      "name": "reaper_sov_hull_o",
-      "mm3_64": "0x60E50BA0F4DADA8C",
-      "verts": 187,
-      "tris": 116,
-      "lo": [
-        -113.43,
-        -75.49,
-        -68.48
-      ],
-      "hi": [
-        113.43,
-        75.49,
-        68.48
-      ],
-      "sym_extent": 187.2,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        113.431,
-        -77.51,
-        69.256
-      ]
-    },
-    "reaper_sov_hull_p": {
-      "name": "reaper_sov_hull_p",
-      "mm3_64": "0xBD366CDD3A0C49B1",
-      "verts": 118,
-      "tris": 64,
-      "lo": [
-        -113.43,
-        -75.71,
-        -80.43
-      ],
-      "hi": [
-        113.43,
-        75.71,
-        80.43
-      ],
-      "sym_extent": 187.2,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        113.431,
-        -90.907,
-        173.846
-      ]
-    },
-    "reaper_sov_hull_q": {
-      "name": "reaper_sov_hull_q",
-      "mm3_64": "0x39492671AF9AA85B",
-      "verts": 42,
-      "tris": 24,
-      "lo": [
-        -100.15,
-        -80.15,
-        -81.16
-      ],
-      "hi": [
-        100.15,
-        80.15,
-        81.16
-      ],
-      "sym_extent": 165.2,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        95.079,
-        35.669,
-        72.182
-      ]
-    },
-    "reaper_sov_hull_r": {
-      "name": "reaper_sov_hull_r",
-      "mm3_64": "0xC03AD58272761649",
-      "verts": 99,
-      "tris": 59,
-      "lo": [
-        -82.25,
-        -54.38,
-        -79.64
-      ],
-      "hi": [
-        82.24,
-        54.38,
-        79.64
-      ],
-      "sym_extent": 135.7,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        77.178,
-        23.629,
-        160.44
-      ]
-    },
-    "reaper_sov_hull_s": {
-      "name": "reaper_sov_hull_s",
-      "mm3_64": "0x8923BCC5D127474A",
-      "verts": 161,
-      "tris": 98,
-      "lo": [
-        -112.78,
-        -98.05,
-        -99.75
-      ],
-      "hi": [
-        112.78,
-        98.05,
-        99.75
-      ],
-      "sym_extent": 186.1,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        102.114,
-        -75.443,
-        272.292
-      ]
-    },
-    "reaper_sov_hull_t": {
-      "name": "reaper_sov_hull_t",
-      "mm3_64": "0x65C087EC1D359755",
-      "verts": 171,
-      "tris": 109,
-      "lo": [
-        -108.47,
-        -75.45,
-        -86.4
-      ],
-      "hi": [
-        108.47,
-        75.45,
-        86.4
-      ],
-      "sym_extent": 179.0,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        97.323,
-        -107.725,
-        353.843
-      ]
-    },
-    "reaper_sov_crest": {
-      "name": "reaper_sov_crest",
-      "mm3_64": "0x41CFAF0BF32BC152",
-      "verts": 280,
-      "tris": 240,
-      "lo": [
-        -101.28,
-        -68.75,
-        -78.53
-      ],
-      "hi": [
-        101.28,
-        68.75,
-        78.53
-      ],
-      "sym_extent": 167.1,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        -91.35,
-        -129.933,
-        427.613
-      ]
-    },
-    "reaper_sov_crest_b": {
-      "name": "reaper_sov_crest_b",
-      "mm3_64": "0x3375535D7E886130",
-      "verts": 331,
-      "tris": 241,
-      "lo": [
-        -89.99,
-        -56.7,
-        -77.28
-      ],
-      "hi": [
-        89.99,
-        56.7,
-        77.28
-      ],
-      "sym_extent": 148.5,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        -87.825,
-        -153.5,
-        542.038
-      ]
-    },
-    "reaper_sov_crest_c": {
-      "name": "reaper_sov_crest_c",
-      "mm3_64": "0xC9A6354C868271D4",
-      "verts": 278,
-      "tris": 239,
-      "lo": [
-        -101.28,
-        -68.75,
-        -78.53
-      ],
-      "hi": [
-        101.28,
-        68.75,
-        78.53
-      ],
-      "sym_extent": 167.1,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        91.35,
-        -129.933,
-        427.613
-      ]
-    },
-    "reaper_sov_crest_d": {
-      "name": "reaper_sov_crest_d",
-      "mm3_64": "0x57041A293A0F24CE",
-      "verts": 329,
-      "tris": 239,
-      "lo": [
-        -90.53,
-        -56.7,
-        -77.28
-      ],
-      "hi": [
-        90.53,
-        56.7,
-        77.28
-      ],
-      "sym_extent": 149.4,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        87.281,
-        -153.5,
-        542.038
-      ]
-    },
-    "reaper_sov_crest_e": {
-      "name": "reaper_sov_crest_e",
-      "mm3_64": "0xDDD77CBB2F063D0C",
-      "verts": 266,
-      "tris": 274,
-      "lo": [
-        -71.05,
-        -45.98,
-        -76.52
-      ],
-      "hi": [
-        71.05,
-        45.98,
-        76.52
-      ],
-      "sym_extent": 126.3,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        -62.312,
-        -166.072,
-        635.655
-      ]
-    },
-    "reaper_sov_crest_f": {
-      "name": "reaper_sov_crest_f",
-      "mm3_64": "0x2BCF05B3DC1C5C31",
-      "verts": 183,
-      "tris": 221,
-      "lo": [
-        -51.55,
-        -35.2,
-        -77.19
-      ],
-      "hi": [
-        51.55,
-        35.2,
-        77.19
-      ],
-      "sym_extent": 127.4,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        -59.318,
-        -178.714,
-        741.953
-      ]
-    },
-    "reaper_sov_crest_g": {
-      "name": "reaper_sov_crest_g",
-      "mm3_64": "0xAE33560A7C060C72",
-      "verts": 263,
-      "tris": 273,
-      "lo": [
-        -70.21,
-        -45.98,
-        -76.52
-      ],
-      "hi": [
-        70.21,
-        45.98,
-        76.52
-      ],
-      "sym_extent": 126.3,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        63.153,
-        -166.072,
-        635.655
-      ]
-    },
-    "reaper_sov_crest_h": {
-      "name": "reaper_sov_crest_h",
-      "mm3_64": "0x54E58A00BE73166C",
-      "verts": 183,
-      "tris": 221,
-      "lo": [
-        -51.55,
-        -35.2,
-        -77.19
-      ],
-      "hi": [
-        51.55,
-        35.2,
-        77.19
-      ],
-      "sym_extent": 127.4,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        59.318,
-        -178.714,
-        741.953
-      ]
-    },
-    "reaper_sov_crest_i": {
-      "name": "reaper_sov_crest_i",
-      "mm3_64": "0xA9476ED8A3F129A2",
-      "verts": 262,
-      "tris": 284,
-      "lo": [
-        -93.52,
-        -27.76,
-        -76.58
-      ],
-      "hi": [
-        93.52,
-        27.76,
-        76.58
-      ],
-      "sym_extent": 154.3,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        0.0,
-        -189.505,
-        838.004
-      ]
-    },
-    "reaper_sov_crest_j": {
-      "name": "reaper_sov_crest_j",
-      "mm3_64": "0xBEE756E138B9EEC9",
-      "verts": 208,
-      "tris": 228,
-      "lo": [
-        -70.65,
-        -24.14,
-        -77.15
-      ],
-      "hi": [
-        70.65,
-        24.14,
-        77.15
-      ],
-      "sym_extent": 127.3,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        0.0,
-        -196.476,
-        928.949
-      ]
-    },
-    "reaper_sov_crest_k": {
-      "name": "reaper_sov_crest_k",
-      "mm3_64": "0x700F6AC1359C42F5",
-      "verts": 106,
-      "tris": 94,
-      "lo": [
-        -41.88,
-        -21.13,
-        -72.29
-      ],
-      "hi": [
-        41.88,
-        21.13,
-        72.29
-      ],
-      "sym_extent": 119.3,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        0.0,
-        -202.911,
-        1031.596
-      ]
-    },
-    "reaper_sov_crest_l": {
-      "name": "reaper_sov_crest_l",
-      "mm3_64": "0x51D6E95362AC30E2",
-      "verts": 116,
-      "tris": 106,
-      "lo": [
-        -25.31,
-        -15.7,
-        -57.76
-      ],
-      "hi": [
-        25.31,
-        15.7,
-        57.76
-      ],
-      "sym_extent": 110.0,
-      "drive_bone": "Root",
-      "tex_group": "body",
-      "origin_on_bone_m": [
-        0.0,
-        -212.098,
-        1158.266
+        92.351,
+        38.039,
+        122.416
       ]
     },
     "reaper_sov_claws": {
       "name": "reaper_sov_claws",
       "mm3_64": "0xCEF009A421696EA7",
-      "verts": 393,
-      "tris": 217,
+      "verts": 1477,
+      "tris": 969,
       "lo": [
-        -61.56,
-        -57.2,
-        -90.2
+        -42.05,
+        -111.72,
+        -101.64
       ],
       "hi": [
-        61.56,
-        57.2,
-        90.2
+        42.05,
+        111.72,
+        101.64
       ],
-      "sym_extent": 148.8,
+      "sym_extent": 184.3,
       "drive_bone": "Root",
       "tex_group": "legs",
       "origin_on_bone_m": [
-        -64.705,
-        67.925,
-        -318.039
+        -128.472,
+        -58.532,
+        -28.671
       ]
     },
     "reaper_sov_claws_b": {
       "name": "reaper_sov_claws_b",
       "mm3_64": "0x949DC6EF625F0823",
-      "verts": 400,
-      "tris": 222,
+      "verts": 1476,
+      "tris": 969,
       "lo": [
-        -64.86,
-        -50.08,
-        -91.54
+        -43.96,
+        -112.06,
+        -100.4
       ],
       "hi": [
-        64.86,
-        50.08,
-        91.54
+        43.96,
+        112.06,
+        100.4
       ],
-      "sym_extent": 151.0,
+      "sym_extent": 184.9,
       "drive_bone": "Root",
       "tex_group": "legs",
       "origin_on_bone_m": [
-        68.004,
-        71.383,
-        -316.7
+        126.573,
+        -58.217,
+        -27.554
       ]
     },
     "reaper_sov_claws_c": {
       "name": "reaper_sov_claws_c",
       "mm3_64": "0xB3318C53B5D6DC65",
-      "verts": 876,
-      "tris": 588,
+      "verts": 1119,
+      "tris": 747,
       "lo": [
-        -52.2,
-        -68.36,
-        -74.02
+        -37.45,
+        -56.97,
+        -100.15
       ],
       "hi": [
-        52.2,
-        68.36,
-        74.02
+        37.44,
+        56.97,
+        100.15
       ],
-      "sym_extent": 122.1,
+      "sym_extent": 165.2,
       "drive_bone": "Root",
       "tex_group": "legs",
       "origin_on_bone_m": [
-        -118.331,
-        -123.96,
-        -31.57
+        -142.854,
+        -126.568,
+        141.652
       ]
     },
     "reaper_sov_claws_d": {
       "name": "reaper_sov_claws_d",
       "mm3_64": "0x34FA81FB91558458",
-      "verts": 776,
-      "tris": 486,
+      "verts": 1120,
+      "tris": 747,
       "lo": [
-        -42.05,
-        -67.22,
-        -82.5
+        -39.58,
+        -69.77,
+        -91.6
       ],
       "hi": [
-        42.05,
-        67.22,
-        82.5
+        39.58,
+        69.77,
+        91.6
       ],
-      "sym_extent": 136.1,
+      "sym_extent": 151.1,
       "drive_bone": "Root",
       "tex_group": "legs",
       "origin_on_bone_m": [
-        -128.472,
-        -14.033,
-        -47.808
-      ]
-    },
-    "reaper_sov_claws_e": {
-      "name": "reaper_sov_claws_e",
-      "mm3_64": "0x20AAC912F540D257",
-      "verts": 1559,
-      "tris": 1040,
-      "lo": [
-        -61.91,
-        -117.22,
-        -85.41
-      ],
-      "hi": [
-        61.91,
-        117.22,
-        85.41
-      ],
-      "sym_extent": 193.4,
-      "drive_bone": "Root",
-      "tex_group": "legs",
-      "origin_on_bone_m": [
-        108.631,
-        -63.383,
-        -42.544
-      ]
-    },
-    "reaper_sov_claws_f": {
-      "name": "reaper_sov_claws_f",
-      "mm3_64": "0x05085294815E6B83",
-      "verts": 1387,
-      "tris": 898,
-      "lo": [
-        -65.13,
-        -104.37,
-        -80.8
-      ],
-      "hi": [
-        65.13,
-        104.37,
-        80.8
-      ],
-      "sym_extent": 172.2,
-      "drive_bone": "Root",
-      "tex_group": "legs",
-      "origin_on_bone_m": [
-        -115.173,
-        -118.019,
-        71.716
-      ]
-    },
-    "reaper_sov_claws_g": {
-      "name": "reaper_sov_claws_g",
-      "mm3_64": "0x091612FFE5DCC08D",
-      "verts": 1145,
-      "tris": 752,
-      "lo": [
-        -66.74,
-        -72.76,
-        -72.92
-      ],
-      "hi": [
-        66.73,
-        72.76,
-        72.92
-      ],
-      "sym_extent": 120.3,
-      "drive_bone": "Root",
-      "tex_group": "legs",
-      "origin_on_bone_m": [
-        -113.564,
-        -149.629,
-        154.924
-      ]
-    },
-    "reaper_sov_claws_h": {
-      "name": "reaper_sov_claws_h",
-      "mm3_64": "0xED547D1A04401337",
-      "verts": 1520,
-      "tris": 983,
-      "lo": [
-        -82.68,
-        -100.07,
-        -79.51
-      ],
-      "hi": [
-        82.68,
-        100.07,
-        79.51
-      ],
-      "sym_extent": 165.1,
-      "drive_bone": "Root",
-      "tex_group": "legs",
-      "origin_on_bone_m": [
-        101.387,
-        -113.808,
-        71.029
-      ]
-    },
-    "reaper_sov_claws_i": {
-      "name": "reaper_sov_claws_i",
-      "mm3_64": "0x136C01738D2B3770",
-      "verts": 1195,
-      "tris": 778,
-      "lo": [
-        -91.34,
-        -79.64,
-        -80.95
-      ],
-      "hi": [
-        91.34,
-        79.65,
-        80.95
-      ],
-      "sym_extent": 150.7,
-      "drive_bone": "Root",
-      "tex_group": "legs",
-      "origin_on_bone_m": [
-        98.355,
-        -161.711,
-        156.162
-      ]
-    },
-    "reaper_sov_claws_j": {
-      "name": "reaper_sov_claws_j",
-      "mm3_64": "0x541DCA7A5A37ECD9",
-      "verts": 883,
-      "tris": 618,
-      "lo": [
-        -70.6,
-        -44.95,
-        -117.14
-      ],
-      "hi": [
-        70.6,
-        44.95,
-        117.14
-      ],
-      "sym_extent": 193.3,
-      "drive_bone": "Root",
-      "tex_group": "legs",
-      "origin_on_bone_m": [
-        -107.834,
-        -173.694,
-        324.461
-      ]
-    },
-    "reaper_sov_claws_k": {
-      "name": "reaper_sov_claws_k",
-      "mm3_64": "0x84EAA2E5D2BB0513",
-      "verts": 770,
-      "tris": 541,
-      "lo": [
-        -92.3,
-        -47.36,
-        -93.87
-      ],
-      "hi": [
-        92.3,
-        47.36,
-        93.87
-      ],
-      "sym_extent": 154.9,
-      "drive_bone": "Root",
-      "tex_group": "legs",
-      "origin_on_bone_m": [
-        97.389,
-        -194.374,
-        295.073
+        144.486,
+        -139.261,
+        133.181
       ]
     },
     "reaper_sov_fc_clav": {
@@ -1429,111 +805,63 @@
     "reaper_sov_bl_up": {
       "name": "reaper_sov_bl_up",
       "mm3_64": "0x83B86860372DA0A7",
-      "verts": 460,
-      "tris": 286,
+      "verts": 639,
+      "tris": 455,
       "lo": [
-        -28.54,
-        -47.88,
-        -78.48
+        -43.94,
+        -81.07,
+        -109.63
       ],
       "hi": [
-        28.54,
-        47.88,
-        78.48
+        43.94,
+        81.07,
+        109.62
       ],
-      "sym_extent": 129.5,
+      "sym_extent": 180.9,
       "drive_bone": "LeftLeg01",
       "tex_group": "legs",
       "origin_on_bone_m": [
-        -50.382,
-        -154.009,
-        -264.698
+        -34.982,
+        -120.819,
+        -174.284
       ]
     },
     "reaper_sov_bl_up_b": {
       "name": "reaper_sov_bl_up_b",
       "mm3_64": "0xD2C4B27ABA012859",
-      "verts": 263,
-      "tris": 172,
+      "verts": 798,
+      "tris": 510,
       "lo": [
-        -43.24,
-        -64.46,
-        -71.54
+        -56.39,
+        -79.77,
+        -106.62
       ],
       "hi": [
-        43.24,
-        64.46,
-        71.54
+        56.39,
+        79.77,
+        106.62
       ],
-      "sym_extent": 118.0,
+      "sym_extent": 175.9,
       "drive_bone": "LeftLeg01",
       "tex_group": "legs",
       "origin_on_bone_m": [
-        -34.281,
-        -104.21,
-        -172.913
-      ]
-    },
-    "reaper_sov_bl_up_c": {
-      "name": "reaper_sov_bl_up_c",
-      "mm3_64": "0xA095039AC114309A",
-      "verts": 148,
-      "tris": 85,
-      "lo": [
-        -51.3,
-        -75.02,
-        -73.43
-      ],
-      "hi": [
-        51.3,
-        75.02,
-        73.43
-      ],
-      "sym_extent": 123.8,
-      "drive_bone": "LeftLeg01",
-      "tex_group": "legs",
-      "origin_on_bone_m": [
-        -21.73,
-        -66.139,
-        -114.898
-      ]
-    },
-    "reaper_sov_bl_up_d": {
-      "name": "reaper_sov_bl_up_d",
-      "mm3_64": "0xF43E00EE5BAE8F4C",
-      "verts": 718,
-      "tris": 458,
-      "lo": [
-        -52.39,
-        -75.36,
-        -77.69
-      ],
-      "hi": [
-        52.38,
-        75.36,
-        77.69
-      ],
-      "sym_extent": 128.2,
-      "drive_bone": "LeftLeg01",
-      "tex_group": "legs",
-      "origin_on_bone_m": [
-        -12.628,
-        -45.523,
-        -8.097
+        -16.636,
+        -49.936,
+        -37.028
       ]
     },
     "reaper_sov_bl_mid": {
       "name": "reaper_sov_bl_mid",
       "mm3_64": "0x8422E099E41E2045",
-      "verts": 653,
-      "tris": 453,
+      "verts": 817,
+      "tris": 554,
       "lo": [
-        -27.78,
+        -32.33,
         -49.51,
         -70.41
       ],
       "hi": [
-        27.78,
+        32.33,
         49.51,
         70.41
       ],
@@ -1541,7 +869,7 @@
       "drive_bone": "LeftLeg02",
       "tex_group": "legs",
       "origin_on_bone_m": [
-        -18.945,
+        -14.398,
         -41.201,
         -87.73
       ]
@@ -1549,8 +877,8 @@
     "reaper_sov_bl_mid_b": {
       "name": "reaper_sov_bl_mid_b",
       "mm3_64": "0xA9012F3D21EA01B1",
-      "verts": 325,
-      "tris": 194,
+      "verts": 387,
+      "tris": 221,
       "lo": [
         -39.8,
         -43.09,
@@ -1621,111 +949,63 @@
     "reaper_sov_br_up": {
       "name": "reaper_sov_br_up",
       "mm3_64": "0x4D9379722089D3A3",
-      "verts": 466,
-      "tris": 292,
+      "verts": 646,
+      "tris": 463,
       "lo": [
-        -28.54,
-        -56.42,
-        -78.47
+        -43.93,
+        -83.4,
+        -109.63
       ],
       "hi": [
-        28.54,
-        56.42,
-        78.47
+        43.93,
+        83.4,
+        109.63
       ],
-      "sym_extent": 129.5,
+      "sym_extent": 180.9,
       "drive_bone": "RightLeg01",
       "tex_group": "legs",
       "origin_on_bone_m": [
-        50.335,
-        -162.401,
-        -264.826
+        34.949,
+        -123.049,
+        -174.379
       ]
     },
     "reaper_sov_br_up_b": {
       "name": "reaper_sov_br_up_b",
       "mm3_64": "0x561BF9DF26F63864",
-      "verts": 263,
-      "tris": 172,
+      "verts": 797,
+      "tris": 510,
       "lo": [
-        -43.22,
-        -64.43,
-        -71.56
+        -56.39,
+        -79.76,
+        -106.65
       ],
       "hi": [
-        43.22,
-        64.43,
-        71.56
+        56.39,
+        79.76,
+        106.65
       ],
-      "sym_extent": 118.1,
+      "sym_extent": 176.0,
       "drive_bone": "RightLeg01",
       "tex_group": "legs",
       "origin_on_bone_m": [
-        34.236,
-        -104.076,
-        -173.001
-      ]
-    },
-    "reaper_sov_br_up_c": {
-      "name": "reaper_sov_br_up_c",
-      "mm3_64": "0xB8C7E117A2AA86B7",
-      "verts": 148,
-      "tris": 85,
-      "lo": [
-        -51.3,
-        -74.99,
-        -73.42
-      ],
-      "hi": [
-        51.3,
-        74.99,
-        73.42
-      ],
-      "sym_extent": 123.7,
-      "drive_bone": "RightLeg01",
-      "tex_group": "legs",
-      "origin_on_bone_m": [
-        21.698,
-        -66.056,
-        -114.987
-      ]
-    },
-    "reaper_sov_br_up_d": {
-      "name": "reaper_sov_br_up_d",
-      "mm3_64": "0xADB05C5D56EA4A8A",
-      "verts": 717,
-      "tris": 458,
-      "lo": [
-        -52.39,
-        -75.34,
-        -77.73
-      ],
-      "hi": [
-        52.39,
-        75.34,
-        77.73
-      ],
-      "sym_extent": 128.3,
-      "drive_bone": "RightLeg01",
-      "tex_group": "legs",
-      "origin_on_bone_m": [
-        12.608,
-        -45.461,
-        -8.158
+        16.606,
+        -49.876,
+        -37.079
       ]
     },
     "reaper_sov_br_mid": {
       "name": "reaper_sov_br_mid",
       "mm3_64": "0x7862B2C19DB33749",
-      "verts": 649,
-      "tris": 452,
+      "verts": 817,
+      "tris": 556,
       "lo": [
-        -27.77,
+        -33.02,
         -49.48,
         -70.42
       ],
       "hi": [
-        27.77,
+        33.02,
         49.48,
         70.42
       ],
@@ -1733,7 +1013,7 @@
       "drive_bone": "RightLeg02",
       "tex_group": "legs",
       "origin_on_bone_m": [
-        18.875,
+        13.622,
         -40.988,
         -87.899
       ]
@@ -1741,8 +1021,8 @@
     "reaper_sov_br_mid_b": {
       "name": "reaper_sov_br_mid_b",
       "mm3_64": "0x416E0F9D144564A1",
-      "verts": 320,
-      "tris": 188,
+      "verts": 384,
+      "tris": 218,
       "lo": [
         -39.79,
         -43.08,
@@ -1808,6 +1088,966 @@
         0.713,
         -5.898,
         -22.182
+      ]
+    },
+    "reaper_sov_tail1": {
+      "name": "reaper_sov_tail1",
+      "mm3_64": "0x20965518BB4CE738",
+      "verts": 63,
+      "tris": 37,
+      "lo": [
+        -71.53,
+        -66.61,
+        -81.22
+      ],
+      "hi": [
+        71.53,
+        66.61,
+        81.22
+      ],
+      "sym_extent": 134.0,
+      "drive_bone": "Tail01",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        -155.334,
+        -38.356,
+        -34.96
+      ]
+    },
+    "reaper_sov_tail1_b": {
+      "name": "reaper_sov_tail1_b",
+      "mm3_64": "0x7CE6B5A7F7D6F50B",
+      "verts": 192,
+      "tris": 90,
+      "lo": [
+        -63.42,
+        -99.62,
+        -88.99
+      ],
+      "hi": [
+        63.42,
+        99.62,
+        89.0
+      ],
+      "sym_extent": 164.4,
+      "drive_bone": "Tail01",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        -47.72,
+        -45.673,
+        -5.493
+      ]
+    },
+    "reaper_sov_tail1_c": {
+      "name": "reaper_sov_tail1_c",
+      "mm3_64": "0x4C5B1ADF71BB7148",
+      "verts": 203,
+      "tris": 138,
+      "lo": [
+        -112.86,
+        -95.79,
+        -99.66
+      ],
+      "hi": [
+        112.86,
+        95.79,
+        99.67
+      ],
+      "sym_extent": 186.2,
+      "drive_bone": "Tail01",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        -102.038,
+        -47.654,
+        111.355
+      ]
+    },
+    "reaper_sov_tail1_d": {
+      "name": "reaper_sov_tail1_d",
+      "mm3_64": "0xD0F2774A25650560",
+      "verts": 193,
+      "tris": 90,
+      "lo": [
+        -75.76,
+        -99.62,
+        -88.99
+      ],
+      "hi": [
+        75.76,
+        99.62,
+        89.0
+      ],
+      "sym_extent": 164.4,
+      "drive_bone": "Tail01",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        65.241,
+        -45.673,
+        -5.493
+      ]
+    },
+    "reaper_sov_tail1_e": {
+      "name": "reaper_sov_tail1_e",
+      "mm3_64": "0x2485F316FDAD58A8",
+      "verts": 60,
+      "tris": 35,
+      "lo": [
+        -66.88,
+        -66.61,
+        -81.22
+      ],
+      "hi": [
+        66.88,
+        66.61,
+        81.22
+      ],
+      "sym_extent": 134.0,
+      "drive_bone": "Tail01",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        159.982,
+        -38.356,
+        -34.96
+      ]
+    },
+    "reaper_sov_tail1_f": {
+      "name": "reaper_sov_tail1_f",
+      "mm3_64": "0x83DA544A3D7D7C5F",
+      "verts": 204,
+      "tris": 137,
+      "lo": [
+        -113.02,
+        -95.79,
+        -99.66
+      ],
+      "hi": [
+        113.02,
+        95.79,
+        99.67
+      ],
+      "sym_extent": 186.5,
+      "drive_bone": "Tail01",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        101.876,
+        -47.654,
+        111.355
+      ]
+    },
+    "reaper_sov_tail1_g": {
+      "name": "reaper_sov_tail1_g",
+      "mm3_64": "0x6EABE82C6E59D6E6",
+      "verts": 250,
+      "tris": 156,
+      "lo": [
+        -102.83,
+        -77.26,
+        -111.23
+      ],
+      "hi": [
+        102.82,
+        77.26,
+        111.23
+      ],
+      "sym_extent": 183.5,
+      "drive_bone": "Tail01",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        -92.435,
+        -75.764,
+        271.855
+      ]
+    },
+    "reaper_sov_tail1_h": {
+      "name": "reaper_sov_tail1_h",
+      "mm3_64": "0x65C5DE36887BAA78",
+      "verts": 306,
+      "tris": 161,
+      "lo": [
+        -89.99,
+        -49.4,
+        -99.81
+      ],
+      "hi": [
+        89.99,
+        49.4,
+        99.81
+      ],
+      "sym_extent": 164.7,
+      "drive_bone": "Tail01",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        -87.825,
+        -103.627,
+        373.321
+      ]
+    },
+    "reaper_sov_tail1_i": {
+      "name": "reaper_sov_tail1_i",
+      "mm3_64": "0x4D686E3E1DBBA67F",
+      "verts": 250,
+      "tris": 156,
+      "lo": [
+        -102.82,
+        -77.26,
+        -111.23
+      ],
+      "hi": [
+        102.83,
+        77.26,
+        111.23
+      ],
+      "sym_extent": 183.5,
+      "drive_bone": "Tail01",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        92.435,
+        -75.764,
+        271.855
+      ]
+    },
+    "reaper_sov_tail1_j": {
+      "name": "reaper_sov_tail1_j",
+      "mm3_64": "0xAEA614D6EAF15773",
+      "verts": 308,
+      "tris": 161,
+      "lo": [
+        -95.96,
+        -49.4,
+        -99.81
+      ],
+      "hi": [
+        95.96,
+        49.4,
+        99.81
+      ],
+      "sym_extent": 164.7,
+      "drive_bone": "Tail01",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        81.856,
+        -103.627,
+        373.321
+      ]
+    },
+    "reaper_sov_tail2": {
+      "name": "reaper_sov_tail2",
+      "mm3_64": "0x8A9940B0F83B7029",
+      "verts": 176,
+      "tris": 111,
+      "lo": [
+        -60.58,
+        -45.03,
+        -75.04
+      ],
+      "hi": [
+        60.58,
+        45.03,
+        75.04
+      ],
+      "sym_extent": 123.8,
+      "drive_bone": "Tail02",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        -58.306,
+        -27.608,
+        61.26
+      ]
+    },
+    "reaper_sov_tail2_b": {
+      "name": "reaper_sov_tail2_b",
+      "mm3_64": "0xF27C876E41E275B9",
+      "verts": 214,
+      "tris": 164,
+      "lo": [
+        -71.88,
+        -46.02,
+        -77.5
+      ],
+      "hi": [
+        71.88,
+        46.02,
+        77.5
+      ],
+      "sym_extent": 127.9,
+      "drive_bone": "Tail02",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        -71.881,
+        -37.025,
+        154.052
+      ]
+    },
+    "reaper_sov_tail2_c": {
+      "name": "reaper_sov_tail2_c",
+      "mm3_64": "0xD31AD7D4DF0AB536",
+      "verts": 174,
+      "tris": 108,
+      "lo": [
+        -67.54,
+        -45.03,
+        -75.04
+      ],
+      "hi": [
+        67.54,
+        45.03,
+        75.04
+      ],
+      "sym_extent": 123.8,
+      "drive_bone": "Tail02",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        51.342,
+        -27.608,
+        61.26
+      ]
+    },
+    "reaper_sov_tail2_d": {
+      "name": "reaper_sov_tail2_d",
+      "mm3_64": "0xA4D18BC2D0505F50",
+      "verts": 214,
+      "tris": 164,
+      "lo": [
+        -73.51,
+        -46.02,
+        -77.5
+      ],
+      "hi": [
+        73.51,
+        46.02,
+        77.5
+      ],
+      "sym_extent": 127.9,
+      "drive_bone": "Tail02",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        70.255,
+        -37.025,
+        154.052
+      ]
+    },
+    "reaper_sov_tail2_e": {
+      "name": "reaper_sov_tail2_e",
+      "mm3_64": "0x0F14877A2336D198",
+      "verts": 222,
+      "tris": 227,
+      "lo": [
+        -71.05,
+        -40.66,
+        -71.53
+      ],
+      "hi": [
+        71.05,
+        40.66,
+        71.53
+      ],
+      "sym_extent": 118.0,
+      "drive_bone": "Tail02",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        -62.312,
+        -42.136,
+        232.65
+      ]
+    },
+    "reaper_sov_tail2_f": {
+      "name": "reaper_sov_tail2_f",
+      "mm3_64": "0x48BAE794CC317BBA",
+      "verts": 190,
+      "tris": 246,
+      "lo": [
+        -49.3,
+        -31.78,
+        -70.41
+      ],
+      "hi": [
+        49.3,
+        31.78,
+        70.41
+      ],
+      "sym_extent": 116.2,
+      "drive_bone": "Tail02",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        -57.497,
+        -39.743,
+        333.18
+      ]
+    },
+    "reaper_sov_tail2_g": {
+      "name": "reaper_sov_tail2_g",
+      "mm3_64": "0x5672EF69BD72F459",
+      "verts": 225,
+      "tris": 228,
+      "lo": [
+        -71.05,
+        -40.66,
+        -71.53
+      ],
+      "hi": [
+        71.05,
+        40.66,
+        71.53
+      ],
+      "sym_extent": 118.0,
+      "drive_bone": "Tail02",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        62.312,
+        -42.136,
+        232.65
+      ]
+    },
+    "reaper_sov_tail2_h": {
+      "name": "reaper_sov_tail2_h",
+      "mm3_64": "0xEE6FE693FF887238",
+      "verts": 190,
+      "tris": 246,
+      "lo": [
+        -49.3,
+        -31.78,
+        -70.41
+      ],
+      "hi": [
+        49.3,
+        31.78,
+        70.41
+      ],
+      "sym_extent": 116.2,
+      "drive_bone": "Tail02",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        57.497,
+        -39.743,
+        333.18
+      ]
+    },
+    "reaper_sov_tail2_i": {
+      "name": "reaper_sov_tail2_i",
+      "mm3_64": "0x3F604FA23C0FE0DA",
+      "verts": 290,
+      "tris": 394,
+      "lo": [
+        -80.24,
+        -24.65,
+        -108.94
+      ],
+      "hi": [
+        80.24,
+        24.66,
+        108.94
+      ],
+      "sym_extent": 179.8,
+      "drive_bone": "Tail02",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        -0.0,
+        -35.608,
+        473.734
+      ]
+    },
+    "reaper_sov_tail2_j": {
+      "name": "reaper_sov_tail2_j",
+      "mm3_64": "0xA8CF1A02CA72538C",
+      "verts": 172,
+      "tris": 186,
+      "lo": [
+        -41.88,
+        -18.11,
+        -107.19
+      ],
+      "hi": [
+        41.88,
+        18.11,
+        107.19
+      ],
+      "sym_extent": 176.9,
+      "drive_bone": "Tail02",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        -0.0,
+        -27.508,
+        687.148
+      ]
+    },
+    "reaper_sov_sho_l": {
+      "name": "reaper_sov_sho_l",
+      "mm3_64": "0x5EAB52167AAB2989",
+      "verts": 117,
+      "tris": 78,
+      "lo": [
+        -27.56,
+        -36.92,
+        -37.02
+      ],
+      "hi": [
+        26.89,
+        29.54,
+        30.93
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "LeftClav",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_sov_sho_l_m": {
+      "name": "reaper_sov_sho_l_m",
+      "mm3_64": "0x90E21FB42BE38699",
+      "verts": 242,
+      "tris": 129,
+      "lo": [
+        -82.86,
+        -58.78,
+        -72.57
+      ],
+      "hi": [
+        38.48,
+        24.31,
+        14.64
+      ],
+      "sym_extent": 136.7,
+      "drive_bone": "LeftClav",
+      "tex_group": "legs",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_sov_sho_r": {
+      "name": "reaper_sov_sho_r",
+      "mm3_64": "0xCD527FDA647A7F25",
+      "verts": 121,
+      "tris": 76,
+      "lo": [
+        -26.89,
+        -36.92,
+        -31.79
+      ],
+      "hi": [
+        27.56,
+        29.54,
+        30.93
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "RigthClav",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_sov_sho_r_m": {
+      "name": "reaper_sov_sho_r_m",
+      "mm3_64": "0x1A854E66860A6D51",
+      "verts": 241,
+      "tris": 134,
+      "lo": [
+        -36.41,
+        -61.38,
+        -76.78
+      ],
+      "hi": [
+        82.86,
+        24.31,
+        14.64
+      ],
+      "sym_extent": 136.7,
+      "drive_bone": "RigthClav",
+      "tex_group": "legs",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_sov_hip_l": {
+      "name": "reaper_sov_hip_l",
+      "mm3_64": "0x5F4A0AE6B08CE8DE",
+      "verts": 66,
+      "tris": 62,
+      "lo": [
+        -28.67,
+        -29.0,
+        -25.7
+      ],
+      "hi": [
+        24.04,
+        23.08,
+        21.41
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "LeftHip",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_sov_hip_l_m": {
+      "name": "reaper_sov_hip_l_m",
+      "mm3_64": "0x2B2676E2F3DD3254",
+      "verts": 157,
+      "tris": 88,
+      "lo": [
+        -58.64,
+        -54.77,
+        -48.42
+      ],
+      "hi": [
+        -9.47,
+        -5.1,
+        3.98
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "LeftHip",
+      "tex_group": "legs",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_sov_hip_r": {
+      "name": "reaper_sov_hip_r",
+      "mm3_64": "0xBA517B20401EA3C1",
+      "verts": 66,
+      "tris": 62,
+      "lo": [
+        -24.04,
+        -29.0,
+        -25.7
+      ],
+      "hi": [
+        28.67,
+        23.08,
+        21.41
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "RightHip",
+      "tex_group": "body",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_sov_hip_r_m": {
+      "name": "reaper_sov_hip_r_m",
+      "mm3_64": "0x846C957AB3B7CC0E",
+      "verts": 157,
+      "tris": 88,
+      "lo": [
+        9.47,
+        -54.77,
+        -48.42
+      ],
+      "hi": [
+        58.64,
+        -5.1,
+        3.98
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "RightHip",
+      "tex_group": "legs",
+      "origin_on_bone_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "reaper_sov_claw_l1": {
+      "name": "reaper_sov_claw_l1",
+      "mm3_64": "0x5EC9F91C4E746401",
+      "verts": 310,
+      "tris": 188,
+      "lo": [
+        -66.73,
+        -55.98,
+        -38.61
+      ],
+      "hi": [
+        66.73,
+        55.98,
+        38.61
+      ],
+      "sym_extent": 110.1,
+      "drive_bone": "LeftClaw02",
+      "tex_group": "legs",
+      "origin_on_bone_m": [
+        -121.535,
+        -77.97,
+        -8.599
+      ]
+    },
+    "reaper_sov_claw_l1_b": {
+      "name": "reaper_sov_claw_l1_b",
+      "mm3_64": "0xCE5508AC09AA699A",
+      "verts": 479,
+      "tris": 354,
+      "lo": [
+        -60.48,
+        -52.44,
+        -46.08
+      ],
+      "hi": [
+        60.48,
+        52.44,
+        46.08
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "LeftClaw02",
+      "tex_group": "legs",
+      "origin_on_bone_m": [
+        -42.756,
+        -34.359,
+        13.861
+      ]
+    },
+    "reaper_sov_claw_l2": {
+      "name": "reaper_sov_claw_l2",
+      "mm3_64": "0xE088088BF04915FE",
+      "verts": 310,
+      "tris": 186,
+      "lo": [
+        -59.35,
+        -59.69,
+        -45.67
+      ],
+      "hi": [
+        59.35,
+        59.69,
+        45.67
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "LeftClaw05",
+      "tex_group": "legs",
+      "origin_on_bone_m": [
+        -89.152,
+        -115.575,
+        -6.593
+      ]
+    },
+    "reaper_sov_claw_l2_b": {
+      "name": "reaper_sov_claw_l2_b",
+      "mm3_64": "0x27A976F2D953BA31",
+      "verts": 482,
+      "tris": 356,
+      "lo": [
+        -55.75,
+        -57.05,
+        -48.33
+      ],
+      "hi": [
+        55.75,
+        57.05,
+        48.33
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "LeftClaw05",
+      "tex_group": "legs",
+      "origin_on_bone_m": [
+        -41.112,
+        -39.159,
+        12.068
+      ]
+    },
+    "reaper_sov_claw_l3": {
+      "name": "reaper_sov_claw_l3",
+      "mm3_64": "0x2F381F7A3F3D4CF1",
+      "verts": 314,
+      "tris": 190,
+      "lo": [
+        -46.82,
+        -67.5,
+        -37.69
+      ],
+      "hi": [
+        46.82,
+        67.5,
+        37.69
+      ],
+      "sym_extent": 111.4,
+      "drive_bone": "LeftClaw08",
+      "tex_group": "legs",
+      "origin_on_bone_m": [
+        -69.61,
+        -130.155,
+        -18.894
+      ]
+    },
+    "reaper_sov_claw_l3_b": {
+      "name": "reaper_sov_claw_l3_b",
+      "mm3_64": "0xF366A448AD7884D7",
+      "verts": 473,
+      "tris": 352,
+      "lo": [
+        -45.58,
+        -64.11,
+        -41.09
+      ],
+      "hi": [
+        45.58,
+        64.11,
+        41.09
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "LeftClaw08",
+      "tex_group": "legs",
+      "origin_on_bone_m": [
+        -27.992,
+        -45.47,
+        14.878
+      ]
+    },
+    "reaper_sov_claw_r1": {
+      "name": "reaper_sov_claw_r1",
+      "mm3_64": "0xB4054166E32ECE67",
+      "verts": 465,
+      "tris": 344,
+      "lo": [
+        -60.26,
+        -48.88,
+        -39.85
+      ],
+      "hi": [
+        60.26,
+        48.88,
+        39.85
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "RightClaw02",
+      "tex_group": "legs",
+      "origin_on_bone_m": [
+        42.788,
+        -31.619,
+        20.553
+      ]
+    },
+    "reaper_sov_claw_r1_b": {
+      "name": "reaper_sov_claw_r1_b",
+      "mm3_64": "0x46600F9B785F30B3",
+      "verts": 320,
+      "tris": 198,
+      "lo": [
+        -63.85,
+        -53.75,
+        -50.6
+      ],
+      "hi": [
+        63.85,
+        53.75,
+        50.6
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "RightClaw02",
+      "tex_group": "legs",
+      "origin_on_bone_m": [
+        118.771,
+        -76.339,
+        -11.8
+      ]
+    },
+    "reaper_sov_claw_r2": {
+      "name": "reaper_sov_claw_r2",
+      "mm3_64": "0xBDA110647A642925",
+      "verts": 310,
+      "tris": 186,
+      "lo": [
+        -59.38,
+        -59.71,
+        -45.63
+      ],
+      "hi": [
+        59.38,
+        59.71,
+        45.63
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "RightClaw05",
+      "tex_group": "legs",
+      "origin_on_bone_m": [
+        88.804,
+        -115.166,
+        -10.819
+      ]
+    },
+    "reaper_sov_claw_r2_b": {
+      "name": "reaper_sov_claw_r2_b",
+      "mm3_64": "0xE16969F8CDCB95BC",
+      "verts": 482,
+      "tris": 356,
+      "lo": [
+        -55.75,
+        -57.05,
+        -48.31
+      ],
+      "hi": [
+        55.75,
+        57.05,
+        48.31
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "RightClaw05",
+      "tex_group": "legs",
+      "origin_on_bone_m": [
+        40.745,
+        -38.724,
+        7.795
+      ]
+    },
+    "reaper_sov_claw_r3": {
+      "name": "reaper_sov_claw_r3",
+      "mm3_64": "0x00FC11AE26333A60",
+      "verts": 326,
+      "tris": 202,
+      "lo": [
+        -45.95,
+        -61.4,
+        -58.68
+      ],
+      "hi": [
+        45.95,
+        61.4,
+        58.68
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "RightClaw08",
+      "tex_group": "legs",
+      "origin_on_bone_m": [
+        63.813,
+        -124.548,
+        -19.648
+      ]
+    },
+    "reaper_sov_claw_r3_b": {
+      "name": "reaper_sov_claw_r3_b",
+      "mm3_64": "0x68E4F78B0078739D",
+      "verts": 456,
+      "tris": 340,
+      "lo": [
+        -45.58,
+        -61.11,
+        -39.84
+      ],
+      "hi": [
+        45.58,
+        61.11,
+        39.84
+      ],
+      "sym_extent": 110.0,
+      "drive_bone": "RightClaw08",
+      "tex_group": "legs",
+      "origin_on_bone_m": [
+        28.288,
+        -42.963,
+        20.449
       ]
     },
     "reaper_sov_eye": {

@@ -334,7 +334,13 @@ impl HostPtr {
         unsafe {
             let h = &*self.0;
             let Some(f) = h.invoke_native else { return false };
-            f(h.ctx, hash, ctx) == VISE_OK
+            if !crate::perf::enabled() {
+                return f(h.ctx, hash, ctx) == VISE_OK;
+            }
+            let t = std::time::Instant::now();
+            let ok = f(h.ctx, hash, ctx) == VISE_OK;
+            crate::perf::native(hash, t);
+            ok
         }
     }
     pub fn emit_event(self, name: &str, payload_json: &str) {

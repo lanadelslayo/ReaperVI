@@ -9,6 +9,7 @@
 use crate::anim::{self, Pose};
 use crate::log;
 use crate::model::{GunMount, MAX_GUNS, ReaperModel};
+use crate::perf;
 use crate::natives::{self, Entity, handle_valid};
 use crate::object_spawn::{self, PollResult};
 use crate::vise_abi::HostPtr;
@@ -43,11 +44,15 @@ struct PartSlot {
     task_idx: Option<usize>,
     timer: f32,
     retries: u32,
+    /// Whether it was last told to show or hide (`None`: not told yet, or due a reminder).
+    shown: Option<bool>,
+    /// The part it is attached to, which carries it along.
+    attached: Option<Entity>,
 }
 
 impl Default for PartSlot {
     fn default() -> Self {
-        Self { state: SlotState::Empty, handle: [0, 0], task_idx: None, timer: 0.0, retries: 0 }
+        Self { state: SlotState::Empty, handle: [0, 0], task_idx: None, timer: 0.0, retries: 0, shown: None, attached: None }
     }
 }
 
@@ -62,6 +67,14 @@ pub struct ReaperRig {
     /// Body parts stay hidden until the whole rig is up (`reveal`), so it doesn't appear piece by
     /// piece (very visible at 2 km, 110-150 parts; 2026-12-22).
     revealed: bool,
+    /// The next core or rod to be told again whether it shows (one a frame, in case the game reset it).
+    remind: usize,
+    /// For each body part, the first one on the same bone (itself if it is that one), which the
+    /// others are attached to.
+    anchor: Vec<usize>,
+    attach: bool,
+    /// Whether body parts were spawned solid.
+    solid: bool,
 }
 
 impl ReaperRig {
@@ -76,11 +89,20 @@ impl ReaperRig {
             logged_missing_models: false,
             logged_models_ready: false,
             revealed: false,
+            remind: 0,
+            anchor: anchors(model),
+            attach: false,
+            solid: false,
         }
     }
 
     pub fn part_count(&self) -> usize {
         self.slots.len()
+    }
+
+    /// Parts the game hasn't made yet.
+    pub fn parts_to_come(&self) -> usize {
+        self.slots.iter().filter(|s| s.state != SlotState::Ready).count()
     }
 
     fn idx_core(&self, gun: usize) -> usize {
@@ -121,6 +143,7 @@ impl ReaperRig {
     pub fn ensure_spawned(&mut self, host: HostPtr, anchor: [f32; 3], dt: f32, solid: bool) -> bool {
         object_spawn::collect_abandoned(host);
 
+        self.solid = solid;
         let hull = self.spec(IDX_HULL);
         let part_count = self.slots.len();
         if !natives::is_model_valid(host, hull.model_hash) {
@@ -146,6 +169,7 @@ impl ReaperRig {
             ));
         }
 
+        let _span = perf::span("parts");
         let mut queued_this_tick = false;
         for i in 0..part_count {
             let spec = self.spec(i);
@@ -193,7 +217,7 @@ impl ReaperRig {
                             natives::set_entity_as_mission_entity(host, h);
                             natives::freeze_entity_position(host, h, true);
                             // Body parts carry boxes fitted to their mesh; glows (`_eyes`, `_glow`) and beams never collide
-                            let glow = i >= self.model.body_parts.len() || spec.name.ends_with("_eyes") || spec.name.ends_with("_glow");
+                            let glow = i >= self.model.body_parts.len() || is_glow(spec.name);
                             if glow || !solid {
                                 natives::disable_entity_collision(host, h);
                             } else {
@@ -236,7 +260,9 @@ impl ReaperRig {
     }
 
     pub fn despawn(&mut self, host: HostPtr) {
-        for slot in &mut self.slots {
+        self.attach = false;
+        // Backwards, so attached parts go before the one that carries them
+        for slot in self.slots.iter_mut().rev() {
             if let Some(tid) = slot.task_idx.take() {
                 object_spawn::abandon_task(tid);
             }
@@ -261,6 +287,76 @@ impl ReaperRig {
                 natives::set_entity_visible(host, h, true);
             }
         }
+    }
+
+    /// Attaches every body part to the first one on its bone from now on.
+    pub fn attach_parts(&mut self) {
+        self.attach = true;
+    }
+
+    /// Attaches the parts that aren't yet (or whose carrier was replaced). Both must be spawned.
+    fn update_attachments(&mut self, host: HostPtr) {
+        for (i, bp) in self.model.body_parts.iter().enumerate() {
+            let a = self.anchor[i];
+            if a == i || self.slots[i].state != SlotState::Ready || self.slots[a].state != SlotState::Ready {
+                continue;
+            }
+            let to = self.slots[a].handle;
+            if self.slots[i].attached == Some(to) {
+                continue;
+            }
+            let from = self.model.body_parts[a].origin;
+            // Parts on one bone are always turned alike, so only the offset between them matters
+            let offset = [bp.origin[0] - from[0], bp.origin[1] - from[1], bp.origin[2] - from[2]];
+            natives::attach_entity(host, self.slots[i].handle, to, offset, self.solid && !is_glow(bp.name));
+            self.slots[i].attached = Some(to);
+        }
+    }
+
+    /// For the timing log: how many parts stand where the pose puts them, and how many solid ones a
+    /// ray meets there.
+    pub fn check_parts(&self, host: HostPtr, ground_origin: [f32; 3], world_yaw: f32, world_pitch_roll: [f32; 2], pose: &Pose, tag: &str) {
+        let (mut worst, mut worst_name, mut solid, mut met) = (0.0f32, "", 0, 0);
+        let mut missed = Vec::new();
+        for (i, bp) in self.model.body_parts.iter().enumerate() {
+            if self.slots[i].state != SlotState::Ready {
+                continue;
+            }
+            let h = self.slots[i].handle;
+            let bone = pose[bp.pose_idx];
+            let world = |p: [f32; 3]| {
+                let r = anim::quat_rot(bone.quat, p);
+                Self::reaper_local_to_world(ground_origin, world_yaw, world_pitch_roll, [bone.pos[0] + r[0], bone.pos[1] + r[1], bone.pos[2] + r[2]])
+            };
+            let want = world(bp.origin);
+            if let Some(at) = natives::get_entity_coords(host, h) {
+                let off = ((at[0] - want[0]).powi(2) + (at[1] - want[1]).powi(2) + (at[2] - want[2]).powi(2)).sqrt();
+                if off > worst {
+                    (worst, worst_name) = (off, bp.name);
+                }
+            }
+            if !self.solid || is_glow(bp.name) {
+                continue;
+            }
+            solid += 1;
+            // Along each axis through its origin, both ways
+            let r = 0.4 * self.model.height_m;
+            let hit = [[r, 0.0, 0.0], [0.0, r, 0.0], [0.0, 0.0, r]].iter().any(|d| {
+                let o = bp.origin;
+                let (a, b) = (world([o[0] + d[0], o[1] + d[1], o[2] + d[2]]), world([o[0] - d[0], o[1] - d[1], o[2] - d[2]]));
+                natives::ray_meets(host, a, b, h) || natives::ray_meets(host, b, a, h)
+            });
+            if hit {
+                met += 1;
+            } else {
+                missed.push(bp.name);
+            }
+        }
+        missed.truncate(8);
+        let attached = self.slots.iter().filter(|s| s.attached.is_some()).count();
+        log::info(&format!(
+            "rig: {tag} check: {attached} parts attached, worst {worst:.2} m out of place ({worst_name}), rays meet {met}/{solid} solid parts, missed {missed:?}"
+        ));
     }
 
     /// Every projector's muzzle (beam origin) in world coordinates, from the animated pose.
@@ -312,7 +408,7 @@ impl ReaperRig {
 
     /// Applies an animated 14-bone BioWare pose atomically to every body entity and projector core.
     pub fn apply_anim_pose(
-        &self,
+        &mut self,
         host: HostPtr,
         ground_origin: [f32; 3],
         world_yaw: f32,
@@ -322,6 +418,9 @@ impl ReaperRig {
         eyes_visible: bool,
         aim: &Aim,
     ) {
+        if self.attach {
+            self.update_attachments(host);
+        }
         let world_q = anim::quat_from_zxy(world_pitch_roll[0], world_pitch_roll[1], world_yaw);
 
         let place = |slot_i: usize, local_pos: [f32; 3], local_quat: [f32; 4]| {
@@ -342,7 +441,13 @@ impl ReaperRig {
         };
 
         // Every body part rides one pose bone, its model origin offset in that bone's frame
+        let mut carries = vec![false; self.model.body_parts.len()];
         for (i, bp) in self.model.body_parts.iter().enumerate() {
+            let a = self.anchor[i];
+            if self.slots[i].attached.is_some_and(|to| self.slots[a].state == SlotState::Ready && self.slots[a].handle == to) {
+                carries[a] = true;
+                continue;
+            }
             let bone = pose[bp.pose_idx];
             let off = anim::quat_rot(bone.quat, bp.origin);
             // The barrels turn about their pivot (their origin) by the aim rotation
@@ -351,6 +456,11 @@ impl ReaperRig {
                 None => bone.quat,
             };
             place(i, [bone.pos[0] + off[0], bone.pos[1] + off[1], bone.pos[2] + off[2]], quat);
+        }
+
+        // The attached parts follow now, not when the game next gets to them
+        for (i, _) in carries.iter().enumerate().filter(|c| *c.1) {
+            natives::process_attachments(host, self.slots[i].handle);
         }
 
         // Projector cores
@@ -363,14 +473,24 @@ impl ReaperRig {
             }
             let h = self.slots[slot_i].handle;
             if eyes_visible {
-                natives::set_entity_visible(host, h, true);
+                self.show(host, slot_i, true);
                 natives::set_entity_coords_no_offset(host, h, pos);
                 natives::set_entity_rotation_rad(host, h, [world_pitch_roll[0], clock_t * 6.5 * spin_dir, world_yaw]);
-            } else {
-                natives::set_entity_visible(host, h, false);
+            } else if self.show(host, slot_i, false) {
                 natives::set_entity_coords_no_offset(host, h, [pos[0], pos[1], pos[2] + 30.0 * self.scale]);
             }
         }
+    }
+
+    /// Shows or hides a core or rod if it isn't already; true if the game was told.
+    fn show(&mut self, host: HostPtr, slot_i: usize, on: bool) -> bool {
+        let slot = &mut self.slots[slot_i];
+        if slot.shown == Some(on) {
+            return false;
+        }
+        slot.shown = Some(on);
+        natives::set_entity_visible(host, slot.handle, on);
+        true
     }
 
     /// Lays one projector's self-lit rods end to end from `from` to `to` (`beam_seg_len_m` each,
@@ -379,7 +499,7 @@ impl ReaperRig {
     /// texture is ME3's beam seen across its width, hot core in the middle, so it reads the same
     /// from any side. A small jitter in that turn makes the noise flicker.
     fn apply_single_stream(
-        &self,
+        &mut self,
         host: HostPtr,
         gun: usize,
         active: bool,
@@ -394,9 +514,8 @@ impl ReaperRig {
         if !active {
             for k in 0..self.beam_segs {
                 let idx = base_slot + k;
-                if self.slots[idx].state == SlotState::Ready {
+                if self.slots[idx].state == SlotState::Ready && self.show(host, idx, false) {
                     let h = self.slots[idx].handle;
-                    natives::set_entity_visible(host, h, false);
                     natives::set_entity_coords_no_offset(host, h, [from[0], from[1], from[2] + 1200.0]);
                 }
             }
@@ -434,11 +553,10 @@ impl ReaperRig {
                 let roll = face_camera_roll(pitch, yaw, pos, cam)
                     + 0.10 * (clock_t * 23.0 * phase_seed + (k as f32) * 1.7).sin()
                     + 0.05 * (clock_t * 61.0 + (k as f32) * 0.9).sin();
-                natives::set_entity_visible(host, h, true);
+                self.show(host, idx, true);
                 natives::set_entity_coords_no_offset(host, h, pos);
                 natives::set_entity_rotation_rad(host, h, [pitch, roll, yaw]);
-            } else {
-                natives::set_entity_visible(host, h, false);
+            } else if self.show(host, idx, false) {
                 natives::set_entity_coords_no_offset(host, h, [from[0], from[1], from[2] + 1200.0]);
             }
         }
@@ -447,7 +565,7 @@ impl ReaperRig {
     /// Drives every projector's beam independently: projector `k` fires from `from[k]` into
     /// `to[k]` while `active[k]` is set.
     pub fn apply_beams(
-        &self,
+        &mut self,
         host: HostPtr,
         active: [bool; MAX_GUNS],
         from: &[[f32; 3]; MAX_GUNS],
@@ -455,11 +573,33 @@ impl ReaperRig {
         cam: [f32; 3],
         clock_t: f32,
     ) {
+        let body = self.model.body_parts.len();
+        if self.slots.len() > body {
+            self.remind = (self.remind + 1) % (self.slots.len() - body);
+            self.slots[body + self.remind].shown = None;
+        }
         for k in 0..self.model.guns.len() {
             let seed = if k % 2 == 0 { 1.0 } else { -1.0 };
             self.apply_single_stream(host, k, active[k], from[k], to[k], cam, clock_t, seed);
         }
     }
+}
+
+/// Parts that never collide.
+fn is_glow(name: &str) -> bool {
+    name.ends_with("_eyes") || name.ends_with("_glow")
+}
+
+/// For each body part, the first one on the same bone. Turning barrels (a gun's `part`) don't stay
+/// aligned with their bone, so each of those is its own.
+fn anchors(model: &ReaperModel) -> Vec<usize> {
+    let turns = |i: usize| model.guns.iter().any(|g| g.part == Some(i));
+    (0..model.body_parts.len())
+        .map(|i| {
+            let bone = model.body_parts[i].pose_idx;
+            (0..i).find(|&k| !turns(i) && !turns(k) && model.body_parts[k].pose_idx == bone).unwrap_or(i)
+        })
+        .collect()
 }
 
 /// The roll (rad) that turns a rod placed at `pos` with `pitch` and `yaw` (rotation order 2,

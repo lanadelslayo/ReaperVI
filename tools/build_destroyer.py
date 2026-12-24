@@ -11,9 +11,11 @@ UE3 -> RAGE mapping (RAGE +Y forward).
 
 Rig: the first 14 pose slots match Sovereign's bank, so the plugin's player, IK and rig code apply:
   0 body (Pelvis)   1 head (Head: the shell and the laser projector)   then per leg (FL, FR, BL, BR)
-  hip (LegBase), up (LegMid), lo (LegTip with its pincher). Slots 14-37 are the head's moving parts:
+  hip (LegBase), up (LegMid), lo (LegTip, the shin). Slots 14-37 are the head's moving parts:
   the four armoured face plates that cover the projector (8 slots: the top plates are one piece each,
   the bottom plates three) and the mouth (mouthBase and its five three-segment claws, 16 slots).
+  Slots 38-81 are the feet, 11 each (`FOOT_PARTS`): the two big claws it stands on, the dew claw and
+  the pistons that work the big claws.
   Every other bone is folded rigidly into the nearest slot bone above it, in the shape it has in
   CB_Idle frame 0.
 
@@ -30,8 +32,8 @@ head, behind the face plates. It becomes a self-lit body part on the head; the b
 face straight ahead of the head once the plates are open (ray-tested 2026-12-22: nothing of the
 Destroyer comes within 25 m of the beam axis in any CB_Fire frame with the plates open).
 
-Animations go to `src/reaper_des_anims.bin` (format RVI5: RVI2 plus the leg chains, CB_Fire, the
-head's child slots, the plate slots, the open-plates clip and the unfold clip).
+Animations go to `src/reaper_des_anims.bin` (format RVI6: RVI2 plus the leg chains, CB_Fire, the
+head's child slots, the plate slots, the open-plates clip, the unfold clip and the feet).
 
 ME3 has no flight or landing animation for the Destroyer. Its folded flight pose here takes the legs
 of Rannoch's `Idle_In_Hole` (`RPR_BOS_Gth002`, BioD_Gth002_220ReaperAwakes.pcc), where they are tucked
@@ -91,12 +93,35 @@ SLOTS = [
      for seg in ("base", "elbow", "tip")]
 HEAD_SLOT = 1
 HEAD_KIDS = list(range(14, len(SLOTS)))           # slots carried by the head
+# 38-81: each foot's moving parts, all carried by its shin (LegTip): the two big claws it stands on
+# (F and R, a hinge piece and the claw), the three-piece dew claw, and the two hydraulic pistons that
+# work the big claws (cylinder on the shin, rod on the claw: the left one on R, the right one on F)
+FOOT_PARTS = [("cf_base", "PincherFBase"), ("cf_tip", "PincherFTip"), ("cr_base", "PincherRBase"), ("cr_tip", "PincherRTip"),
+              ("dew_base", "PincherBase"), ("dew_elbow", "PincherElbow"), ("dew_tip", "PincherTip"),
+              ("cyl_l", "LegTip_LPiston"), ("cyl_r", "LegTip_RPiston"),
+              ("rod_l", "LegTip_LPistonRod"), ("rod_r", "LegTip_RPistonRod")]
+FOOT_SLOT0 = len(SLOTS)
+SLOTS += [(f"{leg}_{part}", f"{bone}_{pb}") for leg, bone in (("fl", "FrontL"), ("fr", "FrontR"), ("bl", "BackL"), ("br", "BackR"))
+          for part, pb in FOOT_PARTS]
 PLATE_SLOTS = [i for i, (n, _) in enumerate(SLOTS) if n.startswith("plate_")]
 OPEN_FRAMES = 11
 # Leg chains in the plugin's order (0 = front centre, which the Destroyer lacks, then FL, FR, BL, BR):
 # (up slot, lo slot). The IK swings LegMid about its joint and LegTip about the knee at its top.
 LEG_CHAINS = [None, (3, 4), (6, 7), (9, 10), (12, 13)]
 LEG_SLOTS = {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}
+
+
+SHIN_SLOT = {1: 4, 2: 7, 3: 10, 4: 13}   # each leg's shin (LegTip)
+
+
+def foot_slot(k, part):
+    """Slot of leg chain `k`'s (1-4) foot part, by its index in FOOT_PARTS."""
+    return FOOT_SLOT0 + (k - 1) * len(FOOT_PARTS) + part
+
+
+CLAW_F_TIP, CLAW_R_TIP = 1, 3
+# The big claws have a leg capsule each (beam tests, breaking into buildings), like the leg parts
+CLAW_CAPSULE_SLOTS = [foot_slot(k, c) for k in (1, 2, 3, 4) for c in (CLAW_F_TIP, CLAW_R_TIP)]
 HIP_BONES = {"FrontL_LegBase": +1, "FrontR_LegBase": -1, "BackL_LegBase": +1, "BackR_LegBase": -1}
 LANDING_HIP_DEG = 34.0   # landing pose without the fold: each leg swung up and out at its hip
 FOLD_FRAMES = 32         # unfold clip: folded (frame 0) to CB_Idle frame 0
@@ -110,11 +135,10 @@ LEG_PREFIXES = ("FrontL_", "FrontR_", "BackL_", "BackR_")
 UNFOLD_DEPTH_DELAY = (0.0, 0.10, 0.20, 0.30)
 UNFOLD_LEG_DELAY = {"BackL_": 0.0, "BackR_": 0.03, "FrontL_": 0.08, "FrontR_": 0.11}
 UNFOLD_OVERSHOOT = (0.10, 0.22, 0.22, 0.35)
-PIN_Z_320 = 2.4          # a foot tip below this x scale is pinned by the plugin (model.rs planted_z_320)
 
 # ME3 material -> texture group
 TEX_GROUPS = {"Shell": "shell", "Head": "head", "Leg": "leg", "Foot": "foot", "Emis": "emis"}
-ANIM_FPS = 10.0
+ANIM_FPS = 15.0          # 10 until 2026-12-23: the claws turn over 100 degrees in under a second
 # Beam rod length. The rig pulls a beam shorter than one rod back behind the muzzle so its end lands
 # on the target; Sovereign's 220 m rods hide that in its 640 m hull, but the Destroyer's beams are
 # often ~100 m, so 220 m rods stuck ~120 m out of its back (seen in game 2026-12-22). 20 m rods
@@ -267,24 +291,57 @@ def build(args, B, profile):
         w = B.qrot(B.qconj(dq(idle0_wr, sb)), tuple(p_idle[k] - idle0_wp[sb][k] for k in range(3)))
         folded.append((tuple(skel.rwp[sb][k] + w[k] for k in range(3)), si))
 
-    # ---- 3. Feet: the pincher's lowest points at idle0 ----
+    # ---- 3. Feet: where the two big claws' points stand ----
+    # ME3's planted feet stand on the points of their two big claws, 18.7 m apart: through CB_Walk's
+    # stance the point midway between them keeps its height to a few centimetres and moves in a straight
+    # line. (Until 2026-12-23 the claws were folded into the shin and the foot was the lowest of their
+    # points at idle0, which ME3 doesn't hold still, so the walk seemed to slip and to float.)
     def idle_pos(si, p_bind):
         sb = slot_bi[si]
         v = B.qrot(dq(idle0_wr, sb), tuple(p_bind[k] - skel.rwp[sb][k] for k in range(3)))
         return tuple(idle0_wp[sb][k] + v[k] for k in range(3))
 
-    feet_idle = {}
+    def carried(wp, wr, p, bi):
+        v = B.qrot(dq(wr, bi), tuple(p[k] - skel.rwp[bi][k] for k in range(3)))
+        return tuple(wp[bi][k] + v[k] for k in range(3))
+
+    claw_pt = {}    # (leg chain, claw slot part) -> (bone, its point in the bind pose)
     for k in (1, 2, 3, 4):
-        lo_si = LEG_CHAINS[k][1]
-        pts_idle = [idle_pos(lo_si, p) for p, si in folded if si == lo_si]
-        zmin = min(q[2] for q in pts_idle)
-        low = [q for q in pts_idle if q[2] < zmin + 60.0]   # the claw tips within 0.6 m (native) of the bottom
-        feet_idle[k] = (sum(q[0] for q in low) / len(low), sum(q[1] for q in low) / len(low), zmin)
+        for part in (CLAW_F_TIP, CLAW_R_TIP):
+            sb = slot_bi[foot_slot(k, part)]
+            o = skel.rwp[sb]
+            claw_pt[k, part] = (sb, max((p for p, bi in mesh_pts if bi == sb), key=lambda p: math.dist(p, o)))
+
+    def claw_points(wp, wr, k):
+        return [carried(wp, wr, claw_pt[k, part][1], claw_pt[k, part][0]) for part in (CLAW_F_TIP, CLAW_R_TIP)]
+
+    walk_info = seqs["CB_Walk"]
+    walk_fk = [skel.fk(psa, walk_info["first"] + k) for k in range(walk_info["frames"])]
+    # The foot point on the shin: the mean, over the planted frames, of the midpoint in the shin's frame
+    foot_bind, spread = {}, {}
+    for k in (1, 2, 3, 4):
+        sb = slot_bi[LEG_CHAINS[k][1]]
+        tips = [claw_points(wp, wr, k) for wp, wr in walk_fk]
+        gaps = [math.dist(*t) for t in tips]
+        spread[k] = statistics.median(sorted(gaps)[len(gaps) // 2:])
+        zs = sorted((t[0][2] + t[1][2]) / 2 for t, g in zip(tips, gaps) if g > 0.99 * spread[k])
+        z_mid = zs[len(zs) // 2]
+        acc, cnt = [0.0, 0.0, 0.0], 0
+        for (wp, wr), t, g in zip(walk_fk, tips, gaps):
+            m = tuple((t[0][j] + t[1][j]) / 2 for j in range(3))
+            if g < 0.99 * spread[k] or abs(m[2] - z_mid) > 40.0:
+                continue
+            w = B.qrot(B.qconj(dq(wr, sb)), tuple(m[j] - wp[sb][j] for j in range(3)))
+            acc = [acc[j] + w[j] for j in range(3)]
+            cnt += 1
+        foot_bind[k] = tuple(skel.rwp[sb][j] + acc[j] / cnt for j in range(3))
+    # Ground level: the lowest foot in CB_Idle frame 0 (its front left one is held about 2 m up there)
+    feet_idle = {k: tuple((a + b) / 2 for a, b in zip(*claw_points(idle0_wp, idle0_wr, k))) for k in (1, 2, 3, 4)}
     ground_z = min(f[2] for f in feet_idle.values())
     ref_x = sum(f[0] for f in feet_idle.values()) / 4.0
     ref_y = sum(f[1] for f in feet_idle.values()) / 4.0
     print("Feet at CB_Idle frame 0 (m, turned): " + ", ".join(
-        f"{['', 'FL', 'FR', 'BL', 'BR'][k]} ({(f[0]-ref_x)*scale:.1f}, {(f[1]-ref_y)*scale:.1f}, {(f[2]-ground_z)*scale:.2f})"
+        f"{['', 'FL', 'FR', 'BL', 'BR'][k]} ({(f[0]-ref_x)*scale:.1f}, {(f[1]-ref_y)*scale:.1f}, {(f[2]-ground_z)*scale:.2f}), claws {spread[k]*scale:.1f} m apart"
         for k, f in feet_idle.items()))
 
     # Foot point in the lo slot's bind frame (RAGE m at 320 m) for the plugin's leg chains
@@ -292,14 +349,8 @@ def build(args, B, profile):
     for k in range(5):
         kk = k if LEG_CHAINS[k] else 1
         up_si, lo_si = LEG_CHAINS[kk]
-        sb = slot_bi[lo_si]
-        f = feet_idle[kk]
-        w = B.qrot(B.qconj(dq(idle0_wr, sb)), tuple(f[j] - idle0_wp[sb][j] for j in range(3)))
-        off = B.ue3_to_rage_vec(tuple(w[j] * scale / hs for j in range(3)))
-        chains.append((up_si, lo_si, off))
-    foot_bind = {k: tuple(skel.rwp[slot_bi[LEG_CHAINS[k][1]]][j] + B.qrot(B.qconj(dq(idle0_wr, slot_bi[LEG_CHAINS[k][1]])),
-                    tuple(feet_idle[k][i] - idle0_wp[slot_bi[LEG_CHAINS[k][1]]][i] for i in range(3)))[j] for j in range(3))
-                 for k in (1, 2, 3, 4)}
+        o = skel.rwp[slot_bi[lo_si]]
+        chains.append((up_si, lo_si, B.ue3_to_rage_vec(tuple((foot_bind[kk][j] - o[j]) * scale / hs for j in range(3)))))
 
     # ---- 4. Animation bank ----
     def pose_of(wp, wr):
@@ -363,44 +414,43 @@ def build(args, B, profile):
     else:
         print("Flight fold: RPR_BOS_Gth002.psa not found, keeping the 34-degree landing pose and no unfold clip")
 
-    walk_info = seqs["CB_Walk"]
-    raw = []
-    for k in range(walk_info["frames"]):
-        wp, wr = skel.fk(psa, walk_info["first"] + k)
-        raw.append((wp, wr, {kk: foot_world(wp, wr, kk) for kk in (1, 2, 3, 4)}))
-    fz = {kk: sorted((r[2][kk][2] - ground_z) * scale for r in raw) for kk in (1, 2, 3, 4)}
-    plant_z = {kk: fz[kk][len(fz[kk]) // 10] for kk in fz}
-    lift = 1.2  # m above its planted height counts as lifted
-    # Body speed per frame: the median backward speed of the feet the plugin pins, i.e. those whose
-    # tip is below PIN_Z_320 x scale once the walk is lowered (below). ME3's planted feet don't all move
-    # back at one speed, so no single speed holds every foot still; the median slips least (worst foot
-    # 10.3 m per stance, the others 4-7 m, against 6-15 m for the old upper median of feet within 1.2 m
-    # of their own planted height, 2026-12-22). The plugin's foot pins absorb the rest.
+    raw = [(wp, wr, {kk: foot_world(wp, wr, kk) for kk in (1, 2, 3, 4)}) for wp, wr in walk_fk]
+    nf = walk_info["frames"]
+    # Each foot's height by its real claw points, its planted height, and when it lifts and lands
+    mid_z, plant_z, lift_land = {}, {}, {}
+    for kk in (1, 2, 3, 4):
+        tips = [claw_points(wp, wr, kk) for wp, wr in walk_fk]
+        mid_z[kk] = [((t[0][2] + t[1][2]) / 2 - ground_z) * scale for t in tips]
+        open_z = sorted(z for z, t in zip(mid_z[kk], tips) if math.dist(*t) > 0.99 * spread[kk])
+        plant_z[kk] = open_z[len(open_z) // 2]
+        top = max(range(nf), key=lambda k: mid_z[kk][k])
+        k = top
+        while mid_z[kk][(k - 1) % nf] > plant_z[kk] + 0.6:
+            k -= 1
+        j = top
+        while mid_z[kk][j % nf] > plant_z[kk] + 0.6:
+            j += 1
+        lift_land[kk] = ((k % nf) / nf, (j % nf) / nf)
+    # CB_Walk stands about 2.4 m higher than CB_Idle: lower it so both stand on the same ground
     walk_dz = sum(plant_z.values()) / len(plant_z)
-    pin_z = PIN_Z_320 * hs
+    # Body speed per frame. The feet work in diagonal pairs, and a pair that has done its push hangs
+    # still under the body for a moment before it lifts; the pair that is pushing carries the body. So
+    # the speed is that of the faster pair (the mean of its planted feet).
     vels = []
-    for k in range(walk_info["frames"]):
-        a, b = raw[k][2], raw[(k + 1) % walk_info["frames"]][2]
-        dxs = [(a[kk][0] - b[kk][0]) * scale * walk_info["rate"] for kk in (1, 2, 3, 4)
-               if (a[kk][2] - ground_z) * scale - walk_dz < pin_z]
-        vels.append(statistics.median(dxs) if dxs else None)
-    known = [v for v in vels if v is not None and v > 0.0]
-    fallback = statistics.median(known) if known else 1.0
-    vels = [v if v is not None and v > 0.0 else fallback for v in vels]
+    for k in range(nf):
+        pair = []
+        for legs in ((1, 4), (2, 3)):
+            dxs = [(raw[k][2][kk][0] - raw[(k + 1) % nf][2][kk][0]) * scale * walk_info["rate"] for kk in legs
+                   if mid_z[kk][k] < plant_z[kk] + 0.6 and mid_z[kk][(k + 1) % nf] < plant_z[kk] + 0.6]
+            if dxs:
+                pair.append(sum(dxs) / len(dxs))
+        vels.append(max([0.0] + pair))
     stomps = []
     for kk in (1, 2, 3, 4):
-        was_up = True
-        for k in range(walk_info["frames"]):
-            z = (raw[k][2][kk][2] - ground_z) * scale
-            up = z > plant_z[kk] + lift
-            if was_up and not up:
-                f = raw[k][2][kk]
-                loc = B.ue3_to_rage_vec(((f[0] - ref_x) * scale, (f[1] - ref_y) * scale, max(0.0, z)))
-                stomps.append((k / walk_info["rate"], LEG_CHAINS[kk][1], loc))
-            was_up = up
+        f = raw[int(round(lift_land[kk][1] * nf)) % nf][2][kk]
+        loc = B.ue3_to_rage_vec(((f[0] - ref_x) * scale, (f[1] - ref_y) * scale, 0.0))
+        stomps.append((lift_land[kk][1] * nf / walk_info["rate"], LEG_CHAINS[kk][1], loc))
     stomps.sort()
-    # CB_Walk carries the body about 1.2 m higher than CB_Idle: its planted pincers never touch
-    # down. Lower the whole walk (by walk_dz, above) so they do (the foot IK lifts any that end up below ground).
     walk_frames = []
     _, wstep, wks = frames("CB_Walk")
     for k in wks:
@@ -428,18 +478,29 @@ def build(args, B, profile):
         open_frames.append(pose_of(*skel.fk(psa, f_closed, override=ov)))
 
     avg_vel = sum(v for v, _ in walk_frames) / len(walk_frames)
-    print(f"Walk: zero-slip speed {avg_vel:.2f} m/s average (median raw {fallback:.2f}); planted foot heights "
+    print(f"Walk: speed {avg_vel:.2f} m/s average; planted foot heights "
           + ", ".join(f"{['', 'FL', 'FR', 'BL', 'BR'][kk]} {plant_z[kk]:.2f} m" for kk in plant_z)
-          + f"; {len(stomps)} foot plants per {walk_info['frames'] / walk_info['rate']:.2f} s cycle; walk lowered {walk_dz:.2f} m")
+          + f"; {nf / walk_info['rate']:.2f} s cycle; walk lowered {walk_dz:.2f} m; feet up "
+          + ", ".join(f"{['', 'FL', 'FR', 'BL', 'BR'][kk]} {a:.2f}-{b:.2f}" for kk, (a, b) in lift_land.items()))
 
     buf = bytearray()
-    buf += struct.pack("<4sIfIIII", b"RVI5", len(SLOTS), ANIM_FPS, len(idle_frames), len(walk_frames), len(stomps), len(fire_frames))
+    buf += struct.pack("<4sIfIIII", b"RVI6", len(SLOTS), ANIM_FPS, len(idle_frames), len(walk_frames), len(stomps), len(fire_frames))
     buf += struct.pack("<f", args.height)
     for up_si, lo_si, off in chains:
         buf += struct.pack("<IIi3f", up_si, lo_si, -1, *off)
     buf += struct.pack("<II", len(open_frames), len(HEAD_KIDS)) + struct.pack(f"<{len(HEAD_KIDS)}I", *HEAD_KIDS)
     buf += struct.pack("<I", len(PLATE_SLOTS)) + struct.pack(f"<{len(PLATE_SLOTS)}I", *PLATE_SLOTS)
     buf += struct.pack("<I", len(unfold_frames))
+    # RVI6: per leg chain its foot parts' slots (FOOT_PARTS order), the two big claws' points in their
+    # own slots' frames (m at 320 m) and when in the walk cycle (0..1) it lifts and lands
+    buf += struct.pack("<I", len(FOOT_PARTS))
+    for k in range(5):
+        kk = k if LEG_CHAINS[k] else 1
+        buf += struct.pack(f"<{len(FOOT_PARTS)}I", *(foot_slot(kk, i) for i in range(len(FOOT_PARTS))))
+        for part in (CLAW_F_TIP, CLAW_R_TIP):
+            sb, pt = claw_pt[kk, part]
+            buf += struct.pack("<3f", *B.ue3_to_rage_vec(tuple((pt[j] - skel.rwp[sb][j]) * scale / hs for j in range(3))))
+        buf += struct.pack("<2f", *lift_land[kk])
 
     def put(pose):
         nonlocal buf
@@ -471,18 +532,43 @@ def build(args, B, profile):
         o = skel.rwp[slot_bi[si]]
         return B.ue3_to_rage_vec(tuple((p[k] - o[k]) * scale for k in range(3)))
 
-    groups = {}   # (slot, group) -> [tri rec]
+    # A triangle's corners don't always follow the same bone. The ones that belong to another slot are
+    # placed where they are in CB_Idle frame 0, not in the bind pose (its claws differ by 30 degrees)
+    bent = 0
+
+    def in_slot(pidx, si):
+        """Point `pidx` in slot `si`'s bind frame."""
+        p, own = folded[pidx]
+        if own == si:
+            return p
+        q = idle_pos(own, p)
+        sb = slot_bi[si]
+        w = B.qrot(B.qconj(dq(idle0_wr, sb)), tuple(q[k] - idle0_wp[sb][k] for k in range(3)))
+        return tuple(skel.rwp[sb][k] + w[k] for k in range(3))
+
+    faces = []   # (slot, group, corners)
     for a, b, c, g in mesh_faces:
         recs = []
         for wi in (a, c, b):   # RAGE winding
             pidx, u, v = mesh_wedges[wi]
-            p, si = folded[pidx]
-            recs.append((p, si, (u, v), (pidx, round(u, 4), round(v, 4))))
+            recs.append((pidx, folded[pidx][1], (u, v), (pidx, round(u, 4), round(v, 4))))
         votes = [r[1] for r in recs]
         si = votes[0] if votes[0] in (votes[1], votes[2]) else votes[1]
         if g == "emis":
             si = HEAD_SLOT
-        groups.setdefault((si, g), []).append([(rage_local(p, si), uv, key) for p, _, uv, key in recs])
+        bent += any(v != si for v in votes)
+        faces.append((si, g, recs))
+    # A few triangles on a foot part in a texture of their own would be a whole prop: the shin takes them
+    count = {}
+    for si, g, _ in faces:
+        count[(si, g)] = count.get((si, g), 0) + 1
+    shin_of = {foot_slot(k, i): SHIN_SLOT[k] for k in (1, 2, 3, 4) for i in range(len(FOOT_PARTS))}
+    groups = {}   # (slot, group) -> [tri rec]
+    for si, g, recs in faces:
+        if si in shin_of and count[(si, g)] < 20:
+            si = shin_of[si]
+        groups.setdefault((si, g), []).append([(rage_local(in_slot(pidx, si), si), uv, key) for pidx, _, uv, key in recs])
+    print(f"{bent} of {len(mesh_faces)} triangles bridge two parts")
 
     # Geometry for the preview renders (tools/preview_destroyer.py); DES_PREVIEW_ONLY=1 stops here
     import pickle
@@ -557,6 +643,9 @@ def build(args, B, profile):
         whole = list({key: vr for (s2, g), recs in groups.items() if s2 == si and g != "emis"
                       for rec in recs for vr, _, key in rec}.values())
         gen_capsules.extend((si, a, b, r) for a, b, r in B.fit_capsules(whole))
+    for si in CLAW_CAPSULE_SLOTS:
+        whole = list({key: vr for (s2, g), recs in groups.items() if s2 == si for rec in recs for vr, _, key in rec}.values())
+        gen_capsules.extend((si, a, b, r) for a, b, r in B.fit_capsules(whole, k=1))
 
     # ---- 7. Projector: the beam leaves the emitter's glowing face, which the open plates expose.
     # The muzzle is the area-weighted centre of the emitter triangles that face forward (normal

@@ -1524,3 +1524,213 @@
     - `ReaperVI-Setup.exe` 54,784 B `73fa3004…`
   - **No ME3 or GTA VI content:** the zip was scanned for asset extensions before upload, and the asi carries no animation banks.
   - The first `gh release create` failed with `422 target_commitish is invalid` because I passed a short SHA. The full SHA worked.
+
+## 2026-12-23 — Performance test with one, two and three Reapers; game crash 45 s after the third landed (no changes to the mod)
+- **User:** plans pseudo-random invasions in freeroam (never in missions) with several Reapers at once, and asked what that costs. They left the game running with Sovereign out: "The game is currently running with sovereign spawned while I have a shower".
+- **Method:** v0.8.0, RTX 3080 10 GB. Scratch `perf\sample.py` reads VISE's `/v1/perf` every 2–3 s for 20–30 s. Frame rate comes from the `frames` counter, so it counts real frames; the user pointed out that DevBridge `status` (90 FPS) probably includes frame generation, and the VODKA log shows `presented_each=3`. The player camera faced away from Sovereign.
+
+  | Reapers out | Real fps | ReaperVI per frame (avg) | Worst p95 | Max | GPU | VRAM |
+  |---|---|---|---|---|---|---|
+  | Sovereign | 27.7 | 1.62 ms | 3.00 ms | 6.03 ms | 86% | 9,488 MiB |
+  | + Destroyer (76 parts) | 28.9 | 2.44 ms | 3.31 ms | 6.28 ms | 99% | 9,504 MiB |
+  | + Harbinger | 27.4 | 3.98 ms | 6.62 ms | 7.95 ms | 95% | 9,512 MiB |
+
+  - No severe hitches during the samples. VODKA's shortest present interval was 33.4 ms, so the game looks capped at 30 fps and these frame rates can hide a cost.
+  - Drawing cost with the Reapers in view was **not** measured: the game crashed first.
+- **First-spawn stall:** 389 ms in ReaperVI at 19:16:14 (`vise.log`: `perf hitch: severe 390868us top ReaperVI 389287us`). `maptypes` registers all 213 `.zdr` (about 0.18 s) and 213 `.ztyp` (about 0.2 s) in one tick, once per session.
+- **Crash, about 19:29:50:** `vodka.exe`, exception 0x80000003 at game image +0xD3BA82.
+  - The code there is the `int3` a pool allocator (+0xD3B9D0) reaches when its free list is empty: a fixed-size game pool was full. The caller (+0xD3B8E0, from a native handler at +0x3E83890 that takes one flag and returns a handle) then registers the result with the current script. Which pool it is isn't known; the dump doesn't contain it.
+  - Stack: game code, then `phonemod-v7.dll+0x3CB5E8` (`mods\phonemod-v7.dll`, PandaMart). ReaperVI isn't on the crashing stack, and logged no warnings. What filled the pool isn't known, so ReaperVI isn't ruled out.
+  - The user's 2026-12-22 21:57 dump is a different crash (0xC0000409 in `nvwgf2umx.dll`).
+  - Logs: `backup\three-reapers-20261223\`. Dump: `%LOCALAPPDATA%\CrashDumps\vodka.exe.1672.dmp`.
+- **Pending:**
+  - Repeat three Reapers with and without `phonemod-v7.dll`, to see whether the crash follows it.
+  - Measure drawing cost with the Reapers in view, against the same view without them.
+  - Spread the model registration over several frames.
+  - Destroyer: planned steps, body tilt and foothold reach limits (discussed, not started). Invasions need several of one class at once and a mission check; neither exists yet.
+
+## 2026-12-23 — Three Reapers with PandaMart off and on: crash not reproduced; drawing cost measured (no changes to the mod)
+- **User:** "Yes, go ahead with PandaMart disabled", as the first half of the off/on comparison proposed in the entry above.
+- **Setup:** v0.8.0 on **VODKA 0.9.1**. The launcher showed v0.9.1; it was 0.9.0 in the earlier tests, and I didn't install it. `mods\phonemod-v7.dll` was renamed to `phonemod-v7.dll.disabled` for the first run and renamed back before the second (SHA-256 `2dda7a576a01f6eb…` before and after). The launcher log confirms it wasn't loaded, then was. Both runs spawned F8, F1, F3 in that order after a fresh launch.
+
+  | Run | Time with three out | Real fps (20 s samples) | ReaperVI avg per frame | Highest max | Crash |
+  |---|---|---|---|---|---|
+  | PandaMart off | over 6 min (19:38:54–19:46) | 22.0–29.3 | 3.7–5.2 ms | 9.40 ms | no |
+  | PandaMart on | about 10 min (from 19:51:24) | 19.7–27.6 | 2.9–4.8 ms | 15.35 ms | no |
+
+- **What this says about the 19:29 crash:** not reproduced, so neither PandaMart nor three Reapers is enough on its own. That session had Sovereign out for over 13 minutes first, and the user had been playing. A slow leak into the pool and a rare one-off are both still possible.
+- **Baseline without Reapers** (fresh launch, PandaMart off): 25.9 fps, GPU 80%, VRAM 9,562 MiB, ReaperVI 0.02 ms. The game is near this PC's limits without them.
+- **Drawing cost:** one fixed scripted camera (`eyecam.py 60 45`), the Destroyer close up with Sovereign and Harbinger behind it, then the same view after despawning all three. GPU 98–99% both times and under the 30 fps cap, so the cap doesn't hide the difference. From VODKA's own 5 s lines:
+
+  | View | Frame time | Draws per frame |
+  |---|---|---|
+  | All three in shot | about 43.9 ms | about 6,275 |
+  | Same view, none | about 42.9 ms | about 5,005 |
+
+  - So about 1 ms and 1,270 draws for the three, from one view, measured once. Script time is the larger part.
+- **One 5.5 s freeze** at 19:42:13 (PandaMart off). VODKA blames pipeline (shader) compiling with a menu open: `pso_wait_ms=5344.6`, card memory 8,642 of 8,439 MB, free PC memory 449 MB of 32 GB. ReaperVI wasn't named. Low memory is a risk for invasions on this PC.
+- **First-spawn stall** again: 291 ms in ReaperVI, plus smaller ones of 56 ms and 38 ms.
+- **Other mods' caught errors:** in all three sessions, while the save loads, the VODKA launcher log shows access violations (0xC0000005) that the game survives: one in `WardrobeStudio.asi+0x415F4` and three to six in Modmee Character Editor's live DLL (`live_*.dll+0x41BB2D`, called from `modmee.asi`). They come before any Reaper is spawned. No link to the pool crash is known.
+- **Tool notes:**
+  - `um win ps` fails with a JSON error while some window title holds a control character, which made `um win ps | grep ... || echo "not running"` report a false "not running". Use `tasklist` or `Get-Process`.
+  - `CAMERA::DESTROY_ALL_CAMS` didn't resolve this time (`not_found`).
+- **Logs:** `backup\three-reapers-20261223\`.
+- **Pending:**
+  - Watch for another +0xD3BA82 crash. If it comes back, compare how long the session ran and which mods were on.
+  - Cut script time: a shared probe budget, detail by distance, and model registration spread over several frames.
+  - Destroyer walking (planned steps, body tilt, reach limits), then invasions.
+
+## 2026-12-23 — Performance groundwork: no first-spawn freeze, cheap spawning, shared probes (after v0.8.0, not released)
+- **User:** "Yes" to starting the performance groundwork proposed for invasions (remove the first-spawn freeze, share the world checks between Reapers, do less for distant ones).
+- **Backup:** `backup\perf-groundwork-20261223\ReaperVI-v0.8.0.asi` (437,760 B, SHA-256 `48b4677b…`) and `ReaperVI.ini` (`f20fa42a…`). `perf_log = true` was added to the installed ini for the tests, then the backup was put back (same hash).
+- **Measuring first:** new `src/perf.rs`, switched on by ini `perf_log` (off by default, read at start-up). Every 10 s it logs the average and worst frame, the time per job (`parts`, `place`, `steer`, `feet`, `legs`, `guns`, `beams`, `glows`, `hunt`, `register`) and the ten costliest natives. `natives::name_of` names them. The "before" run is v0.8.0's behaviour with only this added.
+- **Causes and fixes:**
+  - **First-spawn freeze (286 ms):** `maptypes::request_reaper_addons_once` registered 213 `.zdr` + 213 `.ztyp` in one tick. `maptypes::pump` now does it from `on_tick`, up to 3 ms a frame (`PUMP_BUDGET`), in the same order. The spawn's wait for parts starts once that is done. It took 47 frames, longest 3.4 ms.
+  - **Slow spawning (about 13.5 ms a frame while any Reaper was built, up to 54 ms):** `object_spawn::is_readable_range` and `is_exec_in_image` used `VirtualQuery`, which walks the whole region an address is in to report its size. Measured outside the game: 0.003 ms for a 1 MB region, 0.27 ms for 64 MB, 14.8 ms for 512 MB. Ranges are now checked with a one-byte `ReadProcessMemory` per page, and each executable address in the image is only asked about once.
+  - **Repeated type-table searches (91 in one session):** plugins are ticked from several script programs in turn, and each has the object task type at a different token (`0xe4d`, `0x781f`, `0xaba6`, `0x9079`). Only the last one was cached. All are now kept, and checked against the program's table before use: 4 searches. This alone didn't fix the slow spawning (still 10 ms a frame), so my first explanation was wrong; `VirtualQuery` was the cause.
+  - **Hidden rods and cores** were hidden and moved every frame (about 90 `SET_ENTITY_COORDS_NO_OFFSET` and 90 `SET_ENTITY_ALPHA` calls). `ReaperRig::show` now only acts on a change, with one piece a frame told again in case the game resets it. `beams` went from about 0.65 to 0.1 ms.
+  - **Probes:** the 8 steering probes a frame are shared by the Reapers walking (at least 2 each), so a scan takes longer with more out. Feet are probed one at a time, each still every 0.16 s, instead of all in one frame (`feet` worst 1.8 to about 0.6 ms).
+- **Tried and removed:** leaving a part where it is until it is 0.25 mrad (about a quarter pixel at 1080p) off, seen from the camera. At 1-3 km a walking 2 km Reaper moves more than that every frame, so it skipped nothing.
+- **Result**, three Reapers out, same spawn order, one run each:
+
+  | | v0.8.0 | Now |
+  |---|---|---|
+  | Longest frame, first spawn | 286 ms | 6.7 ms |
+  | Average while building | 15 ms | 1.8-2.2 ms |
+  | Average while walking (10 s windows) | 4.0-5.1 ms | 3.0-3.8 ms |
+  | Severe hitches VISE put down to ReaperVI | 2 | 0 |
+
+- **Verification:** 0 warnings, tests 5/5 (+1 ignored; new `readable_range_checks_every_page`), asi 468,480 B, SHA-256 `bc07ba68…`, installed. In game: all three spawned (107/107, 76/76, 124/124 parts), landed, walked, hunted and fired; the Destroyer was despawned and respawned; no warnings, no crash in about 2.5 min. Screenshots show the legs, beam and HUD as before. Not checked: close up on foot, or the look of the slower steering scan near towers.
+- **Logs:** same backup folder (`ReaperVI-before`, `-step1`, `-step2`, `-final`, `vise-before`, `vise-final`).
+- **Still `0.8.0` in `Cargo.toml`:** bump it before the next release, or it can't be told apart from the published v0.8.0.
+- **Pending:**
+  - `place` (moving about 210 parts one by one) is now about 2.5 of the 3.5 ms. Many hull pieces ride the same bone, so attaching them to one main piece could cut most of that. Collision on attached parts has to be tested.
+  - Destroyer walking (planned steps, body tilt, reach limits), then invasions.
+  - Watch for another +0xD3BA82 crash.
+
+## 2026-12-23 — Parts on one bone attached together; back thighs no longer poke through the shins (after v0.8.0, not released)
+- **User:** "yes, go ahead" to attaching the hull pieces, then, while watching the test, "I'm noticing some clipping issues in the legs while it walks".
+- **Backup:** `backup\attach-parts-20261223\`: the 40 replaced or removed prop files (`assets\`), `parts_gen.rs`, `parts_har.rs`, `reaper_anims.bin`, both rig metadata files, and the logs and first test build (`ReaperVI-attach-test1.asi`, SHA-256 `17f145ab…`). The previous build (`bc07ba68…`) was replaced by that test build without a copy being kept. It can only be rebuilt from source. v0.8.0 is still in `backup\perf-groundwork-20261223\`. `perf_log = true` was in the installed ini for the tests, then the original was put back (`f20fa42a…`).
+
+### Attaching
+- **`src/rig.rs`:** every body part is attached to the first part on the same bone (`anchors`), and only that one is moved each frame. The offset is the difference of their origins, with no turn. A gun's turning barrel (`GunMount.part`) is never attached. Parts are attached when the Reaper is revealed, and again if either one is respawned. `PROCESS_ENTITY_ATTACHMENTS` is called on each carrier after it is moved, so its parts follow in the same frame. Despawning goes backwards, so carriers go last.
+- **`src/natives.rs`:** `attach_entity` (`ATTACH_ENTITY_TO_ENTITY` `0x54F86920946442C7`, 14 cells, bone -1, collision on for solid parts, rotation order 2), `process_attachments` (`0xB3184092721004CE`) and `ray_meets`.
+- **Ini `attach_parts`** (on; read when it spawns). With `perf_log` on, each Reaper's parts are also checked once, 20 s into its patrol (`check_parts`): how far each is from where the pose puts it, and whether rays along its axes meet it.
+- **Result:**
+
+  | | Attached / moved | Furthest out of place | Solid parts met by rays, separate | Attached |
+  |---|---|---|---|---|
+  | Sovereign | 55 / 14 | 0.00 m | 69/69 | 69/69 |
+  | Harbinger | 58 / 11 | 0.00 m | 67/68 | 67/68 |
+  | Destroyer | 23 / 38 | 0.00 m | 50/60 | 50/60 |
+
+  - The parts the rays miss are the same ones before and after, so attaching didn't cause it. The rays only go through each part's origin.
+  - Three Reapers walking, one run each: average 1.6–2.8 ms a frame (was 3.0–3.8), `place` 1.5–1.6 ms in the last four windows (was 2.1–2.5). It saves less than the number of moves suggests, because `SET_ENTITY_ROTATION` on a carrier now costs about 14 µs (was 5–6).
+
+### Back knees
+- **Cause:** the back legs' thighs (`LeftLeg01`, `RightLeg01`) end in two prongs that reach 12 m (at 320 m) past the knee, inside the shin's shell. Past about 80 degrees of knee bend they come out through the back of the shin. ME3's own mesh does the same, with its blended weights too. BioWare's walk bends that knee 51–91 degrees, and a foot lifted onto a roof takes it to 111 (new ignored test `print_leg_bends`). Attaching had nothing to do with it: it only joins parts on the same bone.
+- **Fix (`tools/build_reaper_props.py` `move_knee_prongs`, `PRONG_CUT_320` 2.9):** the thigh's faces are cut across the shin's axis 2.9 m (at 320 m) past the knee, and the far side rides the shin, held where it is in idle frame 0. So it looks the same standing and stays inside the shell as the knee bends. Handing the prongs over in the bind pose didn't work: the mesh was built with a straight knee, so they stuck out in front.
+- **Assets:** Sovereign and Harbinger rebuilt at 2,000 m into scratch. 12 files changed per class (`bl`/`br` `up`, `up_b`, `mid`), 8 are gone (`up_c`, `up_d`), and the other 130 are identical. The bank is unchanged. Each now has 69 body parts (was 73), so 103 and 120 entities.
+- **Checked:** renders at 33, 51, 86, 106 and 111 degrees, then two 20 s recordings of Sovereign walking with its back knees bent hard: no prongs. The prongs now show as panels on the inside of the shin, with a small gap to the thigh at strong bends. Harbinger's knees were not looked at in game.
+
+### Wrong turns
+- I first took the leg in the recording for a front leg, then blamed the frozen shoulder bones. A render of each showed it was neither.
+- My first cut was set for a 640 m Reaper. The installed ones are 2,000 m, so the build would have cut three times too far down. Caught before building.
+
+- **Verification:** 0 warnings, tests 5/5 (+2 ignored), asi 475,136 B, SHA-256 `214009e2…`, installed. In game with parts attached from the start: all three spawned (103/103, 120/120, 76/76), landed, walked and fired, were removed (nothing left behind in the screenshot) and spawned again with the same check results. No warnings or crash in about 2.5 min. Not tested: crashing a vehicle into attached parts or shooting them, and standing on them.
+- **Pending:**
+  - Bones BioWare's walk moves that the builder freezes into the hull at idle frame 0 (at 2,000 m): `Tail02` up to 148 m, `Tail01` 79 m, `LeftClav`/`RigthClav` 58–59 m, upper claws up to 49 m, `LeftHip`/`RightHip` 23–32 m. Giving them their own parts would make the walk livelier and hide the shoulder struts that show at times.
+  - The centre leg's hip pistons (`FrontClav`) hang free when that leg swings back.
+  - Feet are asked to stand on roofs higher than the legs can lift them (94 m at 2,000 m; up to 134 m seen), so they go into the building. This belongs with the reach limits.
+  - The beam's 2D glow starts late when a leg is near the line of sight, leaving a bare rod. The probes name the leg's own parts (`fr_up`, `fc_up_b`), with parts separate and attached. Probably their collision boxes cover more than the leg you see; not confirmed.
+  - Destroyer walking (planned steps, body tilt, reach limits), then invasions. Bump `Cargo.toml` before any release.
+
+## 2026-12-23 — Sovereign and Harbinger move their spire, shoulders, hips and claws; hull pieces no longer inside out (after v0.8.0, not released)
+- **User:** "yes, go ahead" to getting the shoulders, hips, tail and claws moving; then, about a test screenshot of Harbinger from behind, "You can see through the hull".
+- **Backup:** `backup\upper-body-20261223\`: the original prop files that were replaced or removed (`assets\`, 177 files), `ReaperVI-before.asi` (`214009e2…`), the first test build (`ReaperVI-body-test1.asi`, `5d3469ca…`), the builder, `anim.rs`, the part tables, the animation banks, the rig metadata, and both tests' logs. `perf_log = true` was in the installed ini for the tests, then the original was put back (`f20fa42a…`).
+
+### Moving bones
+- **`tools/build_reaper_props.py` `ANIM_BONE_SPECS`:** 12 bones that were frozen into the hull at idle frame 0 now have a pose slot and parts of their own: `Tail01`, `Tail02` (the spire), `LeftClav`, `RigthClav`, `LeftHip`, `RightHip`, and `LeftClaw02/05/08`, `RightClaw02/05/08`, each carrying its tip. The claws' inner joints stay on the hull: their pivots never move and they turn at most 2.6 degrees.
+- **Bank (`reaper_anims.bin`, SHA-256 `027ac93d…`, 394,500 B, was 213,396):** 26 slots, was 14. The first 14 slots, the landing pose and the stomps are byte-identical to the old bank. In the landing pose the new bones hold their standing shape. The plugin reads the slot count from the file, so its code needed no change.
+- **In the walk** the shoulders turn up to 40 and 53 degrees, the hips 18 and 29, `Tail01` 10, `Tail02` 7 more, and the claws 5-12.
+- **Faces that span two parts** put every corner where it is in idle frame 0. Left in the bind pose, they made spikes at Harbinger's claws (caught in a render).
+- **Spire joints (`BODY_JOINTS`):** the two sides' edges drift up to 21 m apart. Each side now carries a strip copied from the other side. It starts on its own edge and slopes under the other side, 12.5 m deep at its far end 37.5 m away. Sky seen through the joints in 60 one-sided renders (pixels, moving body against the old frozen one): Sovereign 218 against 210, Harbinger 487 against 540. My first two versions left slits: separate triangles sunk 6 m (1,521 and 2,360), then an unbroken strip still sunk 6 m at its edge (1,020 and 1,572).
+
+### Pieces inside out
+- **Cause:** `build_textured_warship_mesh` turned a piece's triangles round if they seemed to face the piece's own centre. For a hollow piece that guess is wrong, and the game only draws the outside. Today's new split made it wrong for Harbinger's `hull_j`, `hull_r` and `tail1_e`. None of the Sovereign or Harbinger pieces was affected before today.
+- **The Destroyer's `head_head` was flipped too**, before today, so almost certainly in v0.8.0: the cables on its face and in its neck.
+- **Fix:** the guess is gone. The meshes are wound the same way throughout. Rebuilding the Destroyer changes only `reaper_des_head_head.zdr`.
+- **Why the renders missed it:** they drew both sides of every surface, and my capture of the geometry skipped the function at fault. The renderer is one-sided now.
+
+- **Assets:** Sovereign 83 body parts (was 69), 117 entities, 85 models. Harbinger 90 (was 69), 141 entities, 92 models. Destroyer unchanged apart from the one file.
+- **Verification:** 0 warnings, tests 6/6 (+2 ignored). New `sovereign_upper_body_moves_and_stays_on`; `sovereign_bank_unchanged` now checks slots 26 on. asi 477,696 B, SHA-256 `5efb104b…`, installed. In game, three out: all parts spawned (117/117, 141/141, 76/76) and 0.00 m out of place, no warnings, no crash in about 2.5 min. Screenshots from four sides show the hull whole and the spire joints closed on both, and Harbinger's back knees clean.
+  - Rays meet 81/83 and 87/89 solid parts. The two missed on each are `hip_l_m` and `hip_r_m`, whose origins lie outside their meshes, and the rays only go through the origin.
+  - The Destroyer's face cables were checked in a render. The in-game shots don't show them clearly.
+- **Cost, three Reapers walking, one run:** average 2.3-3.1 ms a frame (1.6-2.8 before this, 3.0-3.8 before attaching), `place` 1.5-2.0 ms (was 1.5-1.6). 12 more carriers are moved for each of the two big ones.
+- **Pending:**
+  - The centre leg's hip pistons, feet on roofs higher than the legs reach, and the late beam glow, as in the entry above.
+  - Destroyer walking (planned steps, body tilt, reach limits), then invasions. Bump `Cargo.toml` before any release.
+
+## 2026-12-23 — The Destroyer plans its steps and grips with its feet; three Reapers no longer crash the game (after v0.8.0, not released)
+- **User:** "Yes, start on the destroyer. One thing to watch. Our destroyer seems to have rigid claws on its feet while in mass effect I believe they close a bit when the leg is lifted, and spread back when weight is either put on them or going to be put on them." After watching it in game: "I'm liking how it's looking in game", "Might not be perfect but it's looking pretty good". About the crash: "I didn't close it", and "vodka was updated to 0.9.2, could that have something to do with it?"
+- **Versions:** VODKA 0.9.2 (`VODKA-BUILD-ID:91e3fde53d93-20261223170129`; the user updated it from 0.9.1 at 21:51), VISE 0.9.8.
+- **Backup:** `backup\des-walk-20261223\`: `ReaperVI-before.asi` (`5efb104b…`, 477,696 B), `ReaperVI.ini` (`f20fa42a…`), the 127 `reaper_des_*` files that were installed (`assets\`), `src\`, `tools\`, `reaper_des_anims.bin` (`e34dcfb0…`, 177,240 B) and `reaper_des_meta.json`. Also two test builds (`ReaperVI-walk-test1.asi`, `f79666b5…`; `ReaperVI-walk-test5.asi`, `cb347b24…`) and the logs of every test (`walk-test*`). `perf_log = true` was in the installed ini for the tests, then the original was put back.
+
+### Planned walking (`src/gait.rs`, new)
+- **Before:** the feet followed ME3's walk clip and were pulled onto the ground afterwards, so a step could be asked to go where the leg didn't reach.
+- **Now** each foot picks its foothold as it lifts: straight ahead if that will do, otherwise one of 16 spots round it on two rings, or a shorter step. A spot is marked down for a height change, claws in a wall or over an edge, being near another foot, and a leg stretched past 95.5% or folded under 47% at five moments of the coming stance. Anything too tall to stand on is out.
+- A standing foot and its claws stay on their spots in the world until it lifts. The body's height, pitch and roll follow the feet through springs, and it slows down when a leg is near its reach. It sets off with shorter strides and rolls to a stop when it halts to fire. Turning is tied to the distance walked.
+- Footstep sounds, camera shake and the body's dip now come from real landings. `model.rs`: `catchup_steps` became `planned_steps`, on for the Destroyer only. Sovereign and Harbinger walk as before.
+- `src/anim.rs`: `quat_from_two_vecs` no longer ignores turns under 0.26 degrees, which made planted feet twitch. This touches every class, very slightly.
+
+### Claws
+- **Cause of the stiff feet:** the builder had merged the claws into the shin. ME3's own skeleton moves them.
+- `tools/build_destroyer.py`: 82 pose slots, and the foot's claws, dew claws and pistons are their own parts. A foot group under 20 triangles stays on the shin (126 parts became 120). The Destroyer has 135 entities, was 76.
+- **Bank format RVI6:** adds the foot rigs. `src/reaper_des_anims.bin`: 522,252 B, SHA-256 `3bce49ba…`.
+- The two big claws stand spread, each at its own ground height, close as the foot lifts and open just before it lands.
+
+### The crash with three Reapers out
+- **Twice:** 22:17:24, after 2 min 14 s with all three out, and 22:22:44, 10 s after calling all three. Exception `0x80000003` at game image `+0xCB5A5B`. The log to read for this is `%APPDATA%\app.skuza.vodka\logs\launcher.log`. It has the exception and the call stack; Windows leaves no report.
+- **Cause: ours, not VODKA's.** The game keeps one `CScriptEntityExtension` (name hash `0xEF7129CB`) for every entity a script makes, in a list of 400, and stops itself when the list is full. Every Reaper part takes one. Three Reapers used to need 334, and the game's own scripts use 14-19. The Destroyer's new foot parts made that 117 + 141 + 135 = 393. Measured in the running game: 17 before, 152 with the Destroyer out.
+- **Two more lists were on the way to the same end:** `0x3EEA2DA9` (500 slots, fills in step with the first) and `0x89F23F04` (2,000 slots, 500-1,250 used by the game alone).
+- **Fix (`src/pools.rs`, new):** as the plugin loads, before the game builds these lists, the call that looks up each one's size is replaced with `mov eax, slots` (five bytes, one atomic write, only if the 24 bytes there are the expected ones). They get 4,000, 4,000 and 6,000 slots, 944 KB in all. The game's bytes go back on the first tick after the lists exist.
+
+  | List | Pointer | Size lookup | Stock | Now |
+  |---|---|---|---|---|
+  | `CScriptEntityExtension` | `+0x7BC4FD8` | `+0x5B49F90` | 400 | 4,000 |
+  | `0x3EEA2DA9` | `+0x7445E88` | `+0x5B49D37` | 500 | 4,000 |
+  | `0x89F23F04` | `+0x8FE1080` | `+0x5ABB4C0` | 2,000 | 6,000 |
+
+- **A Reaper is also refused** (toast and log line) if fewer slots are free than it has parts, with 60 kept for the game. This check includes `fwScriptGuid` (1,850 slots, not raised because other code reads its size; room for about eleven Reapers). The refusal has not been seen in game.
+- **Other lists that fill up but are safe:** `0x80D4DB9A` (256) is full with three Reapers out, and `0x4D6735AE` (512) swings between about 250 and 505. The game checks for room in both before it adds anything. What it leaves out when they are full isn't known. `0x5A7FA136` (1,200) went from 241 to about 520.
+- **Not a leak:** sending all three away gave every slot back (407 to 14).
+- **Not explained:** the 19:29 crash at `+0xD3BA82` was another full list of 400 (`0x6DB663AB`). It read 0 in use in every sample today.
+
+### Feet over open water
+- **Seen while filming a landing:** one of the hind feet stood in the air over the bay. The game only keeps the map's collision in memory near the player, and where there is none `get_ground_z` returned `GET_APPROX_HEIGHT_FOR_POINT`, which over water is the shore's height (2.5 m). The big two never have collision round their feet, so theirs did the same over water.
+- **Fix (`src/natives.rs`, `unloaded_ground`):** `GET_APPROX_FLOOR_FOR_POINT` (`0xB0D1AE7ACC9AEE5C`) gives the lowest point of the same map square. Where the highest is under 4 m and the lowest under -4 m, the feet now go to the lowest, 15 m down at most. It read -8.5 where feet on loaded map stood at -8. A square with a building in it as well keeps its height, so a foot can still stand too high at the water's edge.
+
+### Checks
+- **Build:** 0 warnings, tests 16/16 (+2 ignored), new: seven for the walk (flat, turning, weaving, halting, hill, town, towers), two for `pools.rs`, one for `unloaded_ground`. asi 543,232 B, SHA-256 `56badd32…`, installed. (`cb347b24…` was the build before the water fix.)
+- **In game, walking:** steps up to 25 m up or down, legs at most 96% stretched, feet 0.00-0.08 m off their spots, 6-8 steps in 30 s. Claws are usually within 0.7 m of where they should be. The highest 30 s figures were 1.32 and 1.68 m. Feet stood on a round building's roof, roads and water.
+- **In game, three out:** 7 min 15 s with the first list raised, then about 8 min with all three lists raised (`cb347b24…`: 22:53:29-22:57:51 and 22:58:06-23:01:35, sent away and called again between) and about 100 s with the final build. No crash, no warnings in the log. Up to 411 slots were in use, past the old limit of 400.
+- **In game, landing:** filmed from the glide to the first steps. The hind feet touch first, then the front feet, the claws stay open through the brace, and the planned walk takes over without a jump. Over the marina and at the open-water spot that showed the fault, all four feet now stand in the water with the claws open. Sovereign's and Harbinger's feet look right in the city and at the water's edge.
+- **Cost, all three walking:** average 2.7-4.7 ms a frame (was 2.3-3.1), `place` 2.5-3.8 ms (was 1.5-2.0). 133-139 carriers are moved each frame. The Destroyer alone: 1.4-1.9 ms.
+- **Single slow frames:** up to 31 ms, about one 10 s window in eight had one over 8 ms. In the worst ones the plugin's own timed jobs add up to only a few ms. Some fall where a Reaper was sent away or a screenshot was taken; the cause hasn't been looked into.
+- Rays meet 98/119 of the Destroyer's solid parts. The rays only go through each part's origin, and the ones missed are mostly shins and plates whose origins probably lie outside their meshes.
+
+### Pending
+- **From the user, for the Destroyer's gun:** "The destroyer should be able to fire its normal beam while walking but it should be able to charge up a more powerful version that it needs to be stationary to use." and "in at least one point in mass effect 3 it charges, and when it fires it thrusts it's body forward." ME3's `CB_Fire` (65 frames at 30 fps, 2.2 s) is that move, checked offline: the `Root` draws back 5 m in the first 0.53 s, lunges to 9 m in front of where it stood by 1.2 s, dropping 3 m and pitching 14 degrees, and is back at 2.13 s, with the feet planted. (Metres for the 160 m Destroyer.) The bank has the clip at half rate and only the head's part is used. The planner's feet can stay on their spots while the body moves, so the lunge can go on top.
+- Invasions: several of one class, a mission check, a cap, random spawning. With the raised lists the next hard limit is about eleven Reapers; frame time will set the cap long before that.
+- A Destroyer called while a big one stands near the player can land up to 1.8 km away, because it keeps clear of it.
+- Update the dew claws and pistons less often at a distance: `place` is most of the cost.
+- As before: Sovereign's centre-leg pistons, the big two's feet on roofs over 94 m (the planner could do it), and the beam's glow starting late near a leg. Crashing vehicles into attached parts is still untested.
+- Bump `Cargo.toml` before any release.
+
+## 2026-12-24 — Changelog written; everything since v0.8.0 pushed (no release)
+- **User:** "Write up a full changelog and push everything to GitHub as it is, then work on the destroyers attacks".
+- **`CHANGELOG.md`** (new, linked from `README.md`): every version from v0.1.0, from the commits and this log. The work since v0.8.0 is under "Unreleased". `Cargo.toml` stays at 0.8.0, because this isn't a release and the installed build was to go up as it is.
+  - The crash with three Reapers out isn't listed as a fix: v0.8.0's three needed 334 of the 400 slots, so it only came with the Destroyer's new foot parts.
+- **Checked before pushing:** the tracked and new files were copied to an empty folder and `setup_reaper.py --non-interactive --skip-install --skip-audio` was run there. It took a few minutes. All 598 props, the 16 textures, both animation banks, the three part tables and the three metadata files are identical to the installed ones or the repo's. The plugin it compiled is the same size as the installed one (543,232 B).
+- **Scanned** the changes for keys, addresses and email: none. No asset files are tracked.
+- **Git:** committed to `main` and pushed to `origin`. No tag, release or zip.
