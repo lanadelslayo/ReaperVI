@@ -2306,7 +2306,16 @@ The zip has 50 files: the tracked ones without this log, the plugin and the app.
 - Links: a moved game, a good link, an empty folder left behind, a link to another folder, a real folder, a link that can't be made, a wrong GTA VI folder, and textures beside the launcher. Each did the right thing and nothing behind a link was touched.
 - The app ran a stand-in script three times (with, without and with an `ATTENTION:` line after 300 others). It picked up the line each time and forgot it before the next run. The message box itself was not opened; its text was read.
 - `cargo test --release --offline`: 47 passed, 13 ignored. 0 warnings.
-- The whole setup, into a launcher folder with a dead link in place: still running at this commit. The result is added with the release.
+- **The whole setup** (6 min 26 s, reusing the extracted ME3 files), from the staged release folder into a made-up launcher folder whose `game\data` led to a folder that was gone: exit code 0. It took the dead link away, linked `G:\Games\GTA VI\data`, and had nothing for the user's attention. The 605 files in `ReaperVI_assets`, the 16 textures, the 92 sounds, the audio script and the three part tables are byte for byte the installed ones. The test's link was removed afterwards.
+- **Not checked in game:** neither v0.9.0 nor v0.9.1 has been run in the game yet.
+**Published:** commit `8e7208abec1ceaa8f589c68b27d119a422e436e6` on `main`, tag `v0.9.1`, <https://github.com/lanadelslayo/ReaperVI/releases/tag/v0.9.1>. GitHub's digests match the local files.
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `ReaperVI-v0.9.1.zip` (also in `G:\Game Modding\`) | 799,774 B | `5fc6b0ee4880777e1f16caaeaf1986d1071370a7c103145c64de920ed80ba7e8` |
+| `ReaperVI.asi` (also installed in LarpMoreBetter) | 758,272 B | `d117024782a103331118de0dd4ec5c144c8f9326e162e1554b57122e41650bad` |
+| `ReaperVI-Setup.exe` | 56,320 B | `58c640d92b3fae6309984999831ad8148c2ed07d71b9010383c14edba7f7f48a` |
+
 **Backup:** `backup\release-0.9.1-20261224\` (the files before, and `ReaperVI-0.9.0.asi`, the plugin that was installed).
 
 ### Pending
