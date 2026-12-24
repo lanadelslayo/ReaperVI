@@ -2793,6 +2793,24 @@
       ],
       "sym_extent": 110.0,
       "emissive": true
+    },
+    "reaper_des_beam_heavy": {
+      "name": "reaper_des_beam_heavy",
+      "mm3_64": "0x66511BEB64A818A3",
+      "verts": 85,
+      "tris": 128,
+      "lo": [
+        -1.23,
+        -20.0,
+        -1.23
+      ],
+      "hi": [
+        1.23,
+        20.0,
+        1.23
+      ],
+      "sym_extent": 110.0,
+      "emissive": true
     }
   },
   "gun_on_head_m": [

@@ -1734,3 +1734,71 @@
 - **Checked before pushing:** the tracked and new files were copied to an empty folder and `setup_reaper.py --non-interactive --skip-install --skip-audio` was run there. It took a few minutes. All 598 props, the 16 textures, both animation banks, the three part tables and the three metadata files are identical to the installed ones or the repo's. The plugin it compiled is the same size as the installed one (543,232 B).
 - **Scanned** the changes for keys, addresses and email: none. No asset files are tracked.
 - **Git:** committed to `main` and pushed to `origin`. No tag, release or zip.
+
+## 2026-12-24 — The Destroyer's two shots: one on the move, one charged with a lunge
+- **User:** "The destroyer should be able to fire its normal beam while walking but it should be able to charge up a more powerful version that it needs to be stationary to use." and "IIRC in at least one point in mass effect 3 it charges, and when it fires it thrusts it's body forward."
+- **Git:** committed and pushed with the entry after this one. The push before is `b445b03`.
+- **Backup:** `backup\des-attacks-20261224\`: `ReaperVI-before.asi` (543,232 B, `56badd32…`), `ReaperVI.ini` (`f20fa42a…`), `reaper_vi_audio.luau` (`77d21768…`). The source before is `b445b03`.
+
+### Ordinary shot (`src/reaper.rs`)
+- `halt_to_fire` is gone. The charge (3 s), burst (3.4 s), head move and face plates are as they were, but it walks on through them.
+- The beam only leaves the head straight ahead, so while it charges and fires it steers at what it is shooting. At a target of its own that always applies. At a spot on the ground it only applies once that is 0.22 rad off the bow (`MOVING_SHOT_SLACK_RAD`), and the spot is picked on the side it is turning to. In the first run every ground shot took over the steering, and it walked about 340 m away from the player it was hunting.
+- It isn't begun at anything nearer than 65 m, and is broken off (with a log line) if the target is under 25 m away or 0.45 rad off the bow.
+- Its legs don't get in the way: `print_walking_shots` (offline) finds none of 4 ranges blocked at any of 24 points in the walk, up to 14 degrees either side.
+
+### Charged shot
+- **When:** after 2 or 3 ordinary shots (`ReaperClass::charged`, `after`), at 50 m or more. It is put off by up to two more shots if there is only the ground to fire at. Shots are counted as they fire, so a charged one that finds a leg in the way is tried again. The VISE menu has a "Charged Shot" button on the Destroyer's row (`Command::TriggerCharged`).
+- **Charge, 6 s:** it stops, and the steps under way are finished. The slowest took 4.3 s offline, so the draw-back can begin at 4.6 s. If a foot is still in the air then, the draw-back and the shot wait for it.
+- **Lunge:** ME3's own `CB_Fire`. The bank already had it, and only the head's part was used. `AnimBank::fire_body_move` gives the body's move from the clip's first frame, and `BodyMove::apply` puts it on the whole pose after the head's part and before the feet are placed, so the planner's leg IK keeps all four feet on their spots. Measured at 160 m with `print_fire_lunge`: 3.9 m back at 0.5 s, 9.5 m forward at 1.2 s, down by up to 4.8 m, nose 14 degrees down.
+  - The draw-back is slowed to 1.4 s, over the end of the charge. The thrust runs at ME3's speed as the beam fires, is held for the burst, and straightening up runs at 0.7 of ME3's speed.
+  - `Gait::room_for` checks the move against the standing legs first (40 to 98.5% of their length) and scales it down if one would be over-stretched.
+- **Beam, 5 s:** its own rods, `reaper_des_beam_heavy` (2.2x as thick, 40 m each; a prop can't be scaled), blasts x1.8, sweep x1.5, a ring of six blasts where it lands, stronger lights and shake, sound x1.5.
+
+### Beam
+- **It could run out short.** The rods covered 280 m, but it may fire at things 360 m away. The rig now has as many rods as the class's longest shot needs: 22 for the Destroyer (was 14), and Sovereign's and Harbinger's are unchanged. No shot that long has been seen in game.
+- **The Destroyer's beam lands in the red bloom its projector charges with**, not the overlay's white-hot ball (`ReaperClass::hit_ball`), which the charged shot made bigger still. Sovereign and Harbinger keep the ball.
+- 154 entities (120 body parts, 1 core, 22 + 11 rods), was 135. 123 models, was 122.
+- **Assets:** the Destroyer was rebuilt with `build_reaper_props.py --class destroyer`: 244 files identical to the installed ones, 2 new, installed in `ReaperVI_assets\`: `reaper_des_beam_heavy.zdr` (10,528 B, `17d3d377…`) and `.ztyp` (720,912 B, `01589975…`). To uninstall by hand, remove those two as well.
+
+### Checks
+- **Build:** 0 warnings, tests 17/17 (+4 ignored). New: `gait::lunges_over_its_feet`, which halts at 25 points of the walk and then lunges. Feet stay on their spots (0.00 m), claws within 1 m, there is room for 60 to 100% of the move (97% on average), and the last foot is down in 4.3 s at worst. `print_fire_lunge` and `print_walking_shots` only print. asi 555,008 B, SHA-256 `a8daa8c1…`, installed. (`7ff9a42b…`, 555,520 B, was the first run's build, before the steering, impact glow and timing changes.)
+- **Generated files:** `parts_des.rs` was written by the builder. The new line in `parts_gen.rs` and `parts_har.rs` was added by hand and is the same as what the generator writes. 300 `.zdr` and 300 `.ztyp` installed, as `setup_reaper.py` expects.
+- **In game, two runs** (`beam_interval_s = 6`, `perf_log` on; in the second also no storm, noon and a player who can't be hurt): 29 ordinary shots and 4 charged ones. A fifth charged one was filmed only up to its draw-back, because the game was closed on it. No crash and no warnings.
+  - All four charged shots braced at 4.6 s, lunged 100% of the way and fired at about 6 s. Feet 0.00 m off their spots.
+  - Filmed from the side and the front: it steps while the ordinary beam fires; the charged one draws back, thrusts forward, holds, straightens up and walks on.
+  - Two ordinary shots were broken off at 26 degrees off the bow: one while going round a tower, the other as Harbinger landed nearby.
+- **Harbinger** was called as well and fires as before. Sovereign wasn't called in this session. Both went away cleanly while beams were firing.
+- **Cost:** the Destroyer alone 1.5-2.1 ms a frame (was 1.4-1.9). With Harbinger 2.3-2.9 ms.
+- **Not tested:** the "Charged Shot" button. Clicks sent by `um win drive` don't reach VISE's menu. It sets the same flags the timer's charged shots go by.
+- **Seen, not looked into:** claws up to 3.3 m off their spots in some 30 s windows (highest before: 1.68 m), and one foot 1.41 m off as it climbed 18 m out of the bay where no map collision was loaded. Neither came during a charged shot.
+- The ini is back to the original (`f20fa42a…`), the sound script is unchanged, and the game is closed.
+
+## 2026-12-24 — Every beam lands in the red glow
+- **User:** "Yes, swap the white balls for the red glow too", then "push it to github once you're done".
+- **Backup:** `backup\hit-glow-20261224\`: `ReaperVI-before.asi` (555,008 B, `a8daa8c1…`) and `ReaperVI.ini` (`f20fa42a…`).
+- **`src/ui.rs`:** the new `draw_impact_bloom` draws a red bloom where any beam lands. The white-hot ball (`draw_gaussian_orb`) is no longer used there. `ReaperClass::hit_ball` and `VisualFxData::hit_ball`, added in the entry above, are gone again.
+  - The first build (`6b812454…`) used ME3's charge bloom (`draw_charge_me3`). At the big two's size its bright core showed as a flat orange disc with a hard edge. `draw_impact_bloom` keeps the same nine red rings but builds the hot middle from 14 faint discs, each a little smaller.
+- **`src/reaper.rs`:** `at_the_surface` puts the glow where the beam meets the sea (z = 0). It used to be drawn at the seabed behind the water, so it sat beside the spray. New test: `beams_into_the_sea_land_on_it`.
+- **Size:** about ten times as wide as the beam (`9.8 * beam_r_m * width` in radius). That is 5.5 m out from the middle for the Destroyer, as before, 12 m for its charged shot and 43 m for the two big ones.
+
+### Checks
+- **Build:** 0 warnings. Tests: 18 passed, 4 ignored. `ReaperVI.asi` is 555,520 B, SHA-256 `8407635428afdf8e…`, installed with VISE 0.9.9 (logged in `G:\Game Modding\src\MODLOG.md`).
+- **In game,** noon, clear, from a scripted camera 260-300 m from where the beam lands:
+  - Sovereign: 42 shots, 4 photographed, 1 of them into the sea. Harbinger: 43 shots, 3 photographed. The glow is soft-edged, sits on the end of the beam, and on the water for the sea shot.
+  - No warnings or errors in the plugin's log, with all three Reapers out for the last two minutes.
+- **The Destroyer's glow** uses the same drawing at its own size, but hasn't been seen with the softer middle yet. It landed too far from the player to find a target (pending item 3).
+- **Seen with the test camera only:** the beam's and the glow's haze shows faintly over buildings in between. The line-of-sight test needs map collision, and the game only loads that around the player.
+- The ini is back to the original (`f20fa42a…`), the sound script is unchanged, and the game is closed.
+
+### Pending
+In the order the user confirmed on 2026-12-24: fixes first, invasions last.
+1. The Destroyer's claws up to 3.3 m off their spots on steep or underwater ground, and the foot that was 1.41 m off (see the entry above).
+2. Feet at the wrong height: the big two's on roofs over 94 m (the step planner could do it), and feet too high at the water's edge where a map square holds a building.
+3. A Destroyer called while a big one stands near the player can land up to 1.8 km away, because it keeps clear of it.
+4. Sovereign's centre-leg pistons.
+5. The beam's glow starting late near a leg.
+6. Single slow frames, and updating the dew claws and pistons less often at a distance (`place` is most of the cost).
+7. Untested: crashing vehicles into attached parts, and the "no room" message. The 19:29 crash at `+0xD3BA82` can only be watched for.
+8. Invasions: several of one class, a mission check, a cap, random spawning. With the raised lists the next hard limit is about eleven Reapers; frame time will set the cap long before that.
+
+Also: the Destroyer's own ME3 sounds (an extra, just before or after invasions). For the user to try: how often the charged shot comes and how strong it is (`ReaperClass::charged`, first guesses), and the "Charged Shot" button. Bump `Cargo.toml` before any release.

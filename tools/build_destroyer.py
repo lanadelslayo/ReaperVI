@@ -144,6 +144,8 @@ ANIM_FPS = 15.0          # 10 until 2026-12-23: the claws turn over 100 degrees 
 # often ~100 m, so 220 m rods stuck ~120 m out of its back (seen in game 2026-12-22). 20 m rods
 # (14 per beam at 280 m) leave at most 20 m behind the muzzle, inside the head.
 DES_BEAM_SEG_LEN_M = 20.0
+# The charged shot's beam is this many times as thick as the ordinary one
+DES_CHARGED_WIDTH = 2.2
 
 
 def flip_p(p):
@@ -681,6 +683,11 @@ def build(args, B, profile):
     meta["parts"][beam_name] = B.export_emissive_mesh_to_rage(
         B.make_molten_beam_mesh(length=DES_BEAM_SEG_LEN_M, radius=0.7 * hs * 1.6), beam_name, args.out, emissive_dr, donor_typ,
         emissive_tex=dgtex_map["beam_me3"])
+    # Its charged shot's rods, thicker and twice as long (it is never fired at anything that near)
+    charged_name = "reaper_des_beam_heavy"
+    meta["parts"][charged_name] = B.export_emissive_mesh_to_rage(
+        B.make_molten_beam_mesh(length=2 * DES_BEAM_SEG_LEN_M, radius=0.7 * hs * 1.6 * DES_CHARGED_WIDTH), charged_name,
+        args.out, emissive_dr, donor_typ, emissive_tex=dgtex_map["beam_me3"])
     meta["beam_segment_length_m"] = DES_BEAM_SEG_LEN_M
     meta["leg_chains_320"] = [[a, b, [round(x, 3) for x in off]] for a, b, off in chains]
 
@@ -689,7 +696,8 @@ def build(args, B, profile):
         json.dump(meta, f, indent=2)
     B.write_parts_gen_rs(os.path.join(B._SRC_DIR, profile["gen_rs"]), "destroyer", args.height, gen_parts,
                          (core_name, B.mm3_64(core_name)), (beam_name, B.mm3_64(beam_name)), gen_capsules, guns, [],
-                         beam_seg_len_m=DES_BEAM_SEG_LEN_M)
+                         beam_seg_len_m=DES_BEAM_SEG_LEN_M,
+                         charged=(charged_name, B.mm3_64(charged_name), 2 * DES_BEAM_SEG_LEN_M, DES_CHARGED_WIDTH))
     print(f"\nWrote rig metadata -> {args.meta}")
 
 

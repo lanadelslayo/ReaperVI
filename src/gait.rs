@@ -42,6 +42,11 @@ const FRONT_AHEAD_320: f32 = 6.0;
 /// between them.
 const SWING_UP_320: f32 = 23.0;
 const CLEAR_320: f32 = 8.0;
+/// Coming to a stand, steps under way go on at this many cycles a second (its walk is 0.08).
+const HALT_PACE: f32 = 0.08;
+/// While the body lunges over its standing feet, a leg stretches or folds no further than these shares of
+/// its length.
+const LUNGE_LEG: (f32, f32) = (0.40, 0.985);
 /// Share of the swing spent rising, and when it starts to come down.
 const RISE_U: f32 = 0.50;
 const FALL_U: f32 = 0.70;
@@ -424,7 +429,7 @@ impl Gait {
         for &k in self.legs {
             let span = ahead(self.lifts[k], bank.feet[k].land);
             if let Some(w) = &mut self.feet[k].swing {
-                w.u += step.max(dt * 0.055) / span;
+                w.u += step.max(dt * if halt { HALT_PACE } else { 0.055 }) / span;
             }
         }
         if self.go < 0.5 && !halt {
@@ -829,6 +834,26 @@ impl Gait {
         }
     }
 
+    /// How much (0..1) of the body moves `moves` its legs can follow from where its feet stand, with the
+    /// body drawn at `origin` in `pose`.
+    pub fn room_for(&self, bank: &AnimBank, pose: &Pose, moves: &[anim::BodyMove], origin: [f32; 3], yaw: f32, pitch_roll: [f32; 2]) -> f32 {
+        let q = anim::quat_from_zxy(pitch_roll[0], pitch_roll[1], yaw);
+        let fits = |w: f32| {
+            moves.iter().all(|m| {
+                let m = m.share(w);
+                self.legs.iter().all(|&k| {
+                    let h = anim::quat_rot(q, m.point(bank.hip(pose, k)));
+                    let l = dist(std::array::from_fn(|i| origin[i] + h[i]), self.feet[k].pos) / self.reach[k];
+                    // (A leg that is past either already may stay there)
+                    let h0 = anim::quat_rot(q, bank.hip(pose, k));
+                    let l0 = dist(std::array::from_fn(|i| origin[i] + h0[i]), self.feet[k].pos) / self.reach[k];
+                    l < LUNGE_LEG.1.max(l0 + 0.002) && l > LUNGE_LEG.0.min(l0 - 0.002)
+                })
+            })
+        };
+        (0..=20).map(|i| 1.0 - i as f32 * 0.05).find(|&w| fits(w)).unwrap_or(0.0)
+    }
+
     /// Feet standing (not swinging).
     pub fn standing(&self, k: usize) -> bool {
         self.feet[k].swing.is_none()
@@ -1069,6 +1094,61 @@ mod tests {
     fn halts_with_all_feet_down() {
         let r = walk("halt", &flat(), 60.0, 0.4, |_, _| 0.0, |t| (t % 15.0) > 8.0);
         assert!(r.claw_slid < 0.15 && r.miss < 0.05, "{r:?}");
+    }
+
+    /// Halts at every point of the walk, then lunges as for a charged shot: how much of the lunge its
+    /// legs have room for, how long its feet take to come down, and what the lunge does to them.
+    #[test]
+    fn lunges_over_its_feet() {
+        let bank = crate::anim::test_destroyer();
+        let (mut least, mut sum, mut slowest, mut claw) = (f32::MAX, 0.0, 0.0f32, 0.0f32);
+        const N: usize = 25;
+        let charged = crate::model::CLASSES.iter().find_map(|c| c.charged.as_ref()).unwrap();
+        let draw_back = charged.charge_s - crate::reaper::LUNGE_WIND_S;
+        for i in 0..N {
+            let mut g = Gait::new(&bank, LEGS, S);
+            let stand = bank.sample_idle(0.0, S);
+            let feet = bank.foot_tips_local(&stand, S).map(|p| [p[0], p[1], 0.0]);
+            let mut at = g.begin(&feet, [0.0; 3], 0.0, [0.0; 2], &mut |_, _| Stand { z: 0.0, tall: false });
+            let stop = 20.0 + 12.5 * i as f32 / N as f32;
+            let (mut t, mut blend, mut lunge_t, mut room, mut down) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            let mut worst = (0.0f32, 0.0f32);
+            while lunge_t < 2.2 {
+                let h = t > stop;
+                blend += ((if h { 0.0 } else { 1.0 }) - blend) * (DT * if h { 1.6 } else { 0.65 }).min(1.0);
+                let go = g.advance(&bank, DT, 0.4 * blend / bank.walk_duration_s(), h);
+                at[1] += go.travel;
+                g.step(&bank, DT, at, 0.0, go.travel, 0.0, h, &mut |_, _| Stand { z: 0.0, tall: false });
+                let (origin, pr) = (g.origin(at, 0.0), g.pitch_roll());
+                let mut pose = anim::blend_pose(&bank.sample_idle(t, S), &bank.sample_walk(g.phase * bank.walk_duration_s(), S).0, blend);
+                if h && down == 0.0 && g.swinging() == 0 {
+                    down = t - stop;
+                }
+                if t > stop + draw_back && g.swinging() == 0 {
+                    if lunge_t == 0.0 {
+                        let moves = [0.5, 0.8, 1.0, 1.3].map(|t| bank.fire_body_move(t, S).unwrap());
+                        room = g.room_for(&bank, &pose, &moves, origin, 0.0, pr);
+                        g.take_stats();
+                    }
+                    // Held out for a while, as while the beam fires
+                    lunge_t += DT * if lunge_t < 0.5 { 0.36 } else if (1.3..1.32).contains(&lunge_t) { 0.005 } else { 1.0 };
+                    bank.fire_body_move(lunge_t, S).unwrap().share(room).apply(&mut pose);
+                }
+                g.place_feet(&bank, &mut pose, origin, 0.0, pr);
+                if lunge_t > 0.0 {
+                    worst = (worst.0.max(g.stats.miss), worst.1.max(g.stats.claw_miss));
+                }
+                t += DT;
+            }
+            println!("stop at {stop:.1} s: feet down after {down:.1} s, room {room:.2}, foot off {:.2} m, claw off {:.2} m, stretch {:.3}", worst.0, worst.1, g.stats.stretch);
+            (least, sum, slowest, claw) = (least.min(room), sum + room, slowest.max(down), claw.max(worst.1));
+            assert!(worst.0 < 0.05, "a foot was pulled {:.2} m off its spot", worst.0);
+        }
+        println!("room: least {least:.2}, mean {:.2}; slowest to stand {slowest:.1} s", sum / N as f32);
+        assert!(slowest < draw_back, "still putting its feet down when it should draw back: {slowest:.1} s");
+        // (Leaning as far as it does on a hill, a claw comes off its spot as far as there)
+        assert!(claw < 1.0, "a claw was pulled {claw:.2} m off its spot");
+        assert!(least > 0.5, "too little room to lunge: {least:.2}");
     }
 
     #[test]

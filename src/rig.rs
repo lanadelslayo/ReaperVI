@@ -59,9 +59,11 @@ impl Default for PartSlot {
 pub struct ReaperRig {
     model: &'static ReaperModel,
     scale: f32,
-    /// Body parts, then one core per projector, then `beam_segs` rods per projector.
+    /// Body parts, then one core per projector, then `beam_segs` rods per projector, then
+    /// `charged_segs` thicker ones per projector.
     slots: Vec<PartSlot>,
     beam_segs: usize,
+    charged_segs: usize,
     logged_missing_models: bool,
     logged_models_ready: bool,
     /// Body parts stay hidden until the whole rig is up (`reveal`), so it doesn't appear piece by
@@ -80,12 +82,14 @@ pub struct ReaperRig {
 impl ReaperRig {
     pub fn new(model: &'static ReaperModel, max_beam_m: f32) -> Self {
         let beam_segs = (max_beam_m / model.beam_seg_len_m).ceil() as usize;
-        let n = model.body_parts.len() + model.guns.len() * (1 + beam_segs);
+        let charged_segs = model.charged_beam.map_or(0, |b| (max_beam_m / b.seg_len_m).ceil() as usize);
+        let n = model.body_parts.len() + model.guns.len() * (1 + beam_segs + charged_segs);
         Self {
             model,
             scale: model.height_m / 320.0,
             slots: vec![PartSlot::default(); n],
             beam_segs,
+            charged_segs,
             logged_missing_models: false,
             logged_models_ready: false,
             revealed: false,
@@ -113,12 +117,18 @@ impl ReaperRig {
         self.model.body_parts.len() + self.model.guns.len() + gun * self.beam_segs
     }
 
+    fn idx_charged(&self, gun: usize) -> usize {
+        self.idx_beam(self.model.guns.len()) + gun * self.charged_segs
+    }
+
     fn spec(&self, i: usize) -> PartSpec {
         let m = self.model;
         if let Some(b) = m.body_parts.get(i) {
             PartSpec { name: b.name, model_hash: b.model_hash }
         } else if i < self.idx_beam(0) {
             PartSpec { name: m.core_name, model_hash: m.core_hash }
+        } else if let Some(b) = m.charged_beam.filter(|_| i >= self.idx_charged(0)) {
+            PartSpec { name: b.name, model_hash: b.hash }
         } else {
             PartSpec { name: m.beam_name, model_hash: m.beam_hash }
         }
@@ -493,15 +503,16 @@ impl ReaperRig {
         true
     }
 
-    /// Lays one projector's self-lit rods end to end from `from` to `to` (`beam_seg_len_m` each,
-    /// up to `beam_segs`); the last rod is pulled back so it ends exactly at `to`. Each rod is
+    /// Lays one set of a projector's self-lit rods (its first slot, how many, and their length) end to end
+    /// from `from` to `to`; the last rod is pulled back so it ends exactly at `to`. Each rod is
     /// turned about its own axis so its texture's middle (u = 0, local +X) faces the camera: the
     /// texture is ME3's beam seen across its width, hot core in the middle, so it reads the same
     /// from any side. A small jitter in that turn makes the noise flicker.
+    #[allow(clippy::too_many_arguments)]
     fn apply_single_stream(
         &mut self,
         host: HostPtr,
-        gun: usize,
+        (base_slot, segs, seg_len): (usize, usize, f32),
         active: bool,
         from: [f32; 3],
         to: [f32; 3],
@@ -509,10 +520,8 @@ impl ReaperRig {
         clock_t: f32,
         phase_seed: f32,
     ) {
-        let base_slot = self.idx_beam(gun);
-        let seg_len = self.model.beam_seg_len_m;
         if !active {
-            for k in 0..self.beam_segs {
+            for k in 0..segs {
                 let idx = base_slot + k;
                 if self.slots[idx].state == SlotState::Ready && self.show(host, idx, false) {
                     let h = self.slots[idx].handle;
@@ -531,10 +540,10 @@ impl ReaperRig {
         let pitch = dz.atan2(horiz);
         let yaw = (-dx).atan2(dy);
 
-        let needed = ((dist / seg_len).ceil() as usize).clamp(1, self.beam_segs);
+        let needed = ((dist / seg_len).ceil() as usize).clamp(1, segs);
         let half_len = seg_len * 0.5;
 
-        for k in 0..self.beam_segs {
+        for k in 0..segs {
             let idx = base_slot + k;
             if self.slots[idx].state != SlotState::Ready {
                 continue;
@@ -563,11 +572,12 @@ impl ReaperRig {
     }
 
     /// Drives every projector's beam independently: projector `k` fires from `from[k]` into
-    /// `to[k]` while `active[k]` is set.
+    /// `to[k]` while `active[k]` is set, with its thicker rods if `charged[k]`.
     pub fn apply_beams(
         &mut self,
         host: HostPtr,
         active: [bool; MAX_GUNS],
+        charged: [bool; MAX_GUNS],
         from: &[[f32; 3]; MAX_GUNS],
         to: &[[f32; 3]; MAX_GUNS],
         cam: [f32; 3],
@@ -580,7 +590,12 @@ impl ReaperRig {
         }
         for k in 0..self.model.guns.len() {
             let seed = if k % 2 == 0 { 1.0 } else { -1.0 };
-            self.apply_single_stream(host, k, active[k], from[k], to[k], cam, clock_t, seed);
+            let rods = (self.idx_beam(k), self.beam_segs, self.model.beam_seg_len_m);
+            self.apply_single_stream(host, rods, active[k] && !charged[k], from[k], to[k], cam, clock_t, seed);
+            if let Some(b) = self.model.charged_beam {
+                let rods = (self.idx_charged(k), self.charged_segs, b.seg_len_m);
+                self.apply_single_stream(host, rods, active[k] && charged[k], from[k], to[k], cam, clock_t, seed);
+            }
         }
     }
 }

@@ -34,6 +34,16 @@ pub struct LegCapsule {
     pub r: f32,
 }
 
+/// The rods of a class's charged shot: like its beam's, but thicker.
+#[derive(Clone, Copy)]
+pub struct ChargedBeam {
+    pub name: &'static str,
+    pub hash: u64,
+    pub seg_len_m: f32,
+    /// How many times as thick as its ordinary beam.
+    pub width: f32,
+}
+
 /// One class's generated assets.
 pub struct ReaperModel {
     pub height_m: f32,
@@ -44,6 +54,7 @@ pub struct ReaperModel {
     pub beam_name: &'static str,
     pub beam_hash: u64,
     pub beam_seg_len_m: f32,
+    pub charged_beam: Option<ChargedBeam>,
     pub body_parts: &'static [BodyPart],
     pub guns: &'static [GunMount],
     pub leg_capsules: &'static [LegCapsule],
@@ -55,6 +66,19 @@ pub struct ReaperModel {
 pub const MAX_GUNS: usize = 3;
 /// Most eyes any class has.
 pub const MAX_EYES: usize = 6;
+
+/// A stronger shot, for which it stops, plants its feet and charges for longer (the Destroyer). Its whole
+/// body draws back at the end of the charge and lunges as it fires, as in ME3's `CB_Fire`. The beam is
+/// the model's `charged_beam`.
+pub struct ChargedShot {
+    /// Ordinary shots between two of these (least and most).
+    pub after: [u32; 2],
+    pub charge_s: f32,
+    pub fire_s: f32,
+    /// Its blasts and how far it sweeps, against an ordinary shot's.
+    pub blast: f32,
+    pub sweep: f32,
+}
 
 /// How one class behaves. Distances named `_320` are for a 320 m Reaper and are multiplied by
 /// [`ReaperClass::scale`].
@@ -89,9 +113,9 @@ pub struct ReaperClass {
     pub turn_rate: f32,
     /// Seconds a projector charges, then fires.
     pub charge_s: f32,
-    /// It stops walking (eases into its idle) while a projector charges or fires.
-    pub halt_to_fire: bool,
     pub fire_s: f32,
+    /// Ordinary shots are fired on the move.
+    pub charged: Option<ChargedShot>,
     /// Each gun's name and the centre of its firing cone off the heading (rad, + = left).
     pub gun_names: &'static [&'static str],
     pub cone_bias: &'static [f32],
@@ -150,8 +174,8 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         walk_rate: None,
         turn_rate: 1.0,
         charge_s: 2.8,
-        halt_to_fire: false,
         fire_s: 4.8,
+        charged: None,
         gun_names: &["L", "R"],
         // From the arm ports (2026-12-22), each fires forward and to its own side (+-14 deg round its
         // bias). Ray tests of the skinned mesh over SOV_Idle and SOV_Walk (scratch `sovsock\arcs_disc.py`)
@@ -191,8 +215,8 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         walk_rate: None,
         turn_rate: 1.0,
         charge_s: 2.8,
-        halt_to_fire: false,
         fire_s: 4.8,
+        charged: None,
         gun_names: &["L", "M", "R"],
         cone_bias: &[0.34, 0.0, -0.34],
         hunt_offset: 0.0,
@@ -238,9 +262,10 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         turn_rate: 1.25,
         // 1.4 until 2026-12-22; the user wanted a longer charge-up
         charge_s: 3.0,
-        // It plants itself to fire (user, 2026-12-22)
-        halt_to_fire: true,
         fire_s: 3.4,
+        // It fires on the move, and plants itself only for this one (user, 2026-12-23; from 2026-12-22 it
+        // stopped for every shot)
+        charged: Some(ChargedShot { after: [2, 3], charge_s: 6.0, fire_s: 5.0, blast: 1.8, sweep: 1.5 }),
         gun_names: &["M"],
         cone_bias: &[0.0],
         hunt_offset: 0.0,
@@ -263,6 +288,7 @@ pub fn all_models() -> Vec<&'static str> {
     for c in &CLASSES {
         out.extend(c.model.body_parts.iter().map(|b| b.name));
         out.extend([c.model.core_name, c.model.beam_name]);
+        out.extend(c.model.charged_beam.map(|b| b.name));
     }
     out
 }

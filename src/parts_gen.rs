@@ -11,6 +11,7 @@ pub static MODEL: ReaperModel = ReaperModel {
     beam_name: "reaper_sov_beam",
     beam_hash: 0xBFCAD593E5FF78B1,
     beam_seg_len_m: 220.0,
+    charged_beam: None,
     body_parts: &BODY_PARTS,
     guns: &GUNS,
     leg_capsules: &LEG_CAPSULES,

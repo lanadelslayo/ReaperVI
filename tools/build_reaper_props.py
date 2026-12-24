@@ -1232,9 +1232,10 @@ def fit_capsules(verts, k: int = CAPSULES_PER_LEG_PART, pct: float = CAPSULE_RAD
 
 
 def write_parts_gen_rs(path: str, cls: str, height_m: float, parts: list, core: tuple, beam: tuple, capsules: list,
-                       guns: list, eyes: list, beam_seg_len_m: float = BEAM_SEG_LEN_M):
+                       guns: list, eyes: list, beam_seg_len_m: float = BEAM_SEG_LEN_M, charged: tuple = None):
     """Writes src/parts_gen.rs (Sovereign) or src/parts_har.rs (Harbinger): the parts this build
-    produced, in spawn order, its guns and its leg capsules, for the Rust rig (types: src/model.rs)."""
+    produced, in spawn order, its guns and its leg capsules, for the Rust rig (types: src/model.rs).
+    `charged`: the thicker rods of a charged shot (name, hash, rod length, times as thick), if it has one."""
     def vec(v, d):
         return "[" + ", ".join(f"{c:.{d}f}" for c in v) + "]"
 
@@ -1243,7 +1244,7 @@ def write_parts_gen_rs(path: str, cls: str, height_m: float, parts: list, core: 
         "//! rebuild the assets instead. Body parts in spawn order, each driven by one pose bone",
         "//! (`pose_idx`, 0 = Root) with its model origin at `origin` in that bone's frame (RAGE m).",
         "",
-        "use crate::model::{BodyPart, GunMount, LegCapsule, ReaperModel};",
+        "use crate::model::{BodyPart, " + ("ChargedBeam, " if charged else "") + "GunMount, LegCapsule, ReaperModel};",
         "",
         "pub static MODEL: ReaperModel = ReaperModel {",
         f"    height_m: {height_m:.1f},",
@@ -1252,6 +1253,8 @@ def write_parts_gen_rs(path: str, cls: str, height_m: float, parts: list, core: 
         f'    beam_name: "{beam[0]}",',
         f"    beam_hash: 0x{beam[1]:016X},",
         f"    beam_seg_len_m: {beam_seg_len_m:.1f},",
+        "    charged_beam: " + (f'Some(ChargedBeam {{ name: "{charged[0]}", hash: 0x{charged[1]:016X}, '
+                                f'seg_len_m: {charged[2]:.1f}, width: {charged[3]:.1f} }})' if charged else "None") + ",",
         "    body_parts: &BODY_PARTS,",
         "    guns: &GUNS,",
         "    leg_capsules: &LEG_CAPSULES,",

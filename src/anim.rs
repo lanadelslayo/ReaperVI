@@ -94,6 +94,33 @@ impl PartTransform {
 
 pub type Pose = [PartTransform; POSE_SLOTS];
 
+/// A move of the whole body: `by` metres, and turned about the point `about`.
+#[derive(Clone, Copy, Debug)]
+pub struct BodyMove {
+    pub by: [f32; 3],
+    pub turn: [f32; 4],
+    pub about: [f32; 3],
+}
+
+impl BodyMove {
+    /// `w` (0..1) of this move.
+    pub fn share(&self, w: f32) -> Self {
+        Self { by: self.by.map(|v| v * w), turn: quat_slerp([0.0, 0.0, 0.0, 1.0], self.turn, w), about: self.about }
+    }
+
+    pub fn point(&self, p: [f32; 3]) -> [f32; 3] {
+        let r = quat_rot(self.turn, std::array::from_fn(|i| p[i] - self.about[i]));
+        std::array::from_fn(|i| self.about[i] + r[i] + self.by[i])
+    }
+
+    /// Moves every part of the pose with the body (the feet are put back on their spots afterwards).
+    pub fn apply(&self, pose: &mut Pose) {
+        for p in pose.iter_mut() {
+            *p = PartTransform { pos: self.point(p.pos), quat: quat_norm(quat_mul(self.turn, p.quat)) };
+        }
+    }
+}
+
 /// Parts in a foot, in the bank's order: the two big claws it stands on (hinge piece and claw each),
 /// the three-piece dew claw, then the big claws' two pistons (cylinder on the shin, rod on the claw).
 pub const FOOT_PARTS: usize = 11;
@@ -440,6 +467,14 @@ impl AnimBank {
         }
         let (i0, i1, frac) = self.frame_at(time_s, self.fire.len(), false);
         Some(self.rescaled(blend_pose(&self.fire[i0], &self.fire[i1], frac), s))
+    }
+
+    /// How the fire clip moves the body (slot 0) by `time_s` from where it starts: how far (m), its turn,
+    /// and the point it turns about (its place as the clip starts). `None` if the bank has no such clip.
+    pub fn fire_body_move(&self, time_s: f32, s: f32) -> Option<BodyMove> {
+        let (a, b) = (self.sample_fire(0.0, s)?[0], self.sample_fire(time_s, s)?[0]);
+        let undo = [-a.quat[0], -a.quat[1], -a.quat[2], a.quat[3]];
+        Some(BodyMove { by: std::array::from_fn(|i| b.pos[i] - a.pos[i]), turn: quat_norm(quat_mul(b.quat, undo)), about: a.pos })
     }
 
     /// Samples the unfold clip at `u` (0 folded for flight, 1 standing), or `None` if the bank has none.
@@ -900,6 +935,23 @@ mod tests {
         let fire = b.sample_fire(1.0, s).unwrap();
         for &k in &b.head_kids {
             assert!(dist(fire[1].pos, fire[k].pos) < 40.0, "slot {k} is far from the head");
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn print_fire_lunge() {
+        let b = parse(&test_bank(DES_BANK_FILE), 0.0);
+        let s = 0.5;
+        println!("fire clip {:.2} s at {} fps, {} frames", b.fire_duration_s(), b.fps, b.fire.len());
+        let gun = crate::parts_des::MODEL.guns[0];
+        for i in 0..=22 {
+            let t = i as f32 * 0.1;
+            let m = b.fire_body_move(t, s).unwrap();
+            let p = b.sample_fire(t, s).unwrap();
+            let muzzle = crate::rig::ReaperRig::muzzle_local(&gun, &p, [0.0, 0.0, 0.0, 1.0]);
+            let e = quat_to_rage_zxy_rad(m.turn).map(f32::to_degrees);
+            println!("t {t:.1} body by {:.1?} turned (pitch, roll, yaw) {e:.1?} muzzle {muzzle:.1?}", m.by);
         }
     }
 
