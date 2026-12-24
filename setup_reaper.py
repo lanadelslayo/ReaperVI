@@ -875,12 +875,12 @@ def part_tables_digest() -> dict[str, str]:
 def build_reaper_plugin() -> pathlib.Path | None:
     cargo = find_cargo()
     if not cargo:
-        print("  WARNING: Rust/Cargo not found. Skipping ReaperVI.asi build.")
+        needs_attention("Rust (cargo) wasn't found, so ReaperVI.asi was not built.")
         print("           Install Rust (https://rustup.rs) and re-run with `python setup_reaper.py`.")
         return None
     vcvars = find_vcvars64()
     if not vcvars:
-        print("  WARNING: Visual Studio C++ Build Tools (vcvars64.bat) not found. Skipping ReaperVI.asi build.")
+        needs_attention("The Visual Studio C++ Build Tools (vcvars64.bat) weren't found, so ReaperVI.asi was not built.")
         print("           Install 'Desktop development with C++' via Visual Studio Installer and re-run.")
         return None
 
@@ -897,32 +897,73 @@ def build_reaper_plugin() -> pathlib.Path | None:
     return dll
 
 
-def ensure_vise_textures_junction(runner_dir: pathlib.Path, gta6_dir: pathlib.Path):
-    """Ensure vise-textures.asi can find GTA VI's stock data/ttdb pool without editing base game files."""
+def is_folder_link(p: pathlib.Path) -> bool:
+    """A junction or a symbolic link, not a real folder."""
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
+
+
+def is_dead_link(p: pathlib.Path) -> bool:
+    """A folder link to a folder that is gone or empty, as after moving GTA VI."""
+    if not is_folder_link(p):
+        return False
+    try:
+        return not any(os.scandir(p))
+    except FileNotFoundError:
+        return True
+    except OSError as e:
+        return getattr(e, "winerror", 0) in (3, 21, 53, 67)  # no such path, drive not ready, no such server or share
+
+
+def ensure_vise_textures_junction(runner_dir: pathlib.Path, gta6_dir: pathlib.Path) -> str | None:
+    """Ensure vise-textures.asi can find GTA VI's stock data/ttdb pool without editing base game files.
+    Returns what the user has to do if it can't, else None."""
     if (runner_dir / "data" / "ttdb").is_dir():
-        return
-    expected_game_data = runner_dir.parent / "game" / "data"
-    if (expected_game_data / "ttdb").is_dir():
-        return
+        return None
+    link = runner_dir.parent / "game" / "data"
+    if (link / "ttdb").is_dir():
+        return None
+    black = "Until then the Reapers are black, because VISE can't find the game's textures."
     stock_data = gta6_dir / "data"
     if not (stock_data / "ttdb").is_dir():
-        return
-    expected_game_data.parent.mkdir(parents=True, exist_ok=True)
-    print(f"  Linking the game's data folder for vise-textures.asi: {expected_game_data} -> {stock_data}")
-    res = subprocess.run(
-        ["cmd", "/c", "mklink", "/J", str(expected_game_data), str(stock_data)],
-        capture_output=True,
-        text=True,
-    )
-    if res.returncode != 0:
-        print(f"  WARNING: Could not create junction ({res.stderr.strip() or res.stdout.strip()}).")
-        print(f"           Without it the Reapers are black. Set the environment variable VISE_GAME_DIR to {gta6_dir}")
-        print("           before starting the launcher, or make the link yourself:")
-        print(f"           mklink /J \"{expected_game_data}\" \"{stock_data}\"")
+        return f"There is no data\\ttdb in {gta6_dir}. Run the setup again with the right GTA VI folder. {black}"
+    if is_dead_link(link):
+        print(f"  Removing a link to a folder that is gone or empty: {link}")
+        try:
+            os.rmdir(link)  # takes away the link itself, never what it leads to
+        except OSError as e:
+            return f"Delete {link} (a link that leads nowhere) and run the setup again: Windows refused ({e.strerror}). {black}"
+    elif os.path.lexists(link):
+        what = "is a link to another folder" if is_folder_link(link) else "already exists"
+        return f"{link} {what}, without the game's textures in it. Move it away and run the setup again. {black}"
+    print(f"  Linking the game's data folder for vise-textures.asi: {link} -> {stock_data}")
+    try:
+        link.parent.mkdir(parents=True, exist_ok=True)
+        res = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(stock_data)], capture_output=True, text=True)
+        why = "" if res.returncode == 0 else (res.stderr.strip() or res.stdout.strip())
+    except OSError as e:
+        why = e.strerror or str(e)
+    if (link / "ttdb").is_dir():
+        return None
+    return (f"The link from {link} to {stock_data} couldn't be made ({why or 'unknown reason'}). Set the environment "
+            f"variable VISE_GAME_DIR to {gta6_dir}, then restart the launcher. {black}")
 
 
-def verify_vise_runtime(runner_dir: pathlib.Path, gta6_dir: pathlib.Path) -> list[str]:
-    """Verify the VISE runtime files it needs and ttdb texture pool visibility."""
+# What the user should know once the setup is done. Printed again at the very end, one to a line
+# starting with "ATTENTION:", which the setup app shows in its closing message.
+attention: list[str] = []
+
+
+def needs_attention(msg: str):
+    print(f"  WARNING: {msg}")
+    attention.append(msg)
+
+
+def verify_vise_runtime(runner_dir: pathlib.Path) -> list[str]:
+    """Verify the VISE runtime files it needs."""
     warnings: list[str] = []
     required = [
         runner_dir / "vise_core.dll",
@@ -935,16 +976,6 @@ def verify_vise_runtime(runner_dir: pathlib.Path, gta6_dir: pathlib.Path) -> lis
         warnings.append(
             f"Missing VISE runtime files in {runner_dir}: {', '.join(missing)}. "
             "Install VISE v0.9.8 or newer from https://github.com/letilav0/VISE/releases."
-        )
-    has_ttdb = (
-        safe_is_dir(runner_dir / "data" / "ttdb")
-        or safe_is_dir(runner_dir.parent / "game" / "data" / "ttdb")
-        or is_valid_gta6_dir(pathlib.Path(os.environ.get("VISE_GAME_DIR") or "."))
-    )
-    if not has_ttdb:
-        warnings.append(
-            f"vise-textures.asi may not find data\\ttdb beside {runner_dir}. "
-            f"Set the environment variable VISE_GAME_DIR to {gta6_dir}, or the Reapers are black."
         )
     return warnings
 
@@ -1054,7 +1085,11 @@ def install_to_runner(
                 wav_cnt += 1
         print(f"  Installed {wav_cnt} spatial WAV clips -> {audio_dst}")
 
-    ensure_vise_textures_junction(runner_dir, gta6_dir)
+    told = os.environ.get("VISE_GAME_DIR")  # VISE goes by this before anything else
+    if not (told and safe_is_dir(pathlib.Path(told) / "data" / "ttdb")):
+        problem = ensure_vise_textures_junction(runner_dir, gta6_dir)
+        if problem:
+            needs_attention(problem)
 
     # Final post-install verification
     asi_ok = safe_is_file(plugins_dir / "ReaperVI.asi") and all(safe_is_file(assets_dir / n) for n in ANIM_BANKS + SHAPES)
@@ -1064,8 +1099,8 @@ def install_to_runner(
         f"props={prop_cnt}/{2 * expected_model_count()}, textures={tex_cnt}/{EXPECTED_DGTEX}, "
         f"audio_bridge={'OK' if luau_ok else 'MISSING'}, wavs={wav_cnt}/{len(pack)}"
     )
-    for warn in verify_vise_runtime(runner_dir, gta6_dir):
-        print(f"  WARNING: {warn}")
+    for warn in verify_vise_runtime(runner_dir):
+        needs_attention(warn)
 
 
 RUNNER_PROMPT = "your GTA VI launcher's folder (the one VISE is installed in, with vise_core.dll)"
@@ -1244,9 +1279,9 @@ def main():
         print(f"  Using the prebuilt {PREBUILT_ASI.name} ({PREBUILT_ASI.stat().st_size:,} B); no Rust needed.")
         changed = [n for n, h in part_tables_digest().items() if h != tables_before.get(n)]
         if changed:
-            print(f"  WARNING: your ME3 files gave different part tables ({', '.join(changed)}) than the ones the")
-            print("           prebuilt plugin was compiled with. If the Reapers look wrong in game, install Rust and")
-            print("           re-run with --build-from-source.")
+            needs_attention(f"Your ME3 files gave different part tables ({', '.join(changed)}) than the ones the prebuilt "
+                            "plugin was compiled with. If the Reapers look wrong in game, install Rust and run "
+                            "setup_reaper.py --build-from-source.")
     elif PREBUILT_ASI.is_file() and not default_sizes and not find_cargo():
         fail("Custom sizes need ReaperVI.asi rebuilt from source: install Rust (https://rustup.rs) and the "
              "Visual Studio C++ Build Tools, or keep the default (canon) sizes.")
@@ -1265,7 +1300,10 @@ def main():
     else:
         install_to_runner(runner_dir, gta6_dir, addon_dir, dgtex_out, audio_final_dir, built_dll)
 
-    print("\n=== Done! Launch GTA VI with VISE (vise-textures.asi enabled) and press F8 to summon Sovereign (F3 Harbinger, F1 the Destroyer). ===")
+    print("\n=== Done! Launch GTA VI with VISE (vise-textures.asi enabled) and press F8 to summon Sovereign (F3 Harbinger, F1 the Destroyer), "
+          "or open VISE Plugins > ReaperVI in the pause menu. ===")
+    for msg in attention:
+        print("ATTENTION: " + " ".join(msg.split()))
 
 
 if __name__ == "__main__":

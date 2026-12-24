@@ -20,8 +20,8 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("ReaperVI Setup")]
 [assembly: System.Reflection.AssemblyProduct("ReaperVI")]
-[assembly: System.Reflection.AssemblyVersion("0.9.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.9.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.9.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.9.1.0")]
 
 namespace ReaperVISetup
 {
@@ -45,7 +45,7 @@ namespace ReaperVISetup
 
     sealed class SetupForm : Form
     {
-        const string Version = "0.9.0";
+        const string Version = "0.9.1";
         static readonly Color Accent = Color.FromArgb(200, 30, 40);
 
         readonly string baseDir = AppDomain.CurrentDomain.BaseDirectory;
@@ -63,6 +63,8 @@ namespace ReaperVISetup
         TextBox logBox;
         Button installButton, uninstallButton, closeButton;
         Process running;
+        // What setup_reaper.py says the user should know once it is done (its "ATTENTION:" lines)
+        readonly List<string> attention = new List<string>();
         float dpi = 1f;
 
         // Pixel sizes below are at 96 DPI (100 %); this scales them to the screen's DPI.
@@ -469,6 +471,7 @@ namespace ReaperVISetup
             psi.EnvironmentVariables["PYTHONUNBUFFERED"] = "1";
             var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
             string lastError = null;
+            attention.Clear();
             DataReceivedEventHandler onLine = delegate (object s, DataReceivedEventArgs e)
             {
                 if (e.Data == null) return;
@@ -480,6 +483,7 @@ namespace ReaperVISetup
             p.ErrorDataReceived += onLine;
             p.Exited += delegate
             {
+                p.WaitForExit(); // the last lines can still be on their way
                 int code = p.ExitCode;
                 BeginInvoke((Action)delegate { Finished(code, what, lastError); });
             };
@@ -501,6 +505,7 @@ namespace ReaperVISetup
         void OnLine(string line)
         {
             Log(line);
+            if (line.StartsWith("ATTENTION:")) attention.Add(line.Substring(10).Trim());
             var m = Regex.Match(line, @"^\[(\d+)/(\d+)\]\s*(.*)$");
             if (m.Success)
             {
@@ -518,10 +523,10 @@ namespace ReaperVISetup
             if (code == 0)
             {
                 progress.Value = progress.Maximum;
-                stepLabel.Text = what == "Installing" ? "Installed." : "Uninstalled.";
+                stepLabel.Text = what == "Uninstalling" ? "Uninstalled." : attention.Count == 0 ? "Installed." : "Installed, but something needs your attention.";
                 if (what == "Installing")
-                    MessageBox.Show(this, "ReaperVI is installed.\n\nStart GTA VI with VISE, then press F8 for Sovereign, F3 for Harbinger or F1 for the Destroyer.",
-                        "ReaperVI Setup", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(this, DoneMessage(attention), "ReaperVI Setup", MessageBoxButtons.OK,
+                        attention.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             }
             else
             {
@@ -529,6 +534,13 @@ namespace ReaperVISetup
                 MessageBox.Show(this, (lastError ?? "The setup stopped with an error.") + "\n\nThe log in this window has the details.",
                     "ReaperVI Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+
+        static string DoneMessage(List<string> attention)
+        {
+            const string how = "Start GTA VI with VISE, then press F8 for Sovereign, F3 for Harbinger or F1 for the Destroyer. Or pause the game and open VISE Plugins > ReaperVI.";
+            if (attention.Count == 0) return "ReaperVI is installed.\n\n" + how;
+            return "ReaperVI is installed, but this needs your attention first:\n\n" + string.Join("\n\n", attention) + "\n\n" + how;
         }
 
         void SetBusy(bool busy)

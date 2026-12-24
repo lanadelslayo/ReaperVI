@@ -2286,6 +2286,29 @@ Installed the same day. Nothing in ReaperVI has to change for it. Its overlay no
 
 The zip has 50 files: the tracked ones without this log, the plugin and the app. It was scanned for asset files, and the two programs for personal paths: none.
 
+## 2026-12-24 — v0.9.1: a broken texture link is replaced, and the app says when something needs doing
+
+**Asked for:** the user asked "will this have the linking issue with the data?" and, told of the two gaps below, "Also do that small fix please". Before that: "Make sure the readme mentions the vise p[lugins menu".
+
+**The gaps in v0.9.0:**
+- After GTA VI is moved, `game\data` beside the launcher's VISE folder still exists as a link that leads nowhere. `mklink` then failed, so the Reapers stayed black, and the warning didn't say to delete the old link.
+- The app's closing message said "ReaperVI is installed" whatever the script had warned about.
+
+**Now** (`setup_reaper.py`, `app/ReaperVISetup.cs`):
+- `is_dead_link`: a junction or symbolic link whose target is gone or empty. `ensure_vise_textures_junction` takes such a link away (`os.rmdir`, which removes only the link) and makes a new one. A link to a folder with something else in it, and a real folder, are left alone, and the message says what to do.
+- It also no longer stops with an error when `game` beside the launcher is a file. A valid `VISE_GAME_DIR` counts, because VISE goes by it first. The old check took the current folder for it when the variable wasn't set.
+- `needs_attention` collects what the user has to know. The script prints it again at the very end, one to a line starting with `ATTENTION:`. The app shows those lines in its closing message, with a warning icon. It also waits for the script's last lines now before it closes the run.
+- The closing message and the last line of the script mention VISE Plugins > ReaperVI.
+- `README.md`: the pause-menu page is in the features, the install steps and the controls (with a table of what is on it), and there is a paragraph on black Reapers.
+- The plugin's code is unchanged except for its version number.
+
+**Checks:**
+- Links: a moved game, a good link, an empty folder left behind, a link to another folder, a real folder, a link that can't be made, a wrong GTA VI folder, and textures beside the launcher. Each did the right thing and nothing behind a link was touched.
+- The app ran a stand-in script three times (with, without and with an `ATTENTION:` line after 300 others). It picked up the line each time and forgot it before the next run. The message box itself was not opened; its text was read.
+- `cargo test --release --offline`: 47 passed, 13 ignored. 0 warnings.
+- The whole setup, into a launcher folder with a dead link in place: still running at this commit. The result is added with the release.
+**Backup:** `backup\release-0.9.1-20261224\` (the files before, and `ReaperVI-0.9.0.asi`, the plugin that was installed).
+
 ### Pending
 1. **In game, this build:** Sovereign and Harbinger landing and walking by the bay. On LarpMoreBetter, with their textures.
 2. ~~Commit and push~~: done before 1, because the user said "push anyway".
