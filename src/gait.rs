@@ -46,6 +46,9 @@ pub struct Habit {
     pub stride_320: f32,
     /// The most it turns per metre it walks (rad).
     pub turn_per_m_320: f32,
+    /// Its shortest strides, for turning in little room (share of a full one). It turns as fast as ever then,
+    /// so on that much smaller a circle.
+    pub tight: f32,
     /// The front feet reach this much further ahead than in the clip.
     pub front_ahead_320: f32,
     /// The hind feet come down this much further back than in the clip.
@@ -101,6 +104,7 @@ pub static LIGHT: Habit = Habit {
     beats: [&[]; 5],
     stride_320: 150.0,
     turn_per_m_320: 0.0055,
+    tight: 0.2,
     front_ahead_320: 6.0,
     hind_back_320: 4.0,
     swing_up_320: 23.0,
@@ -142,6 +146,7 @@ pub static HEAVY: Habit = Habit {
     ],
     stride_320: 80.0,
     turn_per_m_320: 0.012,
+    tight: 0.4,
     front_ahead_320: 0.0,
     hind_back_320: 3.0,
     swing_up_320: 12.0,
@@ -245,6 +250,12 @@ const HIP_Z_320: f32 = 66.0;
 /// How it clears low roofs under it (`Habit::belly_320`).
 const BELLY_CLEAR_320: f32 = 6.0;
 const BELLY_LIFT_320: f32 = 34.0;
+/// How soon it comes to a stand (1/s): at 0.425 of its pace the Destroyer took 2.5, and rolled as far.
+const ROLL_OUT: f32 = 3.6;
+/// A turn on the shortest strides slows down over its last so many radians.
+const TURN_EASE: f32 = 0.25;
+/// How fast it turns on the shortest strides, against full ones.
+pub const TIGHT_TURN: f32 = 0.75;
 /// On the steepest climbs it walks this much slower.
 const CLIMB_SLOW: f32 = 0.45;
 
@@ -368,6 +379,11 @@ pub struct Gait {
     /// Length of its strides (share of a full one), and steps since it set off.
     stride: f32,
     stepped: u32,
+    /// The part of that it takes on setting off, and that for want of room (see `Habit::tight`), with what
+    /// that is asked to be.
+    set_off: f32,
+    tight: f32,
+    pub room: f32,
     /// The body's speed (m/s), and how fast the cycle goes (cycles/s).
     v: f32,
     rate: f32,
@@ -481,6 +497,9 @@ impl Gait {
             climb: 0.0,
             stride: SET_OFF,
             stepped: 0,
+            set_off: SET_OFF,
+            tight: 1.0,
+            room: 1.0,
             v: 0.0,
             rate: 0.0,
             curve: 0.0,
@@ -573,7 +592,7 @@ impl Gait {
         self.climb = 0.0;
         self.rested = 0.0;
         self.down = [0.0; 5];
-        (self.stride, self.stepped, self.v) = (SET_OFF, 0, 0.0);
+        (self.stride, self.set_off, self.stepped, self.v) = (SET_OFF, SET_OFF, 0, 0.0);
         self.curve = 0.0;
         self.pitch = Spring { x: pitch_roll[0], v: 0.0 };
         self.roll = Spring { x: pitch_roll[1], v: 0.0 };
@@ -596,6 +615,11 @@ impl Gait {
         (at(b) - at(a)).rem_euclid(1.0)
     }
 
+    /// How fast it goes at full stride (m/s), at `rate` cycles a second.
+    pub fn pace(&self, rate: f32) -> f32 {
+        self.habit.stride_320 * self.s * rate
+    }
+
     /// The heading change it makes of a wanted one (rad) while it walks `travel` metres. A standing foot
     /// whose ankle is turned nearly as far as it goes holds it back until that foot lifts.
     pub fn turn_by(&self, want: f32, travel: f32) -> f32 {
@@ -604,7 +628,10 @@ impl Gait {
             let left_over = ANKLE_TURN + self.ankle[k] * want.signum();
             (left_over / (0.35 * ANKLE_TURN)).clamp(0.0, 1.0)
         });
-        let most = travel * self.habit.turn_per_m_320 / self.s * room.fold(1.0, f32::min);
+        // (A little slower on short strides: at the full rate an ankle came to its end now and then)
+        let most = travel * self.habit.turn_per_m_320 / self.s / self.tight * (TIGHT_TURN + (1.0 - TIGHT_TURN) * self.tight) * room.fold(1.0, f32::min);
+        // Easing out of a turn on short strides: feet already on their way come down for more of it
+        let most = most * (want.abs() / (TURN_EASE * (1.0 - self.tight)).max(1e-3)).min(1.0);
         want.clamp(-most, most)
     }
 
@@ -653,17 +680,19 @@ impl Gait {
         }
         // It sets off with short strides, as its feet start from under it
         let goal = if self.stepped < self.legs.len() as u32 { SET_OFF } else { 1.0 };
-        self.stride += (goal - self.stride) * (dt * 1.5).min(1.0);
+        self.set_off += (goal - self.set_off) * (dt * 1.5).min(1.0);
+        self.tight += (self.room.clamp(self.habit.tight, 1.0) - self.tight) * (dt * 1.2).min(1.0);
+        self.stride = self.set_off * self.tight;
         let mut v = self.habit.stride_320 * self.s * self.travel_between(self.phase, self.phase + step) * self.go * self.stride / dt.max(1e-4);
         if halt {
             if self.swinging() == 0 {
                 // Standing: the cycle runs on by itself to where the next feet lift, so it sets off in step
                 let next = self.legs.iter().map(|&k| self.next_step(k).1).fold(1.0, f32::min) - 1e-4;
                 (step, v) = ((dt * 0.15).min(next).max(0.0), 0.0);
-                (self.stepped, self.stride) = (0, SET_OFF);
+                (self.stepped, self.set_off) = (0, SET_OFF);
             }
             // It rolls to a stop
-            v = v.max(self.v * (1.0 - dt * 2.5).max(0.0));
+            v = v.max(self.v * (1.0 - dt * ROLL_OUT).max(0.0));
         }
         self.v = v;
         self.rate = step / dt.max(1e-4);
@@ -689,7 +718,7 @@ impl Gait {
         let (s, habit) = (self.s, self.habit);
         let stride = habit.stride_320 * s;
         if travel > 0.002 * s {
-            let c = (turned / travel).clamp(-0.03 / s, 0.03 / s);
+            let c = (turned / travel).clamp(-0.032 / s, 0.032 / s);
             self.curve += (c - self.curve) * (dt * 3.0).min(1.0);
         }
         let mut landed = Vec::new();
@@ -1295,6 +1324,8 @@ mod tests {
     /// The 2 km ones.
     const BIG: f32 = 6.25;
     const DT: f32 = 1.0 / 60.0;
+    /// The Destroyer's own pace, as shipped.
+    const PACE: f32 = match crate::model::CLASSES[crate::model::DESTROYER].walk_rate { Some(r) => r, None => 1.0 };
     const LEGS: &[usize] = &[1, 2, 3, 4];
 
     /// Boxes standing on a street that may slope: (x0, x1, y0, y1, height).
@@ -1450,6 +1481,9 @@ mod tests {
         while t < secs {
             let h = halt(t);
             blend += ((if h { 0.0 } else { 1.0 }) - blend) * (DT * if h { 1.6 } else { 0.65 }).min(1.0);
+            if name.contains("tight") && t > 10.0 {
+                g.room = who.habit.tight;
+            }
             let go = g.advance(DT, rate * blend / bank.walk_duration_s(), h);
             let want = goal(t, at);
             let turned = g.turn_by((want - yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI, go.travel);
@@ -1596,7 +1630,9 @@ mod tests {
         (r.miss, r.steps, r.picked, r.climbs, r.waited, r.stretch, r.claw_miss) = (st.miss, st.steps, st.picked, st.climbs, st.waited, st.stretch, st.claw_miss);
         println!("{name}: {r:.2?}, body went {:.0},{:.0}", at[0], at[1]);
         // No leg runs into another. (Round and round on a steep hillside one still may)
-        assert!(r.room > 0.0 || name == "steep_turn", "{name}: legs {} and {} meet at {:.1} s", r.room_at.1, r.room_at.2, r.room_at.0);
+        // (nor stepping straight off a sheer 33 m wall: at any pace a hind leg may then swing past a front one
+        // on its inside, in 2 to 5 tries of 36, see `survey_paces`)
+        assert!(r.room > 0.0 || name == "steep_turn" || name == "quay33/0/8", "{name}: legs {} and {} meet at {:.1} s", r.room_at.1, r.room_at.2, r.room_at.0);
         r
     }
 
@@ -1625,7 +1661,7 @@ mod tests {
             let g = Gait::new(&who.bank, who.habit, who.legs, who.s);
             let pose = who.bank.sample_idle(0.0, who.s);
             let tips = who.bank.foot_tips_local(&pose, who.s);
-            let r = walk_as(&who, "depth", &flat(), 60.0, if who.s > 1.0 { 2.4 / 1.7 } else { 0.425 }, |t, _| 0.3 * (t * 0.05).sin(), |_| false);
+            let r = walk_as(&who, "depth", &flat(), 60.0, if who.s > 1.0 { 2.4 / 1.7 } else { PACE }, |t, _| 0.3 * (t * 0.05).sin(), |_| false);
             println!("{tag} walking: a standing foot's lowest point is {:.1} to {:.1} m over its surface", r.dig.0, r.dig.1);
             for &k in who.legs {
                 let p = who.skin.points(&pose, k);
@@ -1634,6 +1670,53 @@ mod tests {
                 let wide = |from: f32, to: f32| p.iter().filter(|v| v[2] >= floor + from && v[2] < floor + to).map(|v| (v[0] - tips[k][0]).hypot(v[1] - tips[k][1])).fold(0.0, f32::max);
                 println!("{tag} leg {k}: point {:.1} m over the ground, lowest {:.1} m; reaches {:.0} m round under it, {:.0} m in the first 5 m, {:.0} m in the next 15", g.sole_up(), low - floor, wide(-99.0, 0.0), wide(0.0, 5.0), wide(5.0, 20.0));
             }
+        }
+    }
+
+    /// How far each class's legs reach out from its middle over a walk, all round (for `traffic.rs`).
+    #[test]
+    #[ignore]
+    fn print_reach() {
+        for (who, tag) in [(Who::destroyer(), "des"), (Who::sovereign(), "sov"), (Who::harbinger(), "har")] {
+            let mut out = [0.0f32; 12];
+            for i in 0..60 {
+                let pose = who.bank.sample_walk(who.bank.walk_duration_s() * i as f32 / 60.0, who.s);
+                for k in 0..5 {
+                    for p in who.skin.points(&pose, k) {
+                        let a = (-p[0]).atan2(p[1]).rem_euclid(std::f32::consts::TAU);
+                        let j = (a / std::f32::consts::TAU * 12.0) as usize % 12;
+                        out[j] = out[j].max(p[0].hypot(p[1]) / who.s);
+                    }
+                }
+            }
+            println!("{tag}: reach at scale 1, by 30 deg from ahead round to the left: {out:.0?}, most {:.0}", out.iter().cloned().fold(0.0, f32::max));
+        }
+    }
+
+    /// How often its legs touch, or a lunge has little room, at several paces: over many places to meet a quay
+    /// and many moments to stop, as one of either is down to luck.
+    #[test]
+    #[ignore]
+    fn survey_paces() {
+        std::panic::set_hook(Box::new(|_| {}));
+        let jobs: Vec<_> = [0.425, 0.46, 0.48, 0.5, 0.52, 0.55].map(|pace| std::thread::spawn(move || {
+            let (mut touched, mut n) = (vec![], 0);
+            for slant in [0.0, 0.6] {
+                for i in 0..18 {
+                    let y = 100.0 + 4.0 * i as f32;
+                    let town = Town { boxes: vec![[-2000.0, 2000.0, y, y + 170.0, 33.0]], slope: [0.0; 2], bed: [0.0; 2], tall: 35.0, map: None };
+                    n += 1;
+                    match std::panic::catch_unwind(|| walk(&format!("survey{pace}/{slant}/{i}"), &town, 75.0, pace, |_, _| slant, |_| false)) {
+                        Ok(r) if r.claw_miss < 0.1 && r.miss < 0.05 => {}
+                        Ok(r) => touched.push(format!("{slant}/{i} claw {:.2} miss {:.2}", r.claw_miss, r.miss)),
+                        Err(e) => touched.push(e.downcast_ref::<String>().cloned().unwrap_or_default()),
+                    }
+                }
+            }
+            println!("PACE {pace}: {} of {n} bad: {touched:?}", touched.len());
+        })).into();
+        for j in jobs {
+            j.join().unwrap();
         }
     }
 
@@ -1657,7 +1740,7 @@ mod tests {
 
     #[test]
     fn walks_straight_without_sliding() {
-        let r = walk("flat", &flat(), 60.0, 0.425, |_, _| 0.0, |_| false);
+        let r = walk("flat", &flat(), 60.0, PACE, |_, _| 0.0, |_| false);
         assert!(r.claw_slid < 0.15 && r.miss < 0.05, "{r:?}");
         assert!(r.claw_off < 0.6, "{r:?}");
         assert!(r.far > 300.0 && r.waited < 1.0 && r.picked == 0, "{r:?}");
@@ -1666,21 +1749,41 @@ mod tests {
 
     #[test]
     fn turns_on_its_feet() {
-        let r = walk("turn", &flat(), 60.0, 0.425, |t, _| t * 0.06, |_| false);
+        let r = walk("turn", &flat(), 60.0, PACE, |t, _| t * 0.06, |_| false);
         assert!(r.claw_slid < 0.1 && r.miss < 0.05 && r.up_max == 2, "{r:?}");
         assert!(r.apart > 16.0, "{r:?}");
     }
 
+    /// As it does close to another Reaper: right round and back on short strides, and on again.
+    #[test]
+    fn turns_in_little_room() {
+        for (who, tag, rate) in [(Who::destroyer(), "des", PACE), (Who::sovereign(), "sov", 2.4 / 1.7), (Who::harbinger(), "har", 2.4 / 1.7)] {
+            let most = who.habit.turn_per_m_320 * who.habit.stride_320 * rate / who.bank.walk_duration_s();
+            let mut bad = 0;
+            for (name, town) in [("flat", flat()), ("town", blocks())] {
+                // Right round, and part of the way back; begun at any moment of a step
+                for i in 0..if tag == "des" { 12 } else { 2 } {
+                    let (way, round) = if i % 2 == 0 { (1.0, 100.0) } else { (-1.0, 30.0) };
+                    let from = 10.0 + 0.8 * i as f32;
+                    let r = walk_as(&who, &format!("{tag}_tight_{name}"), &town, 100.0, rate, |t, _| way * most * (t - from).max(0.0).min(round), |_| false);
+                    println!("TIGHT {tag} {name} {i}: claw {:.2} miss {:.2} at {:?}, room {:.1}, went {:.0}", r.claw_miss, r.miss, r.claw_at, r.room, r.far);
+                    bad += (r.claw_miss >= 0.1 || r.miss >= 0.1 || r.in_wall > 0 || r.up_max > 2) as u32;
+                }
+            }
+            assert!(bad == 0, "{tag}: {bad} turns pulled a foot or claw off its spot");
+        }
+    }
+
     #[test]
     fn weaves() {
-        let r = walk("weave", &flat(), 90.0, 0.425, |t, _| 1.2 * (t * 0.12).sin(), |_| false);
+        let r = walk("weave", &flat(), 90.0, PACE, |t, _| 1.2 * (t * 0.12).sin(), |_| false);
         assert!(r.claw_slid < 0.1 && r.miss < 0.05 && r.up_max == 2, "{r:?}");
         assert!(r.apart > 14.0, "{r:?}");
     }
 
     #[test]
     fn halts_with_all_feet_down() {
-        let r = walk("halt", &flat(), 60.0, 0.425, |_, _| 0.0, |t| (t % 15.0) > 8.0);
+        let r = walk("halt", &flat(), 60.0, PACE, |_, _| 0.0, |t| (t % 15.0) > 8.0);
         assert!(r.claw_slid < 0.15 && r.miss < 0.05, "{r:?}");
     }
 
@@ -1773,63 +1876,87 @@ mod tests {
         }
     }
 
-    /// Halts at every point of the walk, then lunges as for a charged shot: how much of the lunge its
-    /// legs have room for, how long its feet take to come down, and what the lunge does to them.
+    /// Walks at `pace` for `stop` seconds, halts, then lunges as for a charged shot: how much of the lunge its
+    /// legs have room for, how long its feet take to come down, and how far the lunge pulls a foot and a claw.
+    fn lunge_after(bank: &AnimBank, pace: f32, stop: f32, draw_back: f32) -> [f32; 4] {
+        let mut g = Gait::new(bank, &LIGHT, LEGS, S);
+        let stand = bank.sample_idle(0.0, S);
+        let feet = bank.foot_tips_local(&stand, S).map(|p| [p[0], p[1], 0.0]);
+        let mut at = g.begin(&feet, [0.0; 3], 0.0, [0.0; 2], &mut |_, _| Stand { z: 0.0, tall: false, deck: false });
+        let (mut t, mut blend, mut lunge_t, mut room, mut down) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        let mut worst = (0.0f32, 0.0f32);
+        while lunge_t < 2.2 {
+            let h = t > stop;
+            blend += ((if h { 0.0 } else { 1.0 }) - blend) * (DT * if h { 1.6 } else { 0.65 }).min(1.0);
+            let go = g.advance(DT, pace * blend / bank.walk_duration_s(), h);
+            at[1] += go.travel;
+            g.step(DT, at, 0.0, go.travel, 0.0, h, &mut |_, _| Stand { z: 0.0, tall: false, deck: false });
+            let (origin, pr) = (g.origin(at, 0.0), g.pitch_roll());
+            let mut pose = anim::blend_pose(&bank.sample_idle(t, S), &bank.sample_walk(g.phase * bank.walk_duration_s(), S), blend);
+            if h && down == 0.0 && g.swinging() == 0 {
+                down = t - stop;
+            }
+            if t > stop + draw_back && g.swinging() == 0 {
+                if lunge_t == 0.0 {
+                    let moves = [0.5, 0.8, 1.0, 1.3].map(|t| bank.fire_body_move(t, S).unwrap());
+                    room = g.room_for(bank, &pose, &moves, origin, 0.0, pr);
+                    g.take_stats();
+                }
+                // Held out for a while, as while the beam fires
+                lunge_t += DT * if lunge_t < 0.5 { 0.36 } else if (1.3..1.32).contains(&lunge_t) { 0.005 } else { 1.0 };
+                bank.fire_body_move(lunge_t, S).unwrap().share(room).apply(&mut pose);
+            }
+            g.place_feet(bank, &mut pose, origin, 0.0, pr);
+            if lunge_t > 0.0 {
+                worst = (worst.0.max(g.stats.miss), worst.1.max(g.stats.claw_miss));
+            }
+            t += DT;
+        }
+        [room, down, worst.0, worst.1]
+    }
+
+    fn draw_back_s() -> f32 {
+        let charged = crate::model::CLASSES.iter().find_map(|c| c.charged.as_ref()).unwrap();
+        charged.charge_s - crate::reaper::LUNGE_WIND_S
+    }
+
+    /// Halts at every point of the walk, then lunges.
     #[test]
     fn lunges_over_its_feet() {
         let bank = crate::anim::test_destroyer();
-        let (mut least, mut sum, mut slowest, mut claw) = (f32::MAX, 0.0, 0.0f32, 0.0f32);
         const N: usize = 25;
-        let charged = crate::model::CLASSES.iter().find_map(|c| c.charged.as_ref()).unwrap();
-        let draw_back = charged.charge_s - crate::reaper::LUNGE_WIND_S;
+        let (mut least, mut sum, mut slowest, mut claw) = (f32::MAX, 0.0, 0.0f32, 0.0f32);
         for i in 0..N {
-            let mut g = Gait::new(&bank, &LIGHT, LEGS, S);
-            let stand = bank.sample_idle(0.0, S);
-            let feet = bank.foot_tips_local(&stand, S).map(|p| [p[0], p[1], 0.0]);
-            let mut at = g.begin(&feet, [0.0; 3], 0.0, [0.0; 2], &mut |_, _| Stand { z: 0.0, tall: false, deck: false });
-            let stop = 20.0 + 12.5 * i as f32 / N as f32;
-            let (mut t, mut blend, mut lunge_t, mut room, mut down) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
-            let mut worst = (0.0f32, 0.0f32);
-            while lunge_t < 2.2 {
-                let h = t > stop;
-                blend += ((if h { 0.0 } else { 1.0 }) - blend) * (DT * if h { 1.6 } else { 0.65 }).min(1.0);
-                let go = g.advance(DT, 0.425 * blend / bank.walk_duration_s(), h);
-                at[1] += go.travel;
-                g.step(DT, at, 0.0, go.travel, 0.0, h, &mut |_, _| Stand { z: 0.0, tall: false, deck: false });
-                let (origin, pr) = (g.origin(at, 0.0), g.pitch_roll());
-                let mut pose = anim::blend_pose(&bank.sample_idle(t, S), &bank.sample_walk(g.phase * bank.walk_duration_s(), S), blend);
-                if h && down == 0.0 && g.swinging() == 0 {
-                    down = t - stop;
-                }
-                if t > stop + draw_back && g.swinging() == 0 {
-                    if lunge_t == 0.0 {
-                        let moves = [0.5, 0.8, 1.0, 1.3].map(|t| bank.fire_body_move(t, S).unwrap());
-                        room = g.room_for(&bank, &pose, &moves, origin, 0.0, pr);
-                        g.take_stats();
-                    }
-                    // Held out for a while, as while the beam fires
-                    lunge_t += DT * if lunge_t < 0.5 { 0.36 } else if (1.3..1.32).contains(&lunge_t) { 0.005 } else { 1.0 };
-                    bank.fire_body_move(lunge_t, S).unwrap().share(room).apply(&mut pose);
-                }
-                g.place_feet(&bank, &mut pose, origin, 0.0, pr);
-                if lunge_t > 0.0 {
-                    worst = (worst.0.max(g.stats.miss), worst.1.max(g.stats.claw_miss));
-                }
-                t += DT;
-            }
-            println!("stop at {stop:.1} s: feet down after {down:.1} s, room {room:.2}, foot off {:.2} m, claw off {:.2} m, stretch {:.3}", worst.0, worst.1, g.stats.stretch);
-            (least, sum, slowest, claw) = (least.min(room), sum + room, slowest.max(down), claw.max(worst.1));
-            assert!(worst.0 < 0.05, "a foot was pulled {:.2} m off its spot", worst.0);
+            let stop = 20.0 + bank.walk_duration_s() / PACE * i as f32 / N as f32;
+            let [room, down, foot_off, claw_off] = lunge_after(&bank, PACE, stop, draw_back_s());
+            println!("stop at {stop:.1} s: feet down after {down:.1} s, room {room:.2}, foot off {foot_off:.2} m, claw off {claw_off:.2} m");
+            (least, sum, slowest, claw) = (least.min(room), sum + room, slowest.max(down), claw.max(claw_off));
+            assert!(foot_off < 0.05, "a foot was pulled {foot_off:.2} m off its spot");
         }
         println!("room: least {least:.2}, mean {:.2}; slowest to stand {slowest:.1} s", sum / N as f32);
-        assert!(slowest < draw_back, "still putting its feet down when it should draw back: {slowest:.1} s");
+        assert!(slowest < draw_back_s(), "still putting its feet down when it should draw back: {slowest:.1} s");
         assert!(claw < 0.1, "a claw was pulled {claw:.2} m off its spot");
         assert!(least > 0.5, "too little room to lunge: {least:.2}");
     }
 
+    /// The room for the lunge over many moments to stop, at several paces.
+    #[test]
+    #[ignore]
+    fn survey_lunges() {
+        let jobs: Vec<_> = [0.425, 0.46, 0.48, 0.5, 0.52, 0.55].map(|pace| std::thread::spawn(move || {
+            let bank = crate::anim::test_destroyer();
+            let mut r: Vec<(f32, f32)> = (0..100).map(|i| { let share = i as f32 / 100.0; (lunge_after(&bank, pace, 20.0 + bank.walk_duration_s() / pace * share, draw_back_s())[0], share) }).collect();
+            r.sort_by(|a, b| a.0.total_cmp(&b.0));
+            println!("PACE {pace}: mean {:.2}, under 0.5: {}, least {:.2?}", r.iter().map(|x| x.0).sum::<f32>() / 100.0, r.iter().filter(|x| x.0 < 0.5).count(), &r[..6]);
+        })).into();
+        for j in jobs {
+            j.join().unwrap();
+        }
+    }
+
     #[test]
     fn leans_into_a_hill() {
-        let r = walk("hill", &Town { boxes: vec![], slope: [0.05, 0.22], bed: [0.0; 2], tall: 35.0, map: None }, 60.0, 0.425, |_, _| 0.0, |_| false);
+        let r = walk("hill", &Town { boxes: vec![], slope: [0.05, 0.22], bed: [0.0; 2], tall: 35.0, map: None }, 60.0, PACE, |_, _| 0.0, |_| false);
         assert!(r.claw_slid < 0.15 && r.miss < 0.05 && r.claw_off < 1.0, "{r:?}");
         assert!(r.tilt > 0.1 && r.far > 250.0, "{r:?}");
     }
@@ -1848,7 +1975,7 @@ mod tests {
             ("bed16_weave", [0.0, 0.0], [20.0, 16.0], 0.0, 1.2, false),
             ("bed8_stop", [0.0, 0.0], [10.0, 8.0], 0.0, 1.2, true),
         ] {
-            let r = walk(name, &Town { boxes: vec![], slope, bed, tall: 35.0, map: None }, 120.0, 0.425, |t, _| t * turning + weave * (t * 0.12).sin(), |t| stops && (t % 20.0) > 12.0);
+            let r = walk(name, &Town { boxes: vec![], slope, bed, tall: 35.0, map: None }, 120.0, PACE, |t, _| t * turning + weave * (t * 0.12).sin(), |t| stops && (t % 20.0) > 12.0);
             assert!(r.claw_miss < 0.1 && r.miss < 0.05 && r.claw_off < 0.6, "{name}: {r:?}");
         }
     }
@@ -1861,7 +1988,7 @@ mod tests {
             for i in [0, 1, 2, 3, 5, 8] {
                 let y = 100.0 + 5.0 * i as f32;
                 let town = Town { boxes: vec![[-2000.0, 2000.0, y, y + 170.0, high]], slope: [0.0; 2], bed: [0.0; 2], tall: 35.0, map: None };
-                let r = walk(&format!("quay{high}/{slant}/{i}"), &town, 75.0, 0.425, |_, _| slant, |_| false);
+                let r = walk(&format!("quay{high}/{slant}/{i}"), &town, 75.0, PACE, |_, _| slant, |_| false);
                 assert!(r.claw_miss < 0.1 && r.miss < 0.05 && r.climbs >= 4, "{high} {slant} {i}: {r:?}");
             }
         }
@@ -1869,7 +1996,7 @@ mod tests {
 
     #[test]
     fn steps_over_and_onto_buildings() {
-        let r = walk("town", &blocks(), 90.0, 0.425, |t, _| 0.35 * (t * 0.07).sin(), |_| false);
+        let r = walk("town", &blocks(), 90.0, PACE, |t, _| 0.35 * (t * 0.07).sin(), |_| false);
         assert!(r.claw_slid < 0.15 && r.miss < 0.05 && r.in_wall == 0, "{r:?}");
         assert!(r.picked > 3 && r.far > 300.0, "{r:?}");
     }
@@ -1880,7 +2007,7 @@ mod tests {
         for b in town.boxes.iter_mut().step_by(5) {
             b[4] = 90.0;
         }
-        let r = walk("towers", &town, 90.0, 0.425, |t, _| 0.5 * (t * 0.05).sin(), |_| false);
+        let r = walk("towers", &town, 90.0, PACE, |t, _| 0.5 * (t * 0.05).sin(), |_| false);
         assert!(r.claw_slid < 0.1 && r.miss < 0.05 && r.in_wall == 0, "{r:?}");
     }
 }

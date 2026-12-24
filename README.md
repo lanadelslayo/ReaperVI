@@ -14,7 +14,7 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
 - **Destroyer (`F1`): 160 m (its canon size), 120 body parts, 123 add-on models.**
   - ME3's destroyer without the cannon on its back, built from its own four meshes, textures and skeleton, with its own BioWare animations (`CB_Idle`, `CB_Walk`, `CB_Fire`, `CB_OpenMouthPose`).
   - **Gliding landing.** It doesn't drop straight down like the others. It picks a way in with few buildings in it, and comes in folded up for flight, nose down, on a long glide. It flares nose-up as it brakes, unfolds its legs (ME3's fold, staggered leg by leg) in the last few seconds, and sinks onto them. Its hind feet touch down first, like an airliner's main gear. Its nose then comes down onto its front feet with a stomp, a crouch and a flash, and it slides to a stop on its planted feet.
-  - **Walks on its legs.** Every step is planned (`src/gait.rs`). It walks at 0.4× its canon pace (about 6 m/s on average, in two pushes per 12.5 s cycle), two diagonal feet at a time. As a foot lifts, it picks its next foothold where the body will be when it lands: a level spot on the street or on a roof, clear of towers and of its other feet. A foot that is down stays exactly where it landed until it lifts again, on turns too. The body rises, dips and leans with what its feet stand on, and waits if a leg is near full stretch.
+  - **Walks on its legs.** Every step is planned (`src/gait.rs`). It walks at about half its canon pace (about 8 m/s on average, in two pushes per 9.6 s cycle), two diagonal feet at a time. As a foot lifts, it picks its next foothold where the body will be when it lands: a level spot on the street or on a roof, clear of towers and of its other feet. A foot that is down stays exactly where it landed until it lifts again, on turns too. The body rises, dips and leans with what its feet stand on, and waits if a leg is near full stretch.
   - **Its feet grip.** The two big claws on each foot stand spread on the ground, each at its own height. They close to a point as the foot lifts, and open again just before it lands, as in ME3. Their hydraulic pistons follow, and so does the dew claw.
   - **One projector**, behind the four armoured face plates. As it charges, the plates swing open as in ME3 and bare the glowing emitter. The beam fires straight ahead from the emitter, so the Destroyer turns to face what it shoots.
     - **Ordinary shots are fired on the move:** a 3 s charge and a 3.4 s burst, without breaking its stride. It breaks off if it walks up to its target or has to turn away from it.
@@ -25,7 +25,7 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - Three beams fire from the front plate, each with its own cone, target and timer.
   - Its six amber eyes glow in any light, with the long horizontal lens streaks they have in ME3.
   - It uses its own laser sounds, and mixes its growls with the horns while it hunts.
-  - All three can be out at once. They steer around each other.
+  - All three can be out at once. They don't walk through each other (`src/traffic.rs`): each looks ahead along its own path and theirs, walks round on whichever side costs it least, turns on short strides where there is little room, and waits if there is no way past.
 - **Sovereign (`F8`): 2,000 m, 117 entities, 85 add-on models.**
   - The body moves on 26 bones: the hull, FrontClav (which carries the two projector arms), 12 leg segments, the two-part spire, the shoulders, the hips and the six upper claws. They're driven by BioWare's own *Mass Effect 3* `SOV_Idle` and `SOV_Walk` animations, plus a descent-and-unfold landing.
   - Sizes are set at build time (`--height`, `--harbinger-height`, `--destroyer-height`). `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs` are generated to match.
@@ -55,7 +55,7 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
 - **Zero base-game overrides.** Models load from `plugins/ReaperVI_assets/`, textures from `mods/textures/reaper_vi/` and audio from `scripts/reaper_vi_audio/`.
 
 ## Requirements
-- An owned PC copy of **GTA VI (`1.0.2.1`)** with **VISE `v0.9.0+`**, with `vise-textures.asi` and `vise-luau.asi` enabled.
+- An owned PC copy of **GTA VI (`1.0.2.1`)** with **VISE `v0.9.8` or newer** (v0.9.10 is the one tested), on whichever launcher you use with it, with `vise-textures.asi` and `vise-luau.asi` enabled.
 - An owned PC copy of **Mass Effect Legendary Edition** (ME3).
 - **Python 3.10+** ([python.org](https://www.python.org/downloads/windows/); tick *Add python.exe to PATH*).
 - Only to build from source or use custom sizes: **Rust** (`msvc` toolchain) plus the **Visual Studio C++ Build Tools**.
@@ -64,8 +64,8 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
 Each [release](https://github.com/lanadelslayo/ReaperVI/releases) has a zip with a prebuilt `ReaperVI.asi`, the setup script and **`ReaperVI Setup.exe`**, a small Windows app. You don't need Rust.
 
 1. Close GTA VI. Extract the zip anywhere.
-2. Run `ReaperVI Setup.exe`. It finds Python, Mass Effect 3 LE, GTA VI and your VISE runner folder (`vodka-win64`). Use *Browse* for any it misses.
-3. Press **Install**. The window shows each step and the log. The first run takes a few minutes.
+2. Run `ReaperVI Setup.exe`. It finds Python, Mass Effect 3 LE, GTA VI and your launcher. Any launcher works: it looks for the folder that has VISE in it (`vise_core.dll`), and if there are several, picks the one you played with last. Use *Browse* for any folder it misses.
+3. Press **Install**. The window shows each step and the log. It takes about 7 minutes on the test PC, most of it in step 5.
 4. Start GTA VI with VISE. Press `F8` for Sovereign, `F3` for Harbinger or `F1` for the Destroyer.
 
 *Uninstall* in the same window removes every ReaperVI file.
@@ -94,7 +94,7 @@ It does the whole job, start to finish:
    - 16 `.dgtex` textures
    - `src/reaper_anims.bin`, `src/reaper_des_anims.bin`, `src/reaper_sov_shape.bin`, `src/reaper_har_shape.bin`, `src/reaper_des_shape.bin`, `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs`
 6. Compiles `ReaperVI.asi`. If a prebuilt `ReaperVI.asi` sits beside the script (a release) and the sizes are the defaults, it uses that instead and needs no Rust.
-7. Installs into `vodka-win64`, including the animation banks and shape files in `plugins/ReaperVI_assets/`. Sets up the `vise-textures` pool junction and checks the result.
+7. Installs into the folder of your launcher that has VISE in it (`vise_core.dll`), whichever launcher that is, including the animation banks and shape files in `plugins/ReaperVI_assets/`. If `vise-textures` couldn't find the game's textures from there, it links `game\data` beside that folder to the game's own `data` (without it the Reapers are black). Then it checks the result.
 
 Pass the paths yourself if they aren't detected. Add `--dry-run` to preview without changing anything:
 
@@ -102,8 +102,10 @@ Pass the paths yourself if they aren't detected. Add `--dry-run` to preview with
 python setup_reaper.py `
   --me3-dir "G:\SteamLibrary\steamapps\common\Mass Effect Legendary Edition\Game\ME3" `
   --gta6-dir "G:\Games\GTA VI" `
-  --vodka-dir "G:\Games\GTA VI\vodka-win64"
+  --runner-dir "G:\Games\My Launcher"
 ```
+
+`--runner-dir` takes the launcher's folder or the one in it with `vise_core.dll`. (`--vodka-dir`, its old name, still works.)
 
 Other flags:
 
@@ -146,7 +148,7 @@ Other flags:
    ```powershell
    cargo build --release --offline
    ```
-6. **Install into `vodka-win64`:**
+6. **Install into your launcher's folder**, the one with `vise_core.dll`:
    - `target/release/reaper_vi.dll` goes to `plugins/ReaperVI.asi`.
    - The `.zdr`/`.ztyp` files go to `plugins/ReaperVI_assets/`, and so do `src/reaper_anims.bin`, `src/reaper_des_anims.bin` and the three `src/reaper_*_shape.bin` files (without those, beam glows near a leg can start late).
    - The `.dgtex` files go to `mods/textures/reaper_vi/`.
@@ -154,7 +156,8 @@ Other flags:
 
 ## Controls and configuration
 - **`F8`** spawns or despawns Sovereign, **`F3`** Harbinger and **`F1`** the Destroyer. During an invasion each key sends away every Reaper of its class. Change them with `hotkey_vk`, `hotkey_harbinger_vk` and `hotkey_destroyer_vk` in `plugins/ReaperVI.ini`.
-- **VISE menu**: start or end an invasion, turn the random ones on or off, and set how often they come, how long they last and how many Reapers there are at most. For each Reaper: spawn (patrol or static), despawn, fire a beam, sound the horn. The Destroyer also has a button for its charged shot.
+- **Pause menu > VISE Plugins > ReaperVI** (VISE v0.9.8 or newer): call a Reaper or send it away, make it fire or sound its horn, start or end an invasion, and change the main settings. Works with the keyboard, the mouse and a controller. The settings are kept in `ReaperVI.ini` when you leave the page.
+- **VISE menu** (Insert): start or end an invasion, turn the random ones on or off, and set how often they come, how long they last and how many Reapers there are at most. For each Reaper: spawn (patrol or static), despawn, fire a beam, sound the horn. The Destroyer also has a button for its charged shot.
 - **`plugins/ReaperVI.ini`** is created on first launch. Its keys:
 
 | Key | What it sets |

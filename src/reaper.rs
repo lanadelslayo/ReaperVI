@@ -21,6 +21,7 @@ use crate::natives::{self, Entity};
 use crate::invasion::{Invasion, Order, Out, Rules, Seen, Stage, WARNING_S};
 use crate::model::{CLASS_COUNT, CLASSES, MAX_EYES, MAX_GUNS, ReaperClass};
 use crate::rig::{Aim, ReaperRig};
+use crate::traffic::{self, Traffic, Walker, Way};
 use crate::vise_abi::{self, HostPtr};
 
 pub const MAX_LIGHTNING_ARCS: usize = 8;
@@ -52,7 +53,7 @@ impl Phase {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
     SpawnPatrol,
     SpawnStatic,
@@ -267,6 +268,14 @@ struct Controller {
     s: f32,
     /// The other Reaper's position and scale while it's out (refreshed every tick).
     others: Vec<([f32; 3], f32)>,
+    /// The others as they walk, and what it does about them (`traffic.rs`).
+    walkers: Vec<Walker>,
+    traffic: Traffic,
+    /// The heading it is turning to, its pace at full stride (m/s; 0 while it stands), and when it last told
+    /// the log that it makes way.
+    want_yaw: f32,
+    pace: f32,
+    way_log_t: f32,
     /// Script entity slots the other Reapers' parts have yet to take (refreshed every tick).
     slots_spoken_for: usize,
     rig: ReaperRig,
@@ -456,6 +465,11 @@ fn new_controller(host: HostPtr, class: &'static ReaperClass, index: usize) -> C
         shape_id: crate::shape::new_id(),
         s,
         others: Vec::new(),
+        walkers: Vec::new(),
+        traffic: Traffic::default(),
+        want_yaw: 0.0,
+        pace: 0.0,
+        way_log_t: 0.0,
         slots_spoken_for: 0,
         // The longest shot (probed 18% past its target, from about 110 m x scale up) with a rod to spare
         rig: ReaperRig::new(class.model, (class.range_max_320 * 1.18).hypot(110.0).max(560.0) * s),
@@ -600,6 +614,24 @@ pub fn shutdown() {
 /// Position and scale of every other Reaper that is out.
 fn others_of(all: &[Controller], me: usize) -> Vec<([f32; 3], f32)> {
     all.iter().enumerate().filter(|(i, c)| *i != me && c.phase != Phase::Inactive).map(|(_, c)| (c.world_pos, c.s)).collect()
+}
+
+/// Every other Reaper that is out, as this one has to walk round it.
+fn walkers_of(all: &[Controller], me: usize) -> Vec<Walker> {
+    let mut to = Vec::new();
+    for (_, c) in all.iter().enumerate().filter(|(i, c)| *i != me && c.phase != Phase::Inactive) {
+        let w = c.walker();
+        to.push(w);
+        // One gliding in needs its way in clear too
+        if c.glide.is_some() && matches!(c.phase, Phase::Spawning | Phase::OrbitDescend) {
+            let gap = 300.0 * c.s;
+            to.extend((1..=(c.glide_d / gap).ceil() as usize).map(|i| {
+                let back = (i as f32 * gap).min(c.glide_d);
+                Walker { at: [w.at[0] + w.yaw.sin() * back, w.at[1] - w.yaw.cos() * back], ..w }
+            }));
+        }
+    }
+    to
 }
 
 /// How far apart two Reapers of these scales keep, middle to middle (m). The hull of one much bigger
@@ -1176,6 +1208,8 @@ impl Controller {
         self.glide_d = run;
         self.glide_front_done = false;
         self.gait = None;
+        self.traffic = Traffic::default();
+        (self.want_yaw, self.pace) = (yaw, 0.0);
         self.step_log_t = 30.0;
         self.leave_soon = false;
         self.dip = 0.0;
@@ -1847,24 +1881,25 @@ impl Controller {
         }
     }
 
-    /// Heading that takes this Reaper round the other one when that is close and ahead of it.
-    fn steer_clear_yaw(&self) -> Option<f32> {
-        // (Of several too close, the one furthest inside its clearance)
-        let (share, op) = self
-            .others
-            .iter()
-            .map(|&(p, s)| (Self::horiz_dist(self.world_pos, p) / clearance(self.s, s), p))
-            .min_by(|a, b| a.0.total_cmp(&b.0))?;
-        if share > 1.0 {
-            return None;
+    /// This Reaper as the others have to walk round it: where it comes down, until it has landed.
+    fn walker(&self) -> Walker {
+        let walking = self.phase == Phase::Patrol;
+        let at = match self.phase {
+            Phase::Patrol if self.gait.is_some() => self.walk_at,
+            Phase::Spawning | Phase::OrbitDescend | Phase::LandedBrace => self.glide_touch,
+            _ => [self.world_pos[0], self.world_pos[1]],
+        };
+        let habit = self.class.gait;
+        Walker {
+            at,
+            yaw: self.world_yaw,
+            want: self.want_yaw,
+            speed: if walking { self.pace } else { 0.0 },
+            turn_per_m: habit.turn_per_m_320 / self.s,
+            tight: habit.tight,
+            short: self.traffic.short(),
+            s: self.s,
         }
-        let bearing = (-(op[0] - self.world_pos[0])).atan2(op[1] - self.world_pos[1]);
-        let off = wrap_angle(self.world_yaw - bearing);
-        // Already pointing well away: carry on as normal
-        if off.abs() > 1.4 {
-            return None;
-        }
-        Some(wrap_angle(bearing + if off >= 0.0 { 1.6 } else { -1.6 }))
     }
 
     /// A heading round the towers between this Reaper and `goal_yaw`, if any stand in the way.
@@ -2754,6 +2789,8 @@ impl Controller {
                 // For a charged shot it eases into its idle (walk and ground speed together, so its feet
                 // stay where they are) until the shot is over and it has straightened up, then walks on
                 let halt = self.lunge_t > 0.0 || self.guns.iter().any(Projector::heavy);
+                // It also stands to let another Reaper by
+                let halt = halt || self.traffic.waiting();
                 let (walk_to, walk_rate) = if halt { (0.0, 1.6) } else { (1.0, 0.65) };
                 self.walk_blend = lerp(self.walk_blend, walk_to, (dt * walk_rate).min(1.0));
 
@@ -2762,7 +2799,12 @@ impl Controller {
                 if self.gait.is_none() {
                     self.start_gait(bank, &cfg);
                 }
+                let full = self.gait.as_ref().map_or(0.0, |g| g.pace(speed_scale / bank.walk_duration_s()));
+                self.pace = if halt { 0.0 } else { full };
+                let me = Walker { speed: full, ..self.walker() };
                 if let Some(g) = &mut self.gait {
+                    // Short strides where another Reaper leaves it little room, and to turn away from one
+                    g.room = if self.traffic.turning_short(self.world_yaw) { 0.0 } else { traffic::room_ahead(&me, &self.walkers) };
                     step = g.advance(dt, speed_scale * self.walk_blend / bank.walk_duration_s(), halt).travel;
                     self.walk_t = g.phase * bank.walk_duration_s();
                 }
@@ -2774,8 +2816,8 @@ impl Controller {
                     let _span = perf::span("hunt");
                     self.update_hunt(dt, ped, ped_pos, &cfg);
                 }
-                // Where it wants to go and how fast it may turn: round the other Reaper, else the
-                // hunt, else the patrol. Then round any tower in the way, turning twice as fast.
+                // Where it wants to go and how fast it may turn: after the hunt target, else on patrol. Then
+                // round any other Reaper or tower in the way, turning twice as fast.
                 let turn_fast = (step * self.class.turn_rate / (100.0 * self.s)).min(0.06 * self.class.turn_rate * dt);
                 // Firing straight ahead on the move, it walks at what it is shooting; at the ground, only
                 // if that would be left too far to one side
@@ -2785,9 +2827,7 @@ impl Controller {
                     (g.target != [0, 0] || wrap_angle(yaw - self.world_yaw).abs() > MOVING_SHOT_SLACK_RAD).then_some(yaw)
                 });
                 let mut want: Option<(f32, f32)> = None;
-                if let Some(want_yaw) = self.steer_clear_yaw() {
-                    want = Some((want_yaw, turn_fast));
-                } else if let Some(yaw) = aim_yaw {
+                if let Some(yaw) = aim_yaw {
                     want = Some((yaw, turn_fast));
                 } else if self.hunt_active {
                     // Engage: close to ~240 m (inside both projector ranges), then hold an arc that keeps
@@ -2818,8 +2858,21 @@ impl Controller {
                     want = Some((wrap_angle(to_player_yaw + tangent_offset), max_turn));
                 }
                 let goal = want.map_or(self.world_yaw, |w| w.0);
-                if let Some(detour) = self.tower_detour(dt, &cfg, goal) {
-                    want = Some((detour, turn_fast * 2.0));
+                let detour = self.tower_detour(dt, &cfg, goal);
+                let me = Walker { yaw: self.world_yaw, ..me };
+                let see = |yaw: f32| if cfg.buildings { self.buildings.open(yaw) } else { 1.0 };
+                let before = self.traffic.way();
+                let way = self.traffic.choose(dt, &me, &self.walkers, goal, &see);
+                match way {
+                    Way::Turn { yaw, .. } => want = Some((yaw, turn_fast * 2.0)),
+                    Way::Free | Way::Wait => want = detour.map(|d| (d, turn_fast * 2.0)).or(want),
+                }
+                self.want_yaw = want.map_or(self.world_yaw, |w| w.0);
+                self.way_log_t -= dt;
+                if way.what() != before.what() && (self.way_log_t <= 0.0 || way == Way::Wait) {
+                    self.way_log_t = 4.0;
+                    let near = self.walkers.iter().map(|o| (o.at[0] - me.at[0]).hypot(o.at[1] - me.at[1])).fold(f32::MAX, f32::min);
+                    log::info(&format!("reaper: {} {} (the nearest other Reaper is {near:.0} m off)", self.tag, way.what()));
                 }
                 let mut turned = 0.0;
                 if let Some((want_yaw, max_turn)) = want {
@@ -3467,6 +3520,7 @@ pub unsafe extern "C" fn on_tick(_user: *mut std::ffi::c_void, dt_seconds: f64) 
     let to_come: Vec<usize> = guard.iter().map(|c| if c.phase == Phase::Inactive { 0 } else { c.rig.parts_to_come() }).collect();
     for i in 0..guard.len() {
         guard[i].others = others_of(&guard, i);
+        guard[i].walkers = walkers_of(&guard, i);
         guard[i].slots_spoken_for = to_come.iter().sum::<usize>() - to_come[i];
         guard[i].probe_share = (buildings::PROBES_PER_TICK / walking).max(2);
         guard[i].tick(dt_seconds);

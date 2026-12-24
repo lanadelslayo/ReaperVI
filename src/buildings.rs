@@ -56,6 +56,8 @@ pub struct Buildings {
     scan_pos: [f32; 3],
     scan_ready: bool,
     detour: Option<f32>,
+    /// How open each heading was in the last whole scan (share of how far it looks), and the one it was for.
+    seen: Option<([f32; SCAN_N], f32)>,
     hold_t: f32,
     /// No heading in the scan was clear.
     boxed: bool,
@@ -75,6 +77,7 @@ impl Buildings {
             scan_pos: [0.0; 3],
             scan_ready: false,
             detour: None,
+            seen: None,
             hold_t: 0.0,
             boxed: false,
             log_t: 0.0,
@@ -190,6 +193,15 @@ impl Buildings {
         self.detour
     }
 
+    /// How far it can see that way before a tower, as a share of how far it looks (1: nothing there).
+    pub fn open(&self, yaw: f32) -> f32 {
+        let Some((seen, goal)) = &self.seen else { return 1.0 };
+        let off = (yaw - goal + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+        let hi = (off / SCAN_STEP).round() as i32 + SCAN_HALF as i32;
+        // (It hasn't looked right behind it)
+        usize::try_from(hi).ok().and_then(|hi| seen.get(hi)).copied().unwrap_or(0.7)
+    }
+
     /// No heading in the last scan was clear of towers.
     pub fn boxed_in(&self) -> bool {
         self.boxed && self.scan_ready
@@ -199,6 +211,7 @@ impl Buildings {
     fn decide(&mut self, look: f32) {
         let free = |row: &[f32; RAYS]| row.iter().cloned().fold(f32::MAX, f32::min);
         let off = |hi: usize| (hi as f32 - SCAN_HALF as f32) * SCAN_STEP;
+        self.seen = Some((std::array::from_fn(|hi| (free(&self.clear[hi]) / look).clamp(0.0, 1.0)), self.scan_goal));
         // The goal heading is clear: no detour
         if free(&self.clear[SCAN_HALF]) >= look {
             self.boxed = false;

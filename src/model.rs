@@ -316,9 +316,9 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         foot_r_320: 18.0,
         tower_z_320: 70.0,
         // 0.4 x its canon pace (17.65 m/s at 160 m; the user found it far too quick, 2026-12-22), about
-        // 7 m/s, until its stride was cut from 80 to 75 m (2026-12-24): 0.425 keeps its speed, with an
-        // 11.8 s step cycle
-        walk_rate: Some(0.425),
+        // 7 m/s, until its stride was cut from 80 to 75 m (2026-12-24): 0.425 kept its speed, with an
+        // 11.8 s step cycle. Since then "just a bit quicker": 0.52 is 22% more, with a 9.6 s cycle
+        walk_rate: Some(0.52),
         // 4.0 until 2026-12-22: up to 14 degrees/s (27 on detours) while walking 6 m/s spun it on the spot
         // with its planted feet dragged round; 1.25 is 4.3 degrees/s (8.6 on detours), which its legs
         // can follow with catch-up steps.

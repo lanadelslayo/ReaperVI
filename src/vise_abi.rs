@@ -26,6 +26,7 @@ pub const VISE_KEY_MOD_REPEAT: u32 = 1 << 3;
 
 pub const VISE_TEXT_ALIGN_LEFT: i32 = 0;
 pub const VISE_TEXT_ALIGN_CENTER: i32 = 1;
+pub const VISE_TEXT_ALIGN_RIGHT: i32 = 2;
 pub const VISE_GAMEUI_NOTICE_TOAST: i32 = 1;
 pub const VISE_EVENT_EMIT_DEFERRED: u32 = 1 << 0;
 
@@ -69,6 +70,61 @@ pub struct ViseDrawApiV1 {
     pub draw_line: Option<unsafe extern "C" fn(*mut c_void, f32, f32, f32, f32, f32, f32, f32, f32, f32)>,
     pub draw_text: Option<unsafe extern "C" fn(*mut c_void, f32, f32, ViseStrView, f32, f32, f32, f32, f32, i32)>,
     pub measure_text: Option<unsafe extern "C" fn(*mut c_void, ViseStrView, f32, *mut f32, *mut f32)>,
+    // From here on only if `has_page_drawing` says so (ABI 1.8, and 1.10 for the gradient). Sizes are in pixels
+    pub draw_text_px: Option<unsafe extern "C" fn(*mut c_void, f32, f32, ViseStrView, f32, i32, f32, f32, f32, f32, i32)>,
+    pub measure_text_px: Option<unsafe extern "C" fn(*mut c_void, ViseStrView, f32, i32, *mut f32, *mut f32)>,
+    pub draw_rect_gradient: Option<unsafe extern "C" fn(*mut c_void, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, i32)>,
+}
+
+impl ViseDrawApiV1 {
+    pub fn has_page_drawing(&self) -> bool {
+        self.size as usize >= offset_of!(ViseDrawApiV1, draw_rect_gradient) + 8
+            && self.draw_rect.is_some()
+            && self.draw_text_px.is_some()
+            && self.draw_rect_gradient.is_some()
+    }
+}
+
+#[repr(C)]
+pub struct VisePauseCommandV1 {
+    pub size: u32,
+    pub kind: u32,
+    pub event_rva: u64,
+    pub router: *mut c_void,
+    pub event: *mut c_void,
+}
+
+pub type VisePauseSelectFn = unsafe extern "C" fn(*mut c_void, ViseHandle) -> i32;
+pub type VisePauseCommandFn = unsafe extern "C" fn(*mut c_void, ViseHandle, *const VisePauseCommandV1) -> i32;
+
+/// An entry under "VISE Plugins" in the pause menu.
+#[repr(C)]
+pub struct VisePauseEntryDescV1 {
+    size: u32,
+    flags: u32,
+    label: ViseStrView,
+    on_select: VisePauseSelectFn,
+    on_command: Option<VisePauseCommandFn>,
+    user: *mut c_void,
+    icon_kind: u32,
+    icon_index: u32,
+    icon_key: u64,
+}
+
+impl VisePauseEntryDescV1 {
+    pub fn new(label: &'static str, on_select: VisePauseSelectFn, on_command: VisePauseCommandFn) -> Self {
+        Self {
+            size: size_of::<Self>() as u32,
+            flags: 0,
+            label: ViseStrView::from_str(label),
+            on_select,
+            on_command: Some(on_command),
+            user: std::ptr::null_mut(),
+            icon_kind: 0,
+            icon_index: 0,
+            icon_key: 0,
+        }
+    }
 }
 
 #[repr(C)]
@@ -213,10 +269,10 @@ pub struct ViseHostApiV1 {
     pub register_key: Option<unsafe extern "C" fn(*mut c_void, ViseKeyFn, *mut c_void, *mut ViseHandle) -> i32>,
     pub unregister_key: Option<unsafe extern "C" fn(*mut c_void, ViseHandle) -> i32>,
 
-    pub register_pause_entry: *const c_void,
-    pub unregister_pause_entry: *const c_void,
-    pub set_pause_page_active: *const c_void,
-    pub return_to_pause_entry: *const c_void,
+    pub register_pause_entry: Option<unsafe extern "C" fn(*mut c_void, *const VisePauseEntryDescV1, *mut ViseHandle) -> i32>,
+    pub unregister_pause_entry: Option<unsafe extern "C" fn(*mut c_void, ViseHandle) -> i32>,
+    pub set_pause_page_active: Option<unsafe extern "C" fn(*mut c_void, ViseHandle, i32) -> i32>,
+    pub return_to_pause_entry: Option<unsafe extern "C" fn(*mut c_void, ViseHandle) -> i32>,
     pub register_hook: *const c_void,
     pub unregister_hook: *const c_void,
     pub read_log: *const c_void,
@@ -283,6 +339,9 @@ pub const HOST_ABI_1_4_SIZE: u32 = (offset_of!(ViseHostApiV1, unregister_key) + 
 const _: () = {
     assert!(size_of::<ViseHostApiV1>() == 240);
     assert!(size_of::<ViseNativeCtxV1>() == 304);
+    assert!(size_of::<VisePauseEntryDescV1>() == 64);
+    assert!(size_of::<VisePauseCommandV1>() == 32);
+    assert!(offset_of!(ViseDrawApiV1, draw_text_px) == 64);
     assert!(offset_of!(ViseHostApiV1, emit_event) + 8 == 128);
 };
 
@@ -315,6 +374,35 @@ impl HostPtr {
     }
     pub fn supports_abi_1_4(self) -> bool {
         !self.0.is_null() && unsafe { (*self.0).abi_minor >= 4 && (*self.0).size >= HOST_ABI_1_4_SIZE }
+    }
+    /// The pause menu's entries under "VISE Plugins" (and the drawing their pages take).
+    pub fn supports_abi_1_10(self) -> bool {
+        !self.0.is_null() && unsafe { (*self.0).abi_minor >= 10 && (*self.0).size as usize >= size_of::<ViseHostApiV1>() }
+    }
+    /// Only with `supports_abi_1_10`, as the three below.
+    pub fn register_pause_entry(self, desc: &VisePauseEntryDescV1) -> Result<ViseHandle, i32> {
+        let h = unsafe { &*self.0 };
+        let mut handle = ViseHandle::default();
+        let rc = h.register_pause_entry.map_or(VISE_ERR_INVALID_ARG, |f| unsafe { f(h.ctx, desc, &mut handle) });
+        if rc == VISE_OK { Ok(handle) } else { Err(rc) }
+    }
+    pub fn unregister_pause_entry(self, entry: ViseHandle) {
+        let h = unsafe { &*self.0 };
+        if let Some(f) = h.unregister_pause_entry {
+            let _ = unsafe { f(h.ctx, entry) };
+        }
+    }
+    /// Says that the entry's own page is up, so the game's menu gets no presses.
+    pub fn pause_page_active(self, entry: ViseHandle, up: bool) -> i32 {
+        let h = unsafe { &*self.0 };
+        h.set_pause_page_active.map_or(VISE_ERR_INVALID_ARG, |f| unsafe { f(h.ctx, entry, up as i32) })
+    }
+    /// Closes the page and goes back to the list, at this entry.
+    pub fn return_to_pause_entry(self, entry: ViseHandle) {
+        let h = unsafe { &*self.0 };
+        if let Some(f) = h.return_to_pause_entry {
+            let _ = unsafe { f(h.ctx, entry) };
+        }
     }
     pub fn resolve_native(self, name: &str) -> Option<u64> {
         if self.0.is_null() { return None; }
