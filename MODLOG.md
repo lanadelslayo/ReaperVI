@@ -2276,6 +2276,16 @@ Installed the same day. Nothing in ReaperVI has to change for it. Its overlay no
 **Backups:** the files as they were before are in `backup\release-0.9.0-20261224\`. The plugin installed before is `backup\traffic-20261224\installed-larp\ReaperVI.asi` (`8d476b10…`); the one between them (`4ee524cd…`, the entry above) was never run in the game and was replaced without keeping a copy.
 - **Not checked in game:** this build has not been run in the game yet.
 
+**Published:** commit `aa5c1d96396d613e22931dd748a500ccc24a052d` on `main`, tag `v0.9.0`, <https://github.com/lanadelslayo/ReaperVI/releases/tag/v0.9.0>. GitHub's digests match the local files.
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `ReaperVI-v0.9.0.zip` (also in `G:\Game Modding\`) | 797,914 B | `77beb66ee0f69691b1ec1ceb278cff8006d57b4d4fecf9164dd086a2ba4e12ec` |
+| `ReaperVI.asi` | 758,272 B | `adef1b5d7a522e52941a52d752283a0118646fad8b871164ee1e9dd73f87d261` |
+| `ReaperVI-Setup.exe` | 55,296 B | `4e545d40ba0d22c0be223d5bc15e0916df46292ae97202e253aeafe83abf016e` |
+
+The zip has 50 files: the tracked ones without this log, the plugin and the app. It was scanned for asset files, and the two programs for personal paths: none.
+
 ### Pending
 1. **In game, this build:** Sovereign and Harbinger landing and walking by the bay. On LarpMoreBetter, with their textures.
 2. ~~Commit and push~~: done before 1, because the user said "push anyway".
