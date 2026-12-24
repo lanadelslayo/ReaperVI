@@ -1,5 +1,6 @@
 """Resolve named ME3 LE Reaper WwiseEvents and WwiseStreams to clean PCM WAV files."""
 import argparse
+import array
 import os
 import struct
 import subprocess
@@ -82,7 +83,9 @@ def extract_wwise_streams(pcc_name: str, filter_substrs, me3_root: str = DEFAULT
                 for sz_cand, off_cand in [(u1, u2), (u2, u3), (u1, u3)]:
                     if 0 <= off_cand < afc_len and 100 <= sz_cand <= afc_len - off_cand:
                         af.seek(off_cand)
-                        if af.read(4) == b"RIFF":
+                        riff = af.read(8)
+                        # (Its own length as well: another sound can start at the wrong candidate)
+                        if riff[:4] == b"RIFF" and struct.unpack_from("<I", riff, 4)[0] + 8 == sz_cand:
                             found.append((obj_name, afc_name, off_cand, sz_cand))
                             break
     return data, names, exports, found
@@ -178,7 +181,7 @@ def decode_to_wav(wem_bytes: bytes, out_wav: str, vgmstream_exe: str = DEFAULT_V
         return w.getnframes() / w.getframerate()
 
 
-# Exact 5 ReaperVI spatial WAV clips mapped from ME3 LE packages
+# ReaperVI's spatial WAV clips and their exact sources in the ME3 LE packages
 REAPER_AUDIO_PACK = [
     # Reaper horns (2026-12-20, chosen by the user): London's first horn for the landing, and seven
     # takes from Tuchanka, London and the Earth prologue that the audio script picks from at random
@@ -208,7 +211,101 @@ REAPER_AUDIO_PACK = [
     ("har_vox_5.wav",   "BioP_End001.pcc",         "event",  "Play_env_end001_harbinger_vox",                550004540),
     ("har_vox_6.wav",   "BioP_End001.pcc",         "event",  "Play_env_end001_harbinger_vox",                244439588),
     ("har_vox_7.wav",   "BioP_End001.pcc",         "event",  "Play_env_end001_harbinger_vox",                307973193),
+    # The Destroyer's own sounds (2026-12-24), from its Rannoch fight (the sound banks are in the level's
+    # persistent file) and, for the shot it fires on the move, Tuchanka's Destroyer laser. Its charged shot
+    # plays har_laser_*: ME3 uses those recordings for Rannoch's stationary laser as well.
+    ("des_land.wav",    "BioD_Gth002_220ReaperAwakes.pcc", "event", "Play_cinedes_gth002_reaper_reveal_roar", 1053518555),
+    ("des_open.wav",    "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_open_laser_cover", 877824250),
+    ("des_horn_1.wav",   "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_horn", 236332166),
+    ("des_horn_2.wav",   "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_horn", 142894962),
+    ("des_horn_3.wav",   "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_horn", 173354133),
+    ("des_call_1.wav",   "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_call", 476174757),
+    ("des_call_2.wav",   "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_call", 2150914),
+    ("des_call_3.wav",   "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_call", 401303419),
+    ("des_call_4.wav",   "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_call", 537226770),
+    ("des_call_5.wav",   "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_call", 7102052),
+    ("des_step_1.wav",   "BioP_Gth002.pcc", "event", "Play_gth002_reaper_foot_fall", 471382665),
+    ("des_step_2.wav",   "BioP_Gth002.pcc", "event", "Play_gth002_reaper_foot_fall", 540346523),
+    ("des_step_3.wav",   "BioP_Gth002.pcc", "event", "Play_gth002_reaper_foot_fall", 493183922),
+    ("des_step_4.wav",   "BioP_Gth002.pcc", "event", "Play_gth002_reaper_foot_fall", 249653667),
+    ("des_step_5.wav",   "BioP_Gth002.pcc", "event", "Play_gth002_reaper_foot_fall", 60483276),
+    ("des_servo_1.wav",  "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_servo_down", 855927543),
+    ("des_servo_2.wav",  "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_servo_down", 672106880),
+    ("des_servo_3.wav",  "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_servo_down", 778581982),
+    ("des_servo_4.wav",  "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_servo_down", 967731596),
+    ("des_servo_5.wav",  "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_servo_down", 418291116),
+    ("des_laser_1.wav",  "BioP_Kro002.pcc", "event", "Play_env_kro001_reaper_lsr_01", 185840444),
+    ("des_laser_2.wav",  "BioP_Kro002.pcc", "event", "Play_env_kro001_reaper_lsr_01", 545157185),
+    ("des_laser_3.wav",  "BioP_Kro002.pcc", "event", "Play_env_kro001_reaper_lsr_01", 508198487),
+    ("des_laser_4.wav",  "BioP_Kro002.pcc", "event", "Play_env_kro001_reaper_lsr_01", 71743692),
+    # The capital ships' own (2026-12-24): the Reapers of the Earth prologue (landing, footfalls, servos,
+    # voices, laser), Thessia's footfalls, and Harbinger's servos, the ground tearing under its laser, and
+    # a Reaper taking off, from London. A sixth value cuts the clip to that many seconds.
+    ("big_land.wav", "BioP_ProEar.pcc", "stream", "lvlevnt_proear_reaperland_wav", None),
+    ("big_step_1.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_foot", 532337782),
+    ("big_step_2.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_foot", 495888325),
+    ("big_step_3.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_foot", 491018456),
+    ("big_step_4.wav", "BioP_Cat002.pcc", "event", "Play_env_cat002_reaper_walk_foot_fall", 1029543096),
+    ("big_step_5.wav", "BioP_Cat002.pcc", "event", "Play_env_cat002_reaper_walk_foot_fall", 431138341),
+    ("big_step_6.wav", "BioP_Cat002.pcc", "event", "Play_env_cat002_reaper_walk_foot_fall", 638105224),
+    ("big_step_7.wav", "BioP_Cat002.pcc", "event", "Play_env_cat002_reaper_walk_foot_fall", 329306667),
+    ("big_step_8.wav", "BioP_Cat002.pcc", "event", "Play_env_cat002_reaper_walk_foot_fall", 498602194),
+    ("big_step_9.wav", "BioP_Cat002.pcc", "event", "Play_env_cat002_reaper_walk_foot_fall", 274788258),
+    ("big_step_10.wav", "BioP_Cat002.pcc", "event", "Play_env_cat002_reaper_walk_foot_fall", 914953753),
+    ("big_step_11.wav", "BioP_Cat002.pcc", "event", "Play_env_cat002_reaper_walk_foot_fall", 273859709),
+    ("big_step_12.wav", "BioP_Cat002.pcc", "event", "Play_env_cat002_reaper_walk_foot_fall", 1018791357),
+    ("big_step_13.wav", "BioP_Cat002.pcc", "event", "Play_env_cat002_reaper_walk_foot_fall", 711408506),
+    ("big_servo_1.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_servo", 917655207),
+    ("big_servo_2.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_servo", 746508795),
+    ("big_servo_3.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_servo", 284271841),
+    ("big_servo_4.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_servo", 682977376),
+    ("big_servo_5.wav", "BioP_End001.pcc", "event", "Play_env_end001_harbinger_servo_up", 631214440),
+    ("big_servo_6.wav", "BioP_End001.pcc", "event", "Play_env_end001_harbinger_servo_up", 669369106),
+    ("big_servo_7.wav", "BioP_End001.pcc", "event", "Play_env_end001_harbinger_servo_up", 318184108),
+    ("big_servo_8.wav", "BioP_End001.pcc", "event", "Play_env_end001_harbinger_servo_up", 40347617),
+    ("big_servo_9.wav", "BioP_End001.pcc", "event", "Play_env_end001_harbinger_servo_up", 949713085),
+    ("big_servo_10.wav", "BioP_End001.pcc", "event", "Play_env_end001_harbinger_servo_down", 448432983),
+    ("big_servo_11.wav", "BioP_End001.pcc", "event", "Play_env_end001_harbinger_servo_down", 66475357),
+    ("big_servo_12.wav", "BioP_End001.pcc", "event", "Play_env_end001_harbinger_servo_down", 248223735),
+    ("big_servo_13.wav", "BioP_End001.pcc", "event", "Play_env_end001_harbinger_servo_down", 650030881),
+    ("big_servo_14.wav", "BioP_End001.pcc", "event", "Play_env_end001_harbinger_servo_down", 275514699),
+    ("big_rip_1.wav", "BioP_End001.pcc", "event", "Play_env_end001_harbinger_damage", 614974142),
+    ("big_rip_2.wav", "BioP_End001.pcc", "event", "Play_env_end001_harbinger_damage", 717017004),
+    ("big_rip_3.wav", "BioP_End001.pcc", "event", "Play_env_end001_harbinger_damage", 35697920),
+    ("big_rip_4.wav", "BioP_End001.pcc", "event", "Play_env_end001_harbinger_damage", 275641901),
+    ("big_rip_5.wav", "BioP_End001.pcc", "event", "Play_env_end001_harbinger_damage", 62857442),
+    ("big_leave.wav", "BioP_End001.pcc", "stream", "env_end001_conduit_run_reaper_leave_wav", None),
+    ("sov_vox_1.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_vox", 938913605),
+    ("sov_vox_2.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_vox", 83248599),
+    ("sov_vox_3.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_vox", 757120333),
+    ("sov_vox_4.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_vox", 173176019),
+    ("sov_vox_5.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_vox", 1064824320),
+    ("sov_vox_6.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_vox", 739932673),
+    ("sov_vox_7.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_vox", 556478518),
+    ("sov_vox_8.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_vox", 354875929),
+    ("sov_vox_9.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_vox", 917054704),
+    ("sov_fire.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_fire", 780008378),
+    # (Loops in ME3: cut to the beam's length)
+    ("sov_laser_a.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_laser", 615934204, 5.0),
+    ("sov_laser_b.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_laser", 649093146, 5.0),
 ]
+
+
+def cut_wav(path: str, seconds: float, fade: float = 0.4) -> float:
+    """Shorten a 16-bit WAV to `seconds`, fading out over the last `fade` of them. Gives its length."""
+    with wave.open(path, "rb") as w:
+        params, frames = w.getparams(), w.readframes(int(w.getframerate() * seconds))
+    if params.sampwidth != 2:
+        raise RuntimeError(f"{path}: not a 16-bit WAV")
+    s = array.array("h", frames)
+    n, k = len(s) // params.nchannels, int(params.framerate * fade)
+    for i in range(max(0, n - k), n):
+        for c in range(params.nchannels):
+            s[i * params.nchannels + c] = int(s[i * params.nchannels + c] * (n - i) / k)
+    with wave.open(path, "wb") as w:
+        w.setparams(params)
+        w.writeframes(s.tobytes())
+    return n / params.framerate
 
 
 def export_reaper_audio_pack(me3_root: str, vgmstream_exe: str, out_final_dir: str) -> dict[str, str]:
@@ -218,7 +315,7 @@ def export_reaper_audio_pack(me3_root: str, vgmstream_exe: str, out_final_dir: s
 
     pcc_cache = {}
     outputs = {}
-    for wav_name, pcc_name, kind, target_name, target_wem_id in REAPER_AUDIO_PACK:
+    for wav_name, pcc_name, kind, target_name, target_wem_id, *cut in REAPER_AUDIO_PACK:
         if pcc_name not in pcc_cache:
             pcc_cache[pcc_name] = extract_wwise_streams(pcc_name, None, me3_root=me3_root)
         data, _names, _exports, streams = pcc_cache[pcc_name]
@@ -243,6 +340,8 @@ def export_reaper_audio_pack(me3_root: str, vgmstream_exe: str, out_final_dir: s
             wem = data[data_off + woff:data_off + woff + wsz]
 
         dur = decode_to_wav(wem, out_wav, vgmstream_exe=vgmstream_exe)
+        if cut:
+            dur = cut_wav(out_wav, cut[0])
         print(f"  [AUDIO] {wav_name:16s} <- {pcc_name} ({target_name}) -> {dur:.2f}s ({os.path.getsize(out_wav):,} B)")
         outputs[wav_name] = out_wav
     return outputs

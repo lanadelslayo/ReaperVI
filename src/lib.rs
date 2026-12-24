@@ -4,6 +4,7 @@ mod anim;
 mod buildings;
 mod config;
 mod gait;
+mod glide;
 mod invasion;
 mod log;
 mod maptypes;

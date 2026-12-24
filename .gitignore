@@ -35,5 +35,8 @@ Thumbs.db
 # Local install snapshots (copies of built .asi, props, logs; never commit)
 backup/
 
+# Test pictures and listening pages (they hold game pictures and Mass Effect 3 audio; never commit)
+captures/
+
 # The setup app build output (published as a release asset, not committed)
 *.exe

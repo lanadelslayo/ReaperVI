@@ -12,6 +12,11 @@
 //! - `fwScriptGuid`, 1,850 slots, with room for about eleven. Other code reads its size, so it stays
 //!   as it is, but a Reaper doesn't come when it's short.
 //!
+//! A fifth list, 0x8CB13B20 with 2,478 slots, holds everything scripts have asked for: models, blips,
+//! script fires. When it's full the game's own script loader writes through a null pointer
+//! (+0x4481732, the crash on 2026-12-24). The beams used to light script fires and never gave one back;
+//! now they light none. The list is only watched: the log says when it fills up.
+//!
 //! The other pools the parts go into are far bigger, or the game asks how much is left first and
 //! goes without (0x80D4DB9A, 256 slots, is full with three Reapers out and nothing comes of it).
 //!
@@ -51,17 +56,20 @@ struct Pool {
     call_rva: usize,
 }
 
-const POOLS: [Pool; 4] = [
+const POOLS: [Pool; 5] = [
     Pool { name: "CScriptEntityExtension", hash: 0xEF71_29CB, item_size: 120, slots: 4000, ptr_rva: 0x07BC_4FD8, call_rva: 0x05B4_9F90 },
     Pool { name: "0x3EEA2DA9", hash: 0x3EEA_2DA9, item_size: 32, slots: 4000, ptr_rva: 0x0744_5E88, call_rva: 0x05B4_9D37 },
     Pool { name: "0x89F23F04", hash: 0x89F2_3F04, item_size: 56, slots: 6000, ptr_rva: 0x08FE_1080, call_rva: 0x05AB_B4C0 },
     Pool { name: "fwScriptGuid", hash: 0x7311_A8D7, item_size: 32, slots: 0, ptr_rva: 0x098F_84A0, call_rva: 0x05C8_FE67 },
+    Pool { name: "0x8CB13B20", hash: 0x8CB1_3B20, item_size: 80, slots: 0, ptr_rva: 0x09E2_4D78, call_rva: 0x05B4_9F37 },
 ];
 
 const IDLE: u8 = 0;
 const PATCHED: u8 = 1;
 const DONE: u8 = 2;
 static STATE: [AtomicU8; POOLS.len()] = [const { AtomicU8::new(IDLE) }; POOLS.len()];
+/// Eighths of each pool in use at the fullest so far.
+static FULLEST: [AtomicU8; POOLS.len()] = [const { AtomicU8::new(0) }; POOLS.len()];
 
 impl Pool {
     /// The builder's code from loading the name's hash up to and including the call.
@@ -165,8 +173,26 @@ fn restore(p: &Pool, state: &AtomicU8, base: usize) {
     }
 }
 
-/// Every tick; does its work on the first one after the pools were built.
+/// Says in the log when a pool is half full or more, once for every further eighth.
+fn watch() {
+    let base = maptypes::game_base();
+    if base == 0 {
+        return;
+    }
+    for (p, fullest) in POOLS.iter().zip(&FULLEST) {
+        let Some((used, cap)) = p.state(base) else { continue };
+        let eighths = (used * 8 / cap) as u8;
+        if eighths >= 4 && eighths > fullest.fetch_max(eighths, Ordering::Relaxed) {
+            let line = format!("pools: {} has {used} of its {cap} slots in use", p.name);
+            if eighths >= 6 { log::warn(&line) } else { log::info(&line) }
+        }
+    }
+}
+
+/// Every tick: watches how full the pools are, and puts the game's code back on the first one after
+/// they were built.
 pub fn tick() {
+    watch();
     for (p, state) in POOLS.iter().zip(&STATE) {
         if state.load(Ordering::Acquire) != PATCHED {
             continue;
@@ -202,11 +228,12 @@ mod tests {
     /// The bytes read from the game's image on disk (1.0.2.1).
     #[test]
     fn signatures_match_the_game() {
-        let sites: [&[u8; 24]; 4] = [
+        let sites: [&[u8; 24]; 5] = [
             b"\x41\xb8\xcb\x29\x71\xef\x41\xb9\x01\x00\x00\x00\x48\x8b\x48\x08\x8b\x50\x10\xe8\xab\x4f\x58\xff",
             b"\x41\xb8\xa9\x2d\xea\x3e\x41\xb9\x01\x00\x00\x00\x48\x8b\x48\x08\x8b\x50\x10\xe8\x04\x52\x58\xff",
             b"\x41\xb8\x04\x3f\xf2\x89\x41\xb9\x01\x00\x00\x00\x48\x8b\x48\x08\x8b\x50\x10\xe8\x7b\x3a\x61\xff",
             b"\x41\xb8\xd7\xa8\x11\x73\x41\xb9\x01\x00\x00\x00\x48\x8b\x48\x08\x8b\x50\x10\xe8\xd4\xf0\x43\xff",
+            b"\x41\xb8\x20\x3b\xb1\x8c\x41\xb9\x01\x00\x00\x00\x48\x8b\x48\x08\x8b\x50\x10\xe8\x04\x50\x58\xff",
         ];
         for (p, s) in POOLS.iter().zip(sites) {
             assert_eq!(&p.signature(), s, "{}", p.name);

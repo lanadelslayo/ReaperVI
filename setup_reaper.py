@@ -8,8 +8,8 @@ repository ships no game files:
   3. Extracts Sovereign's mesh, BioWare animations and 4K textures, Harbinger's mesh, and the
      Destroyer's meshes, textures and animations, from Mass Effect 3 LE.
   4. Extracts & decodes the Reaper audio from Mass Effect 3 LE: the landing horn, 7 hunting
-     horns (Tuchanka, London, Earth prologue), footstep stomp, beam charge/sweep and servos, and
-     Harbinger's laser and 7 growls.
+     horns (Tuchanka, London, Earth prologue), the capital ships' and the Destroyer's own sounds,
+     Harbinger's laser and 7 growls, and the Destroyer's own set (Rannoch, Tuchanka).
   5. Extracts the stock GTA VI prop donors with OpenRAGE: Prop_Am_Camera_Action_01a.#dr and
      am_electronics.#typ (body parts), le_led_diode_02_red.#dr (self-lit beams and projector cores).
   6. Converts everything into standalone RAGE9 .zdr/.ztyp props for Sovereign (--height, 2,000 m),
@@ -972,7 +972,7 @@ def main():
     ap.add_argument("--height", type=float, default=DEFAULT_HEIGHTS[0], help="Target Sovereign height in meters (default: 2000.0, its canon size)")
     ap.add_argument("--harbinger-height", type=float, default=DEFAULT_HEIGHTS[1], help="Target Harbinger height in meters (default: 2000.0, its canon size)")
     ap.add_argument("--destroyer-height", type=float, default=DEFAULT_HEIGHTS[2], help="Target Destroyer height in meters (default: 160.0, its canon size)")
-    ap.add_argument("--skip-audio", action="store_true", help="Skip extracting the ME3 Reaper audio clips (horns, stomp, beam, servos)")
+    ap.add_argument("--skip-audio", action="store_true", help="Skip extracting the ME3 Reaper audio clips (horns, voices, footsteps, servos, lasers)")
     ap.add_argument("--skip-build", action="store_true", help="Skip compiling ReaperVI.asi with Cargo")
     ap.add_argument("--skip-install", action="store_true", help="Skip copying built assets/plugin into vodka-win64")
     ap.add_argument("--force", action="store_true", help="Re-download tools and re-extract assets even if already present")
@@ -1071,7 +1071,7 @@ def main():
     extract_me3_beam_textures(umodel_exe, me3_dir, work_dir / "umodel_out", force=args.force)
     destroyer_dir = extract_me3_destroyer(umodel_exe, me3_dir, work_dir / "umodel_out", force=args.force)
 
-    banner(3, total_steps, "Extracting & decoding the Reaper horns, stomp, beam and servo audio from Mass Effect 3")
+    banner(3, total_steps, "Extracting & decoding the Reaper horns, voices, footsteps, servos and lasers from Mass Effect 3")
     audio_final_dir = None
     if args.skip_audio:
         print("  Skipped (--skip-audio).")

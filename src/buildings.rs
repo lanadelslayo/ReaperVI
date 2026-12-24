@@ -237,14 +237,33 @@ impl Buildings {
     }
 }
 
-/// Where a foot at (x, y) stands: the roof of a building up to `step_on` tall, else the ground.
-pub fn foothold_z(host: HostPtr, x: f32, y: f32, hint_z: f32, step_on: f32) -> f32 {
-    stand_at(host, x, y, hint_z, step_on).z
+/// What a foot can stand on: things up to `step_on` tall. It reaches `r` from its middle.
+#[derive(Clone, Copy)]
+pub struct Sole {
+    pub step_on: f32,
+    pub r: f32,
 }
 
-/// Like `foothold_z`, but says if something too tall to step onto stands there.
-pub fn stand_at(host: HostPtr, x: f32, y: f32, hint_z: f32, step_on: f32) -> Stand {
-    let s = natives::surface(host, x, y, hint_z);
-    let tall = s.top - s.street > step_on;
-    Stand { z: if tall { s.street } else { s.top }, tall }
+/// Where a foot at (x, y) stands: the roof of a building up to `step_on` tall, else the ground.
+pub fn foothold_z(host: HostPtr, x: f32, y: f32, hint_z: f32, sole: Sole) -> f32 {
+    stand_at(host, x, y, hint_z, sole).z
+}
+
+/// Like `foothold_z`, but says if something too tall to step onto stands there. With a bridge under any of the
+/// foot it stands on that: beside its middle it would go through the deck to the bottom of the bay.
+pub fn stand_at(host: HostPtr, x: f32, y: f32, hint_z: f32, sole: Sole) -> Stand {
+    stand_on(natives::surface(host, x, y, hint_z), natives::deck_under(host, x, y, sole.r), sole)
+}
+
+/// The same from what stands there and the deck of the bridge under the foot.
+pub fn stand_on(s: natives::Surface, deck: Option<f32>, sole: Sole) -> Stand {
+    let tall = s.top - s.street > sole.step_on;
+    let z = if tall { s.street } else { s.top };
+    match deck {
+        Some(d) if d - s.street > sole.step_on => Stand { z, tall: true, deck: false },
+        // (The map's own collision knows the deck better, where it is loaded)
+        Some(d) if !tall && (z - d).abs() < 4.0 => Stand { z, tall, deck: true },
+        Some(d) if !tall => Stand { z: d.max(z), tall, deck: d > z },
+        _ => Stand { z, tall, deck: false },
+    }
 }

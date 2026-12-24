@@ -1,5 +1,5 @@
-"""Solid collision for the Reaper props: fits oriented boxes to a part's mesh and writes them over
-the 16 collision shapes the donor drawable already carries.
+"""Solid collision for the Reaper props: fits oriented boxes to a part's mesh and gives the drawable
+them in place of the donor's 16 collision shapes.
 
 GTA VI 1.0.2.1 collision composite (drawable +0xC8), decoded from Prop_Am_Camera_Action_01a.#dr:
   composite  +0x10 type 6, +0x14 radius, +0x20 max, +0x30 min, +0x40 centre of gravity
@@ -15,17 +15,20 @@ GTA VI 1.0.2.1 collision composite (drawable +0xC8), decoded from Prop_Am_Camera
   flags      16 bytes: what the shape is (u64), what it collides with (u64)
   box        type 3, 0x70 bytes: +0x14 radius, +0x18 hash, +0x20 half extents (w = margin),
              +0x30 their negative (w = 1), +0x4C material, +0x60 inertia terms (w = volume)
-Every child slot of the donor is at least 0x70 bytes, so boxes are written in place. The hashes stay,
-so the name table stays valid.
+The donor's 16 shapes are left where they are, unused: the new lists and boxes go after everything else.
 """
 import math
+import random
 import struct
+from collections import deque
 
 BOX = 3
 BOX_SIZE = 0x70
 # The donor's own flags for its all-purpose shape (weapons, movers, vehicles, cameras)
 SOLID_FLAGS = (0x3E, 0x20_07F3_3E40)
-MIN_HALF_M = 1.0  # thin plates are thickened, so fast vehicles can't skip through between frames
+MIN_HALF_M = 0.5  # thin plates are thickened (inwards), so fast vehicles can't skip through between frames
+MOST_BOXES = 72  # per part
+LEAST_GAIN_M4 = 2.0  # a split that frees less than this (m3 of air x m from the part) isn't worth a box
 
 
 def _sub(a, b):
@@ -105,8 +108,100 @@ def _points(verts, tris):
     return [verts[i] for i in {i for t in tris for i in t}]
 
 
-def _best_split(verts, tris, box):
-    """The cut across one of the box's axes that leaves the least total volume."""
+def _cut_up(verts, tris, longest):
+    """The same surface with no edge longer than `longest`, so one long triangle doesn't need one long box."""
+    verts, out, work, mids = list(verts), [], list(tris), {}
+    while work:
+        t = work.pop()
+        i = max(range(3), key=lambda k: math.dist(verts[t[k]], verts[t[(k + 1) % 3]]))
+        a, b, c = t[i], t[(i + 1) % 3], t[(i + 2) % 3]
+        if math.dist(verts[a], verts[b]) <= longest:
+            out.append(t)
+            continue
+        key = (min(a, b), max(a, b))
+        if key not in mids:
+            mids[key] = len(verts)
+            verts.append(tuple((verts[a][k] + verts[b][k]) / 2 for k in range(3)))
+        work += [(a, mids[key], c), (mids[key], b, c)]
+    return verts, out
+
+
+def open_air(verts, tris, cells=44, most=6000):
+    """Points `(x, y, z, metres to the surface)` in the air round the part that can be reached from outside
+    (not the hollow of a closed shell), at most `most` of them, and the m3 each stands for."""
+    lo = [min(p[k] for p in verts) for k in range(3)]
+    hi = [max(p[k] for p in verts) for k in range(3)]
+    cell = max(hi[k] - lo[k] for k in range(3)) / cells
+    o = [lo[k] - 2 * cell for k in range(3)]
+    n = [int((hi[k] - lo[k]) / cell) + 5 for k in range(3)]
+    row, sheet = n[2], n[1] * n[2]
+    wall = bytearray(n[0] * sheet)
+    for t in tris:
+        a, b, c = (verts[i] for i in t)
+        m = int(max(math.dist(a, b), math.dist(a, c), math.dist(b, c)) / (0.7 * cell)) + 1
+        for i in range(m + 1):
+            for j in range(m + 1 - i):
+                p = [a[k] + (b[k] - a[k]) * i / m + (c[k] - a[k]) * j / m for k in range(3)]
+                wall[int((p[0] - o[0]) / cell) * sheet + int((p[1] - o[1]) / cell) * row + int((p[2] - o[2]) / cell)] = 1
+
+    def beside(i):
+        x, r = divmod(i, sheet)
+        y, z = divmod(r, row)
+        if x: yield i - sheet
+        if x < n[0] - 1: yield i + sheet
+        if y: yield i - row
+        if y < n[1] - 1: yield i + row
+        if z: yield i - 1
+        if z < n[2] - 1: yield i + 1
+
+    air = bytearray(len(wall))
+    air[0] = 1
+    queue = deque([0])
+    while queue:
+        for j in beside(queue.popleft()):
+            if not air[j] and not wall[j]:
+                air[j] = 1
+                queue.append(j)
+    off, seen, out = [0] * len(wall), bytearray(wall), []
+    queue = deque(i for i, w in enumerate(wall) if w)
+    while queue:
+        i = queue.popleft()
+        if air[i]:
+            x, r = divmod(i, sheet)
+            y, z = divmod(r, row)
+            out.append((o[0] + (x + 0.5) * cell, o[1] + (y + 0.5) * cell, o[2] + (z + 0.5) * cell, off[i] * cell))
+        for j in beside(i):
+            if not seen[j] and air[j]:
+                seen[j], off[j] = 1, off[i] + 1
+                queue.append(j)
+    each = cell ** 3
+    if len(out) > most:
+        random.Random(1).shuffle(out)
+        each *= len(out) / most
+        out = out[:most]
+    return out, each
+
+
+def _taken(box, air, wider=1.0, by=0.0):
+    """The points of `air` inside the box."""
+    _, (x, y, z), c, h = box
+    cx, cy, cz = _dot(x, c), _dot(y, c), _dot(z, c)
+    hx, hy, hz = (v * wider + by for v in h)
+    return [p for p in air if abs(p[0] * x[0] + p[1] * x[1] + p[2] * x[2] - cx) <= hx
+            and abs(p[0] * y[0] + p[1] * y[1] + p[2] * y[2] - cy) <= hy
+            and abs(p[0] * z[0] + p[1] * z[1] + p[2] * z[2] - cz) <= hz]
+
+
+def _cost(box, air):
+    """How much open air the box makes solid, counting more the further it is from the part."""
+    return sum(p[3] for p in _taken(box, air))
+
+
+def _best_split(verts, tris, box, air):
+    """The cut across one of the box's axes that frees the most open air."""
+    whole = _cost(box, air)
+    if whole <= 0 or len(tris) < 2:
+        return None
     best = None
     for a in box[1]:
         key = sorted((sum(_dot(a, verts[i]) for i in t), n) for n, t in enumerate(tris))
@@ -117,31 +212,56 @@ def _best_split(verts, tris, box):
             left = [tris[n] for _, n in key[:cut]]
             right = [tris[n] for _, n in key[cut:]]
             bl, br = _best_box(_points(verts, left)), _best_box(_points(verts, right))
-            gain = box[0] - bl[0] - br[0]
+            gain = whole - _cost(bl, air) - _cost(br, air)
             if best is None or gain > best[0]:
                 best = (gain, (left, bl), (right, br))
     return best
 
 
-def fit_boxes(verts, tris, count=16):
-    """`count` oriented boxes `(axes, centre, half extents)`; every triangle lies inside one."""
+def _thicken_inwards(verts, tris, box):
+    """A plate thinner than the least thickness keeps its outer face where the mesh has it."""
+    axes, centre, half = box
+    pts = _points(verts, tris)
+    n = [0.0, 0.0, 0.0]
+    area = 0.0
+    for t in tris:
+        c = _cross(_sub(verts[t[1]], verts[t[0]]), _sub(verts[t[2]], verts[t[0]]))
+        n = [n[k] + c[k] for k in range(3)]
+        area += math.sqrt(_dot(c, c))
+    for k in range(3):
+        d = [_dot(axes[k], p) for p in pts]
+        spare = half[k] - (max(d) - min(d)) / 2
+        out = _dot(axes[k], n) / max(area, 1e-9)
+        if spare > 0.01 and abs(out) > 0.5:
+            centre = tuple(centre[c] - math.copysign(spare, out) * axes[k][c] for c in range(3))
+    return axes, centre, half
+
+
+def fit_boxes(verts, tris, count=MOST_BOXES):
+    """Up to `count` oriented boxes `(axes, centre, half extents)`; every triangle lies inside one. They are
+    split where that frees the most open air: the hollow of a closed shell can't be touched, so no box is
+    spent on it."""
+    size = max(max(p[k] for p in verts) - min(p[k] for p in verts) for k in range(3))
+    verts, tris = _cut_up(verts, tris, max(size / 12, 2.0))
+    air, each = open_air(verts, tris)
     whole = _best_box(_points(verts, tris))
-    work = [(tris, whole, _best_split(verts, tris, whole))]
+    work = [(tris, whole, _best_split(verts, tris, whole, air))]
     while len(work) < count:
         i = max((k for k in range(len(work)) if work[k][2]), key=lambda k: work[k][2][0], default=None)
-        if i is None:
+        if i is None or work[i][2][0] * each < LEAST_GAIN_M4:
             break
-        _, _, (_, left, right) = work.pop(i)
-        for part, box in (left, right):
-            work.append((part, box, _best_split(verts, part, box) if len(part) > 1 else None))
+        _, box, (_, left, right) = work.pop(i)
+        near = _taken(box, air, 1.3, 0.5)
+        for part, b in (left, right):
+            work.append((part, b, _best_split(verts, part, b, near)))
     out = []
-    for part, _, _ in work:
-        _, axes, centre, half = _best_box(_points(verts, part), thorough=True)
+    for part, box, _ in work:
+        near = _taken(box, air, 1.5, 1.0)
+        box = min((box, _best_box(_points(verts, part), thorough=True)), key=lambda b: (_cost(b, near), b[0]))
+        axes, centre, half = _thicken_inwards(verts, part, box[1:])
         if _dot(_cross(axes[0], axes[1]), axes[2]) < 0:
             axes = (axes[0], axes[1], tuple(-c for c in axes[2]))
         out.append((axes, centre, half))
-    while len(out) < count:
-        out.append(out[-1])  # the donor has 16 slots; repeats are harmless
     return out
 
 
@@ -159,41 +279,59 @@ def _build_tree(bounds, items):
     return [(lo, hi, len(kids) + 1, 0)] + kids
 
 
-def _write_tree(sys_, tree, nodes_at, bounds, lo, hi, mid):
-    nodes = _build_tree(bounds, list(range(len(bounds))))
-    if struct.unpack_from("<I", sys_, tree + 0x58)[0] != len(nodes):
-        raise ValueError("unexpected collision tree size")
+def _write_tree(sys_, tree, nodes_at, nodes, lo, hi, mid):
     scale = [65534 / (hi[k] - lo[k]) for k in range(3)]
     struct.pack_into("<3f", sys_, tree + 0x00, *lo)
     struct.pack_into("<3f", sys_, tree + 0x10, *hi)
     struct.pack_into("<3f", sys_, tree + 0x20, *mid)
     struct.pack_into("<3f", sys_, tree + 0x30, *scale)
     struct.pack_into("<3f", sys_, tree + 0x40, *(1 / s for s in scale))
+    struct.pack_into("<2I", sys_, tree + 0x58, len(nodes), len(nodes))
     for n, (nlo, nhi, value, leaf) in enumerate(nodes):
         a = [max(-32767, math.floor((nlo[k] - mid[k]) * scale[k])) for k in range(3)]
         b = [min(32767, math.ceil((nhi[k] - mid[k]) * scale[k])) for k in range(3)]
         struct.pack_into("<6h2H", sys_, nodes_at + 16 * n, *a, *b, value, leaf)
 
 
-def write_boxes(sys_, composite, sp, boxes):
-    """Writes `boxes` over the composite at system offset `composite`. `sp(offset)` follows a
-    pointer (zdr.Resource.sp)."""
+def write_boxes(sys_, composite, sp, boxes, base):
+    """Makes `boxes` the shapes of the composite at system offset `composite`. `sp(offset)` follows a
+    pointer (zdr.Resource.sp); `base` is the address system offset 0 loads at. The donor has room for 16
+    shapes, so the lists are written anew at the end of `sys_` (a bytearray, which grows). The first 16
+    keep the donor's names, so its name table stays right; the rest have none."""
     count = struct.unpack_from("<H", sys_, composite + 0x9A)[0]
-    kids, xf, flags = sp(composite + 0x70), sp(composite + 0x78), sp(composite + 0x88)
-    if sys_[composite + 0x10] != 6 or count != len(boxes) or None in (kids, xf, flags):
+    kids, tree = sp(composite + 0x70), sp(composite + 0xA0)
+    if sys_[composite + 0x10] != 6 or count != 16 or None in (kids, tree):
         raise ValueError(f"unexpected collision composite (type {sys_[composite + 0x10]}, {count} shapes)")
-    at = [sp(kids + 8 * i) for i in range(count)]
-    order = sorted(at)
-    if any(b - a < BOX_SIZE for a, b in zip(order, order[1:])):
-        raise ValueError("a collision shape is smaller than a box")
-    material = next(struct.unpack_from("<I", sys_, a + 0x4C)[0] for a in at if sys_[a + 0x10] == BOX)
-    lo, hi = [1e9] * 3, [-1e9] * 3
+    boxes = list(boxes)
+    while len(boxes) < count:
+        boxes.append(boxes[-1])  # every named shape has to be there; repeats are harmless
+    old = [sp(kids + 8 * i) for i in range(count)]
+    names = [struct.unpack_from("<I", sys_, a + 0x18)[0] for a in old] + [0] * (len(boxes) - count)
+    box = next(a for a in old if sys_[a + 0x10] == BOX)
+    head, material = bytes(sys_[box : box + 0x10]), struct.unpack_from("<I", sys_, box + 0x4C)[0]
     bounds = []
+    for axes, centre, h in boxes:
+        r = [sum(abs(axes[j][k]) * h[j] for j in range(3)) for k in range(3)]
+        bounds.append(([centre[k] - r[k] for k in range(3)], [centre[k] + r[k] for k in range(3)]))
+    nodes = _build_tree(bounds, list(range(len(boxes))))
+
+    def room(size):
+        sys_.extend(bytes(-len(sys_) % 16))
+        at = len(sys_)
+        sys_.extend(bytes(size))
+        return at
+
+    n = len(boxes)
+    kids, xf, flags, nodes_at, at = room(8 * n), room(64 * n), room(16 * n), room(16 * len(nodes)), room(BOX_SIZE * n)
+    for field, where in ((0x70, kids), (0x78, xf), (0x80, xf), (0x88, flags)):
+        struct.pack_into("<Q", sys_, composite + field, base + where)
+    struct.pack_into("<2H", sys_, composite + 0x98, n, n)
+    struct.pack_into("<Q", sys_, tree + 0x50, base + nodes_at)
     for i, (axes, centre, h) in enumerate(boxes):
-        a = at[i]
-        name = struct.unpack_from("<I", sys_, a + 0x18)[0]
-        sys_[a + 0x10 : a + BOX_SIZE] = bytes(BOX_SIZE - 0x10)
-        struct.pack_into("<IfI", sys_, a + 0x10, 0x100 | BOX, math.sqrt(_dot(h, h)), name)
+        a = at + BOX_SIZE * i
+        struct.pack_into("<Q", sys_, kids + 8 * i, base + a)
+        sys_[a : a + 0x10] = head
+        struct.pack_into("<IfI", sys_, a + 0x10, 0x100 | BOX, math.sqrt(_dot(h, h)), names[i])
         struct.pack_into("<4f", sys_, a + 0x20, *h, min(0.04, min(h) / 4))
         struct.pack_into("<3fI", sys_, a + 0x30, *(-c for c in h), 1)
         struct.pack_into("<I", sys_, a + 0x4C, material)
@@ -203,19 +341,13 @@ def write_boxes(sys_, composite, sp, boxes):
             struct.pack_into("<4f", sys_, xf + 64 * i + 16 * k, *axes[k], 0.0)
         struct.pack_into("<4f", sys_, xf + 64 * i + 48, *centre, 0.0)
         struct.pack_into("<2Q", sys_, flags + 16 * i, *SOLID_FLAGS)
-        r = [sum(abs(axes[j][k]) * h[j] for j in range(3)) for k in range(3)]
-        bounds.append(([centre[k] - r[k] for k in range(3)], [centre[k] + r[k] for k in range(3)]))
-        lo = [min(lo[k], bounds[-1][0][k]) for k in range(3)]
-        hi = [max(hi[k], bounds[-1][1][k]) for k in range(3)]
+    lo = [min(b[0][k] for b in bounds) for k in range(3)]
+    hi = [max(b[1][k] for b in bounds) for k in range(3)]
     mid = [(lo[k] + hi[k]) / 2 for k in range(3)]
     struct.pack_into("<f", sys_, composite + 0x14, math.dist(lo, hi) / 2)
     struct.pack_into("<3f", sys_, composite + 0x20, *hi)
     struct.pack_into("<3f", sys_, composite + 0x30, *lo)
     struct.pack_into("<3f", sys_, composite + 0x40, *mid)
     struct.pack_into("<3f", sys_, composite + 0x50, *mid)
-    tree = sp(composite + 0xA0)
-    nodes_at = sp(tree + 0x50) if tree is not None else None
-    if nodes_at is None:
-        raise ValueError("the collision composite has no lookup tree")
-    _write_tree(sys_, tree, nodes_at, bounds, lo, hi, mid)
+    _write_tree(sys_, tree, nodes_at, nodes, lo, hi, mid)
     return lo, hi

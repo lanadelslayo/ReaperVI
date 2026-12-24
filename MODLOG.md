@@ -2007,3 +2007,202 @@ Also: the 19:29 crash at `+0xD3BA82` can only be watched for. For the user to tr
 3. For the user to try: the menu's invasion section, how often invasions should come, the charged shot's strength and its button.
 
 Also: the game's overlay says VISE 0.9.10 is out (0.9.9 is installed). The 19:29 crash at `+0xD3BA82` hasn't come back. Bump `Cargo.toml` before any release.
+
+## 2026-12-24 — The Destroyer's own ME3 sounds, and VISE 0.9.10
+
+- **User:** "work on the sounds, then we can go on with the fights later", and while it was under way: "I think there's a destroyer fight on earth at the end of me3 as well".
+- **Before:** the Destroyer used Sovereign's sounds for everything.
+
+### Where they are
+- ME3 has three Destroyer fights: Rannoch (`Gth002`), Tuchanka (`Kro002`) and London (`End001`). Their level pieces only name the events. The sound banks are in the persistent files `BioP_Gth002.pcc`, `BioP_Kro002.pcc` and `BioP_End001.pcc`, except the reveal roar, which is in `BioD_Gth002_220ReaperAwakes.pcc`.
+- The events were traced properly (bank version 134: event, its play action, the containers under it, each sound's source id). `map_hirc_events` in `tools/resolve_me3_audio.py` takes any number inside an object as a reference, so for `reveal_roar` it returned 50 sounds instead of 1. The pack names the exact source id, so that doesn't affect it.
+- London's Destroyer shares its recordings with sounds the mod already had: its fight horns are Harbinger's growls (`har_vox_*`), its horns are `horn_land` and `horn_hunt_4` / `_5`, and its laser is Harbinger's. Rannoch's laser is the same recording again.
+
+### What plays now (`model::Sounds`, one set per class)
+| When | Clip | Source |
+|---|---|---|
+| Landing | `des_land` (volume x1.5; recorded about 8 dB quieter than the horns) | `Play_cinedes_gth002_reaper_reveal_roar` |
+| Hunting | `des_horn` (3) or `des_call` (5) | `Play_env_gth002_reaper_horn`, `Play_env_gth002_reaper_call` |
+| Footsteps, legs through buildings | `des_step` (5) | `Play_gth002_reaper_foot_fall` |
+| Every 8-14 s while walking | `des_servo` (5) | `Play_env_gth002_reaper_servo_down` |
+| Starts to charge | `des_open`; with `beam_charge` for the charged shot | `Play_env_gth002_reaper_open_laser_cover` |
+| Shot on the move | `des_laser` (4) | `Play_env_kro001_reaper_lsr_01` (Tuchanka) |
+| Charged shot | `har_laser_attack`, `har_laser_a`, `har_laser_b` | the same recordings as `Play_env_gth002_reaper_laser_attack` and `_laser_stationary` |
+
+- The `des_laser` clips last 2.0-2.6 s and fade from about 1.5 s, but the beam burns 3.4 s. `Sounds::fire_again_s` (1.6 s) plays another over the first one's fade, unless less than a second of beam is left.
+- Sovereign's and Harbinger's sounds are unchanged.
+- The two "feet down" thuds of the landing are still `stomp`.
+- **Files:** `src/model.rs`, `src/reaper.rs`, `scripts/reaper_vi_audio.luau`, `tools/resolve_me3_audio.py` (24 more entries in `REAPER_AUDIO_PACK`, 46 in all). `setup_reaper.py` reads that list, so only its help text changed. `.gitignore` now covers `captures/`, which holds game pictures and ME3 audio.
+- **For the user to choose from:** `captures\destroyer-sounds-20261224\destroyer-sounds.html`, 134 numbered clips from the three fights with the picks marked. The picks were made from ME3's event names and measured levels, not by ear.
+
+### Checks
+- The 24 clips from the pack extractor are identical to the ones on the listening page (SHA-1 of the samples).
+- 35 tests passed, 5 ignored, 0 warnings.
+- **In game** (two runs, VISE 0.9.10): every set was logged playing, no clip failed to play, and the charged shot fired. Both logs had 0 errors. In the second run a walking shot played two pulses, and Sovereign, out at the same time, still used `horn_land` and `horn_hunt`. How it sounds is for the user to judge.
+- **Build:** `ReaperVI.asi` is 646,656 B, SHA-256 `50b6793dd904a386…`, installed with the new script and clips.
+- **Backup:** `backup\sounds-20261224\` has the plugin (`f2bcd9ac…`) and script (`77d21768…`) from before. To undo, copy both back; the `des_*.wav` files are then unused.
+
+### VISE 0.9.10
+Installed the same day. Nothing in ReaperVI has to change for it. Its overlay no longer flickers when frames overlap under frame generation, which helps the beam glows and banners. The details are in `G:\Game Modding\src\MODLOG.md`.
+
+### Pending
+1. The user's verdict on the Destroyer's sounds (by number, from the listening page).
+2. Fighting back (ideas given on 2026-12-24; the user said later). Its sounds are on the listening page too: four hits, a nuke and two deaths.
+3. For the user to try: the menu's invasion section, how often invasions should come, the charged shot's strength and its button.
+4. Bump `Cargo.toml` before any release.
+
+## 2026-12-24 — Crash after 58 shots: the beams' script fires filled one of the game's lists
+- **User:** the game crashed while they were playing, at 13:33:07, 17 min 51 s in. Sovereign had been out for 12 minutes. They had just opened Kerosene's menu and freecam.
+- **The crash:** access violation writing `0x3C` at game image `+0x4481732`. Stack: `+0x4461260`, then `phonemod-v7.dll+0x3CB5E8`. No ReaperVI frame is on it. Kerosene's freecam and PandaMart's hook were only running at that moment.
+- **What the game was doing:** `+0x4461230` is `SCRIPT::_REQUEST_SCRIPT_WITH_NAME_HASH_ASYNC` (`0xC1D326E309B1F532`). It registers the script it loads with the script handler (`vtable+0x98`, `+0xD3B950`). That returns null when the pool at `+0x9E24D78` (hash `0x8CB13B20`, 80-byte items, 2,478 slots) is full. The caller then does `inc dword [rax+0x3C]` without a check. A full pool is the only way to null found for a valid request.
+- **What filled it (from the code and the shot count, not yet measured in game):** `FIRE::START_SCRIPT_FIRE` (`+0x3C170A0`) registers every fire in the same pool, as type 2. The beams called it once as they fired and three times at every blast, 0.11 s apart, and threw the handle away. A 4.8 s beam comes to about 100 fires. This session had 58 shots, so well over 2,478 if each one kept its slot. No native that removes a script fire was found, and going out doesn't seem to free the slot: the pool still held 1,169 after the Reapers were sent away on 2026-12-23 at 22:35, against 133 at the start of the next session.
+- **Older than today's work:** the published v0.8.0 plugin has the same calls.
+- **Fix:** no script fires any more. The four calls in `src/reaper.rs` and the native in `src/natives.rs` are gone. Every third blast of a beam is still explosion type 3, which should leave fire on the ground; to be checked by eye.
+- **Watch (`src/pools.rs`):** the pool is now in `POOLS` with its size left alone, so a Reaper is refused when it's short. `watch` logs each pool's use at half full and at every further eighth, as a warning from three quarters.
+- **Not explained:** the 2026-12-23 19:29 crash (`+0xD3BA82`, pool `0x6DB663AB`) is a different pool.
+- **Checks:** 35 tests passed, 5 ignored, 0 warnings. **Not yet run in game.**
+- **Build:** `ReaperVI.asi` 647,168 B, SHA-256 `b32147f98f1efe25…`, installed.
+- **Backup:** `backup\fires-20261224\` has the plugin from before (`50b6793dd904a386…`), both logs, the game's crash report and the end of the launcher's log.
+
+### Pending
+1. In game: read `+0x9E24D78` before and after a run of shots, and see whether the ground still burns.
+2. The user's verdict on the Destroyer's sounds, then commit and push (nothing since `73effd8` is committed).
+3. The rest of the list in the entry above.
+
+## 2026-12-24 — Notes from the user's session: landing, legs, hitbox, bridges, and sounds for the big two
+- **User, after playing:** the Destroyer still glides before its feet touch, and flew through a building while doing so. Its back legs sometimes reach too far forward, and one clipped a front leg. The hitbox is clearly bigger than the body. Sovereign's feet go through bridges. The lasers look good. The Destroyer's sounds are great, and the big two should get "the same love".
+- **Source backups:** `backup\notes-20261224\`. What was installed before (asi, ini, logs, script, 605 asset files, 46 clips): `backup\notes-20261224\installed\` (270 MB).
+
+### Landing (`src/glide.rs`, new; `src/reaper.rs`)
+- **Cause of the glide:** the path ended at a slope of 7 degrees, and `glide_put` lifted the body as the legs unfolded, which cancelled the descent. The body stayed level for about 3 s, sinking at 1.7 m/s.
+- **Now:** the path ends at 1.5 times its mean slope (29 degrees), and the body hangs from where its hind feet will be. Offline it sinks at 7 m/s or more until touchdown, touches at 13 m/s with its hind feet on the ground (0.0 m off), and slides 6.5 m. The whole way in takes 12.9 s.
+- **Buildings:** `Glide::find_landing` tries 12 spots, 10 headings and three steepnesses (1.0, 1.4 and 1.9 times) against the map's height squares, and takes the cheapest. In a made-up town the straight way in crossed 1,108 m of building on average. The ones it found crossed 18 m on average and 280 m at worst, so in the densest places it can still clip one.
+- The log says "lands N m from the straight way in" with the time it took.
+
+### Legs (`src/gait.rs`, `src/shape.rs`)
+- Tests now measure the gap between the real leg meshes from the knee down. Before, the legs met in most turning walks, and Sovereign's and Harbinger's met even straight ahead on flat ground.
+- `Habit` has three new limits: how far a hind foot may reach (`hind_back_320`), the gap between claws (`claws_apart_320`), and hind feet staying behind the front ones on their side (`in_line_320`). The Destroyer's stride went from 160 to 150 and its `walk_rate` from 0.4 to 0.425, so its pace is the same.
+- Every test walk keeps its legs apart, except `steep_turn` (a 30% slope while turning all the time).
+
+### Bridges (`src/natives.rs`, `src/buildings.rs`, `src/gait.rs`, `src/reaper.rs`)
+- **Cause:** where the map's collision isn't loaded, only the highest and lowest points of 8 m squares are known. `settle` takes the lowest top of the neighbours, so a deck less than about 24 m wide counted as nothing, and the foot went to the bottom of the bay. A foot also only looked under its middle: near the ground Sovereign's feet are about 62 m in radius (`foot_r_320` 10) and the Destroyer's about 9 m (`foot_r_320` 18).
+- **Now:** `deck_under` finds a bridge anywhere under the foot. A square is a deck when it is 4 m or more above the sea, has water under it, and has open water within 5 squares on both sides. At least three squares are needed, so posts and buoys don't count. The foot stands on the deck, and planning adds a cost of 10 so it steps beside the bridge where it can.
+- `firm_spot` moves the big two's landing by up to 22 m (at 320 m, so 138 m at full size) to keep their feet off bridges and towers.
+- **Limit:** only bridges over water. A flyover over land still counts as a building by its height.
+
+### Hitbox (`tools/collision_boxes.py`, `tools/build_reaper_props.py`)
+- **Cause:** 16 boxes per part, because the donor has 16 shapes and they were written in place.
+- `write_boxes` now writes the lists, tree and boxes anew at the end of the system section, for any number of shapes. The donor's 16 shapes stay where they were, unused. The first 16 boxes keep the donor's name hashes; the rest have 0.
+- `fit_boxes` splits a box where that frees the most air that can be reached from outside, up to 72 boxes, and stops when a split gains less than 2 m4. Thin plates are thickened inwards to 0.5 m.
+- Measured on the Destroyer: the worst overhang of `shell_head` went from 15 m to 6.4 m, and of `shell_body` from 9.4 m to 4.7 m.
+- All three classes were rebuilt (`--height 2000`, `2000` and `160`; 172, 160 and 132 s side by side). The part tables, shapes and animations came out identical to the ones in `src/`.
+- **Files read back (scratch `hit2\verify.py`):** 300 `.zdr`, 0 faults. 291 are solid, with 13,423 boxes (Sovereign 5,505, Harbinger 5,407, Destroyer 2,511). The largest system section is 40,656 B. The tree agreed with every box on 43,650 random rays. The graphics sections are identical to the installed ones.
+- The game accepts parts with more than 16 shapes (first in-game run below).
+
+### Sounds for Sovereign and Harbinger (`src/model.rs` `BIG_SOUNDS`, `scripts/reaper_vi_audio.luau`, `tools/resolve_me3_audio.py`)
+- **Why they sounded weak:**
+  - Near and far distances were still those of a 320 m Reaper. VISE plays a sound at `near / distance` beyond `near`, and not at all beyond `far`. In the user's log Sovereign's hull was 840 to 1,013 m away, so a beam (near 260) played at about a quarter. The servos (near 180, far 1,200) come from the hull, about 1,250 m up on a full-size Reaper, so standing under it they could not be heard.
+  - `beam_sweep.wav` (Thessia, far-off gunships) is at -44 to -17 dB for its first 4 s, and the beam burns for 4.8 s.
+  - One footstep clip and one 77 s servo clip.
+- **`Controller::say`** scales the distances: `far` by the scale (6.25 at 2,000 m) and `near` by 0.6 of it. Nothing changes at 320 m or below, so the Destroyer sounds as it did.
+- **46 more clips (92 in all).** Earth prologue (`BioP_ProEar.pcc`): `big_land` (14.0 s, starts at touchdown), `big_step_1..3`, `big_servo_1..4`, `sov_vox_1..9`, `sov_fire`, `sov_laser_a/b` (loops, cut to 5.0 s with a 0.4 s fade). Thessia (`BioP_Cat002.pcc`): `big_step_4..13`. London (`BioP_End001.pcc`): `big_servo_5..14`, `big_rip_1..5`, `big_leave`.
+- The landing horn, the hunting horns, the charge and Harbinger's laser and growls stay. Voices take turns with the horns. Servos play every 6 to 12 s (it was 65). `big_rip` plays where a beam hits, at most every 1.2 s for each Reaper.
+- **Resolver bug fixed:** `extract_wwise_streams` could take a stream's size for its offset when another sound happened to start there (`lvlevnt_proear_reaperland_wav`). It now checks the RIFF length as well. The 46 older clips export byte for byte as before.
+- **Listening page** sent to the user: `_me3_reaper_extract\listening\sovereign-harbinger-sounds.html` (60 numbered clips; new ones in orange). No verdict yet.
+
+### Checks
+- 39 tests passed, 6 ignored, 0 warnings.
+- **Build:** `ReaperVI.asi` 676,352 B, SHA-256 `cedadcec9bf3aa32…`, installed 14:08 with the 600 rebuilt part files and 92 clips.
+
+### First in-game run (17:39-18:06, logs `backup\notes-20261224\ReaperVI-test1.log` and `vise-test1.log`)
+- **Hitbox:** all 154 Destroyer parts and 117 Sovereign parts loaded and spawned, with no crash. Jason, dropped on nine spots of `shell_head`, came to rest 1.1 to 4.5 m from the mesh where he stayed on it (he is about 1 m from his middle to his feet). More boxes hardly help: 135 instead of 62 only takes the average gap from 2.3 to 2.0 m.
+- **Landing:** hind feet down at 13 m/s with the front feet 0.87 s later. The body sank at 7.5 m/s or more until touchdown, so it no longer hangs level. Both landings went between the towers. The user, watching: "If you could increase the speed of that a bit I think it would be great".
+- **Frame rate:** 27.1 fps with the Destroyer out, 27.4 without.
+- **Script resource pool (`+0x9E24D78`, 2,478 slots):** 153 used with no shots fired and no Reaper out; 296 after 10 shots, 294 after 14, 351 after 25 and 406 after 34. A Reaper that is out takes some of these itself (154 parts for the Destroyer, 117 for Sovereign), so the shots account for about 100 at most. Before the fix a single beam started about 100 fires.
+- **Bridges:** Sovereign landed "138 m aside, clear of bridges and towers", and later stood on the causeway at (-88, 532) for 12 s. The user, watching: the claw goes through it, and through the arena roof beside it (about (-250, 440)) too.
+- **Spawning:** the user saw the Destroyer come together piece by piece. Stills taken while the HUD said "Assembling" show a leg, a ball joint and small parts in the sky.
+- **Sounds:** `big_land`, `sov_vox`, `horn_hunt` and `horn_land` were logged as played. The steps, servos and beams were not in the log, because the script stopped logging after 80 clips and the Destroyer had used those up.
+
+### Faster landing (`src/glide.rs`)
+- `V_CRUISE_320` 160 to 200, `V_TOUCH_320` 26 to 40, `BRAKE_FRAC` 0.33 to 0.30, `UNFOLD_FRAC` 0.09 to 0.10, `FLARE_FROM` 0.50 to 0.56, `SLIDE_DECAY` 2.0 to 2.8, `DEROT_S` 0.85 to 0.75.
+- The whole way in takes 9.6 s instead of 12.9. It comes in at 100 m/s instead of 80 and touches down at 20 m/s along the ground instead of 13. The last 50 m of height take 3.0 s.
+
+### Feet through bridges and roofs, second fix (`src/gait.rs`, `src/natives.rs`, `src/buildings.rs`, `src/shape.rs`, `src/anim.rs`)
+- **Cause 1, the claw:** Sovereign's and Harbinger's feet have no ankle, so the whole claw turns with the shin. Measured on the real meshes over a walk (`print_foot_depths`), a standing foot's lowest point went from 13.4 m under its surface to 7.5 m over it. On open ground that doesn't show; under a bridge or roof it does.
+- **Now:** `Gait::rest_on` takes the points of the claw that can be its lowest (`shape::soles`, from the shapes in `ReaperVI_assets`), and `place_feet` moves the foot up or down so the lowest one is 1 m in (`BITE_M`), by 22 m at most, and never lower than the leg reaches. It eases in over 4 s after landing. In the test walks the lowest point is now never more than 1.03 m in. Where a leg is at full stretch it can still be up to 8.6 m over its surface.
+- **Cause 2, the height:** the deck was taken as 3.4 m under the table's highest point. That is the median for roofs. On this causeway the road is 0.6 to 2.1 m under it (four spots measured by standing Jason on them). It is now 1.2 m (`DECK_DOWN_M`).
+- **Cause 3, roofs:** a foot only looked under its middle, and where no collision is loaded it took the lowest of the eight squares round that. Over the arena it came out up to 9.3 m too low. The big two now also stand on the highest roof within 17.5 m of the foot's middle (`rest_under`, `rests_320` 2.8), if at least two squares are that high and it is between 10 m (`crush_320` 1.6) and `step_on` tall. The Destroyer's feet are unchanged, apart from the deck height.
+
+### Coming together out of sight (`src/rig.rs`)
+- **Cause:** parts were hidden with `SET_ENTITY_ALPHA` 0, and the game goes on drawing some of them. They also waited 450 m up before they were hidden.
+- **Now:** until every part is there, they all wait at `-height - 200` m (`parked_z`). `reveal` shows them, and they are put in place in the same frame. This goes for all three Reapers.
+
+### Sound log (`scripts/reaper_vi_audio.luau`)
+- Each clip name is now logged the first 8 times it plays, instead of 80 clips in all.
+
+### Build
+- 40 tests passed, 7 ignored, 0 warnings. `ReaperVI.asi` 681,984 B, SHA-256 `b9e3837ca0f74935…`, installed 18:07. What it replaced: `backup\notes-20261224\installed-test1\`. Sources before this round: `backup\notes-20261224\before-roofs\`.
+
+### Also asked
+- **VODKA:** its developer is stopping development after a cease and desist, so the user may change launcher. The plugin only uses VISE's interface. `setup_reaper.py` looks for a folder named `vodka-win64` but takes another with `--vodka-dir`. The byte patches and offsets need game build 1.0.2.1 whatever the launcher.
+- **People and cars:** nothing in the code hurts them under a foot. A step plays its sound and shakes the camera. Beams, and the blasts where a leg goes into a building, do damage. The legs are solid.
+
+### Second in-game run (18:11-18:21, logs `ReaperVI-test2.log` and `vise-test2.log` in `backup\notes-20261224\`)
+- **Coming together:** stills 0.9 s apart show an empty sky until the whole Destroyer is there. One small muzzle light still showed: `rig.rs` moved the projector cores to the muzzles while they were hidden. They now stay down until `reveal`.
+- **Landing:** 9.6 s from the clouds to the hind feet, which come down at 20 m/s. The front feet follow 0.79 s later.
+- **Sounds:** the steps, servos, beams, ground tearing, voices, landing and horns of Sovereign were all logged as played, none failed.
+- **The crash fix is confirmed.** The script resource pool held 346 entries after 12 shots with no Reaper out. Read out and sorted by type (scratch `claw\kinds2.py`), none is a fire (type 2). 208 are the mod's own part models (type 15), one each, so at most about 300 for all three Reapers. The other 138 are the game's.
+- **User:** "Looks like the legs are floating in the air at points other than the ground". Measured: one foot stood 47 m over the ground beside a building, others 5 to 11 m.
+  - **Cause:** the new `rest_under` lifted a foot if any two squares within 17.5 m of its middle were high, whether or not the claw was over them. `deck_under` did the same within 62 m of a bridge.
+- 18:21:31: the game crashed (`0xC0000005`) about 2 s into a start, before VISE had loaded the plugins (`ReaperVI.log` was still the last session's). It had been closed 8 s earlier. The next start was fine.
+
+### Feet stand on what is under most of the claw (`src/gait.rs`, `src/natives.rs`, `src/buildings.rs`, `src/model.rs`)
+- `rest_under` is gone, with `rests_320` and `crush_320`. A foot's sole now looks 9 m round at most for a bridge (`ReaperClass::sole`). `firm_spot` still keeps the whole foot, 62 m, off bridges.
+- `Gait::score` already looked under both ends of the big two's claws (15.6 m ahead of and behind the middle). The foothold's height is now the middle one of those three, and a step under the claw costs 1 for each m at 320 m (`UNEVEN_COST`), so it prefers spots that are level all along it.
+- The body comes down a little for a foot that has to reach lower to stand (`Gait::down`).
+- The walk tests now measure the lowest corner of the whole claw. They took a sample of its points before, which put Harbinger's up to 8.6 m high when it wasn't. In all test walks it stays between 1.03 m in and 4.4 m over (`sov_turn`), mostly under 3 m.
+- 39 tests passed, 7 ignored, 0 warnings. `ReaperVI.asi` 684,032 B, SHA-256 `b55b217de51008d3…`, installed 18:21. What it replaced: `backup\notes-20261224\installed-test2\`.
+
+### Third in-game run (18:22-18:29, build `b55b217d…`, logs `ReaperVI-test3.log` and `vise-test3.log`)
+- `tips.py` followed Sovereign's claws for 75 s after it landed by the bay, 14 of them. It gives each claw's lowest point against the map's table; `grid.py` then stood Jason on six of those spots for the real height.
+  - No foot stood high over the ground. On the street at (-581, -333) and (-347, 86) the claw was 1.3 m and 1.5 m in, on the highway at (-970, 261) 1.9 m in.
+  - At (-1002, 384) it was 1.8 m over the surface Jason came to rest on.
+  - Two went through a raised road: 9.0 m at (-658, -349), 4.1 m at (-1001, 717).
+- The muzzle light wasn't checked: no Destroyer was called in this run.
+- The user closed the game after Sovereign had been sent away. No crash was logged.
+
+### Feet stand on what is really under the claw (`src/gait.rs`)
+- **Cause:** `score` looked 15.6 m straight ahead of and behind the foot's point. The claws point outwards, so that isn't where they touch. The walk tests now compare each claw's lowest point with what is under it: it lies up to 20 m from the foot's point, on a line of its own for each leg. In the test towns 48 of Sovereign's 863 samples and 42 of Harbinger's 692 were over 4 m out, the worst 76.5 m through a block. Making uneven spots dearer didn't help while it looked in the wrong places.
+- **Fix:** `rest_on` takes from the walk clip where each claw's lowest point is at 5 moments of the leg's stance (`Gait::tread`, `TREAD_N`). `Gait::stand` looks under all 5 and stands on the middle height. Uneven spots cost 6 for each m they differ on average, at 320 m (`UNEVEN_COST`). `begin` uses the same rule for the feet it lands on. The Destroyer has claws of its own and is unchanged.
+- **Tests:** in the towns no sample is over 4 m out, and 1 of 863 with towers (4.1 m over). `big_ones_walk` now fails above 1%. The sea bed test, made of sheer 20 m steps under water, is allowed 8%; it was at 49 of 867.
+- 39 tests passed, 7 ignored, 0 warnings. `ReaperVI.asi` 686,592 B, SHA-256 `4924ce4aa50940bd36eae62869cbd0112a4f9cb708b69d42ca6067e7b101f2cd`, installed with the game closed. What it replaced: `backup\notes-20261224\installed-test3\`; source before it: `gait-before-level.rs`. (For a few minutes `51fa69bf…` was installed, built before the sea bed limit was set. The game wasn't started with it.)
+
+### Fourth in-game run (18:39-18:46, build `4924ce4a…`, logs `ReaperVI-test4.log` and `vise-test4.log`; the user started and closed the game)
+- **The Destroyer's arrival is right:** stills about 1 s apart show an empty sky, then the whole Destroyer, and no pink light.
+- **Sovereign, 15 steps in 60 s (`tips2.py`):** where the pictures show the claw, it stands on the street or the shore, about 1 m in. But 6 s after touchdown a hind leg stood through a raised ramp at (-992, 675). At (-459, 912) and (-674, 852) the map has something 122 m and 27 m high in the claw's square; the pictures don't settle whether it went in.
+- **Harbinger, 12 steps in 50 s:** the same ramp at landing, then streets and highways. Its pictures weren't looked at.
+- **Cause at landing:** `firm_spot` only kept the middle of each foot off bridges and towers.
+
+### Landing and walking on level ground, tuned over the real city (`src/gait.rs`, `src/reaper.rs`, `src/natives.rs`, `src/buildings.rs`)
+- **New test, `big_ones_in_the_city` (ignored; needs `GAIT_MAP`):** walks both over the map's own height table, by the plugin's own rules (`natives::by_table`, `buildings::stand_on`). The table was copied from the running game with scratch `land\dump.py`: 270 x 290 squares, x -1520 to 640, y -880 to 1440. It is Rockstar's data, so it stays in the scratch folder and is not committed.
+- **Landing:** `Gait::land_at` takes over from the loop in `firm_spot`. It tries the spot asked for and 48 round it, up to 24 m at 320 m, and also counts how uneven the ground is where each claw touches. Feet that come down over 4 m wrong or in a tower: Sovereign 70 of 240 before, 5 after; Harbinger 57 of 192 before, 4 after.
+- **Walking:** each of the five places a claw touches that is over 3.5 m off the rest now costs a foothold 8 (`ASTRAY_M`, `ASTRAY_COST`). The rings it searches are at 8.4 and 19.6 m (were 6 and 14), at 320 m.
+  - Checks over 4 m out, both Reapers, 12 places: 416 of 6,613 (6.3%) with the build before, 125 of 6,657 (1.9%) now. The costs were tuned on six of the places; on the other six it went from 7.0% to 1.8%.
+  - What is left is mostly one end of a claw over a drop for part of a step.
+- 39 tests passed, 8 ignored, 0 warnings. `ReaperVI.asi` 687,104 B, SHA-256 `d5962b1d84c18e4fcb2b8df0d6d940754bd78ffb0e86f49f35beea6b8aa25f12`, installed with the game closed. What it replaced: `backup\notes-20261224\installed-test4\`; source before it: `*-before-city.rs`.
+
+### New launcher: LarpMoreBetter 0.8.1 (`G:\Games\Larp More Better\`), and black Reapers on it
+- The user moved from VODKA to LarpMoreBetter, with its own copy of VISE and the mods in `bin\` (`bin\plugins`, `bin\scripts`, `bin\mods\textures`, `bin\vise.log`). `ReaperVI.asi` (`d5962b1d…`), the assets and the sounds there are the same as in `vodka-win64`.
+- **Symptom:** "the reapers are black when they spawn using this launcher".
+- **Cause:** `bin\vise.log`: `[vise-textures] game folder not found; set VISE_GAME_DIR to the folder containing data/ttdb; standby (nothing hooked)`. It looks for `data\ttdb` beside the running program, then in `game\` beside `bin` (`find_game_root` in VISE's `vise-textures/src/runtime.cpp`). VODKA had a junction for that, the new folder didn't, so none of the 16 textures were added.
+- **Fix:** the same junction, made by hand: `G:\Games\Larp More Better\game\data` to `G:\Games\GTA VI\data`. Nothing was there before. To undo it, remove the link only (`rmdir "G:\Games\Larp More Better\game\data"`), never with a recursive delete. A new release goes in a fresh folder (its README), so it needs the link again; `setup_reaper.py --vodka-dir <its bin folder>` also makes it.
+- `ttdb_props_1_3.ttpf` can be read through the link. Not yet seen in game.
+- `setup_reaper.py` still looks only for `vodka-win64` by itself.
+- VISE's DevBridge was off there. With the user's OK, `[dev_bridge]` (port 19660, this PC only, as on VODKA) was added to `bin\vise.ini`. The file as it was: `backup\notes-20261224\larp\vise.ini`.
+
+### Pending
+1. **In game, this build:** Sovereign and Harbinger landing and walking by the bay. On LarpMoreBetter, with their textures.
+2. ~~Commit and push~~: done before 1, because the user said "push anyway".
+3. The user's verdict on the big two's new sounds.
+4. Idea put to the user: ME3's `SOV_TakeOff` clip for the big two's take-off, which is made up so far.
+5. From the user: use VISE's entry in the game's pause menu, after the push. Checked in VISE 0.9.10's `sdk/luau/vise.d.luau` and `src/vise_abi.rs`, nothing built yet. `vise.gameui.settings.section_add` and `row_add` give a script its own section of on/off switches in the game's Settings, with a callback. `vise.gameui.pause.row_add` adds a row to the pause menu. The plugin would hear the switches through `subscribe_event`, which `vise_abi.rs` declares but doesn't use. Sliders and buttons would stay in the Insert menu.

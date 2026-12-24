@@ -102,6 +102,13 @@ pub fn ready() -> bool {
     SHAPES.get().is_some()
 }
 
+/// The points of `model`'s parts on pose bone `slot` that can be its lowest while `down` (in that bone's frame)
+/// is within some 60 degrees of straight down. None without shapes.
+pub fn soles(model: &ReaperModel, slot: usize, down: V3) -> Vec<V3> {
+    let class = CLASSES.iter().position(|c| std::ptr::eq(c.model, model));
+    SHAPES.get().zip(class).map_or(Vec::new(), |(s, c)| s[c].soles(slot, down))
+}
+
 /// A number for one Reaper, to place and remove it by.
 pub fn new_id() -> usize {
     NEXT_ID.fetch_add(1, Ordering::Relaxed)
@@ -138,6 +145,28 @@ impl Placed {
 }
 
 impl Shape {
+    fn soles(&self, slot: usize, down: V3) -> Vec<V3> {
+        let points: Vec<V3> = self.0.iter().filter(|p| p.pose == slot).flat_map(|p| p.tris.iter().flatten().copied()).collect();
+        // Two directions across `down`, and from it out to 60 degrees all round
+        let a = if down[2].abs() < 0.9 { cross(down, [0.0, 0.0, 1.0]) } else { cross(down, [1.0, 0.0, 0.0]) };
+        let a = a.map(|v| v / dot(a, a).sqrt());
+        let b = cross(down, a);
+        let mut out: Vec<V3> = Vec::new();
+        for ring in 0..=6 {
+            let (st, ct) = (ring as f32 * 0.175).sin_cos();
+            for n in 0..if ring == 0 { 1 } else { 16 } {
+                let (sn, cn) = (n as f32 * std::f32::consts::TAU / 16.0).sin_cos();
+                let d: V3 = std::array::from_fn(|k| down[k] * ct + (a[k] * cn + b[k] * sn) * st);
+                if let Some(p) = points.iter().max_by(|p, q| dot(**p, d).total_cmp(&dot(**q, d))) {
+                    if !out.contains(p) {
+                        out.push(*p);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// (Self-lit parts have no triangles.) "RVS1", the number of parts, then for each its pose bone, its counts of points and triangles,
     /// the points (f32) and the triangles (u16 indices).
     fn parse(b: &[u8], body: &[BodyPart]) -> Option<Shape> {
@@ -287,6 +316,94 @@ fn meets(a: V3, d: V3, end: f32, tri: &[V3; 3]) -> bool {
     let v = dot(d, r) / det;
     let t = dot(e2, r) / det;
     u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && t < end
+}
+
+/// A Reaper's legs as the builder shaped them, for telling whether one runs into another in the walk
+/// tests. The shapes are git-ignored like the animation banks.
+#[cfg(test)]
+pub struct Legs {
+    shape: Shape,
+    /// Each leg's parts, and points spread over them (each with its pose bone).
+    of: Vec<(Vec<usize>, Vec<(usize, V3)>)>,
+}
+
+#[cfg(test)]
+impl Legs {
+    /// Of class `class`, from the knee down (above it they meet at the body): the parts named for each of `names` ("fl", "bl"...), about `points` points a leg.
+    pub fn new(class: usize, names: &[&str], points: usize) -> Legs {
+        let body = CLASSES[class].model.body_parts;
+        let bytes = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(FILES[class])).unwrap();
+        let shape = Shape::parse(&bytes, body).unwrap();
+        let of = names
+            .iter()
+            .map(|n| {
+                let tag = format!("_{n}_");
+                let parts: Vec<usize> = (0..body.len()).filter(|&i| body[i].name.contains(&tag) && !["plate", "claw", "hip", "clav", "_up", "_mid"].iter().any(|x| body[i].name.contains(x))).collect();
+                let all: Vec<(usize, V3)> = parts.iter().map(|&i| &shape.0[i]).flat_map(|p| p.tris.iter().map(|t| (p.pose, t[0]))).collect();
+                let step = (all.len() / points).max(1);
+                (parts, all.into_iter().step_by(step).collect())
+            })
+            .collect();
+        Legs { shape, of }
+    }
+
+    /// See `soles`.
+    pub fn soles(&self, slot: usize, down: V3) -> Vec<V3> {
+        self.shape.soles(slot, down)
+    }
+
+    /// Every corner of the parts on pose bone `slot`, in the Reaper's frame.
+    pub fn corners(&self, pose: &Pose, slot: usize) -> Vec<V3> {
+        let on = |v: &V3| { let w = anim::quat_rot(pose[slot].quat, *v); std::array::from_fn(|k| pose[slot].pos[k] + w[k]) };
+        self.shape.0.iter().filter(|p| p.pose == slot).flat_map(|p| p.tris.iter().flatten().map(on)).collect()
+    }
+
+    /// Leg `a`'s points in `pose`, in the Reaper's frame.
+    pub fn points(&self, pose: &Pose, a: usize) -> Vec<V3> {
+        self.of[a].1.iter().map(|&(i, v)| { let w = anim::quat_rot(pose[i].quat, v); std::array::from_fn(|k| pose[i].pos[k] + w[k]) }).collect()
+    }
+
+    /// How close legs `a` and `b` come in `pose` (m, within the spread of the points; 0: one is in the other).
+    pub fn gap(&self, pose: &Pose, a: usize, b: usize) -> f32 {
+        let place = |&(i, v): &(usize, V3)| {
+            let w = anim::quat_rot(pose[i].quat, v);
+            [pose[i].pos[0] + w[0], pose[i].pos[1] + w[1], pose[i].pos[2] + w[2]]
+        };
+        let (pa, pb): (Vec<V3>, Vec<V3>) = (self.of[a].1.iter().map(place).collect(), self.of[b].1.iter().map(place).collect());
+        // Far apart as boxes: that will do
+        let span = |p: &[V3], k: usize| p.iter().fold((f32::MAX, f32::MIN), |r, v| (r.0.min(v[k]), r.1.max(v[k])));
+        let clear = (0..3).map(|k| (span(&pa, k), span(&pb, k))).map(|(p, q)| (q.0 - p.1).max(p.0 - q.1)).fold(f32::MIN, f32::max);
+        if clear > 6.0 {
+            return clear;
+        }
+        let gap = pa.iter().flat_map(|x| pb.iter().map(move |y| sub(*x, *y))).map(|d| dot(d, d)).fold(f32::MAX, f32::min).sqrt();
+        // Near ones: does a line from inside one leg out to its skin meet the other's skin?
+        if gap < 6.0 {
+            for (mine, other) in [(a, b), (b, a)] {
+                for (n, p) in self.of[mine].1.iter().enumerate() {
+                    let q = self.of[mine].1[(n + 1) % self.of[mine].1.len()];
+                    if q.0 != p.0 {
+                        continue;
+                    }
+                    let (x, y) = (place(p), place(&q));
+                    let d = sub(y, x);
+                    if dot(d, d) > 16.0 {
+                        continue;
+                    }
+                    let met = self.of[other].0.iter().any(|&i| {
+                        let part = &self.shape.0[i];
+                        let bone = &pose[part.pose];
+                        let inv = conj(bone.quat);
+                        part.radius > 0.0 && part.hit(anim::quat_rot(inv, sub(x, bone.pos)), anim::quat_rot(inv, d), 1.0)
+                    });
+                    if met {
+                        return 0.0;
+                    }
+                }
+            }
+        }
+        gap
+    }
 }
 
 #[cfg(test)]

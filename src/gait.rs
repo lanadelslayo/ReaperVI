@@ -21,6 +21,8 @@ pub struct Stand {
     pub z: f32,
     /// Something too tall to step onto stands there (`z` is the ground beside it).
     pub tall: bool,
+    /// A bridge runs under some of the foot (`z` is its deck).
+    pub deck: bool,
 }
 
 pub type Ground<'a> = dyn FnMut(f32, f32) -> Stand + 'a;
@@ -46,6 +48,8 @@ pub struct Habit {
     pub turn_per_m_320: f32,
     /// The front feet reach this much further ahead than in the clip.
     pub front_ahead_320: f32,
+    /// The hind feet come down this much further back than in the clip.
+    pub hind_back_320: f32,
     /// A swinging foot rises this high above the higher of its two footholds, and this far over anything
     /// between them.
     pub swing_up_320: f32,
@@ -56,8 +60,11 @@ pub struct Habit {
     pub level_320: f32,
     /// Where else the ground should be level round a foot point (right, forward), for feet without claws.
     pub sole_320: [[f32; 2]; 2],
-    /// Two feet never stand closer than this.
+    /// Two feet never stand closer than this, middle to middle, nor their claws closer than that.
     pub feet_apart_320: f32,
+    pub claws_apart_320: f32,
+    /// A hind foot stays at least this far behind the front one on its side.
+    pub in_line_320: f32,
     /// A standing leg stretches no further than this share of its full length: the body is paced and kept
     /// low enough for it.
     pub stretch: f32,
@@ -86,19 +93,24 @@ pub struct Habit {
 
 /// The Destroyer: quick for a Reaper, over streets its feet barely fit in. Its front feet reach further
 /// ahead than in its clip, clear of the hind feet coming up behind them; its feet stay down for some
-/// 100 m of a stride, and its ankles only turn so far. Lowest under it are its mouth claws (twice) and
+/// 95 m of a stride, and its ankles only turn so far. Its hind feet come down a little further back than
+/// in the clip and never past the front ones: they reached 14 m ahead of its middle as it turned, into a
+/// front leg (2026-12-24). Lowest under it are its mouth claws (twice) and
 /// its hull.
 pub static LIGHT: Habit = Habit {
     beats: [&[]; 5],
-    stride_320: 160.0,
+    stride_320: 150.0,
     turn_per_m_320: 0.0055,
     front_ahead_320: 6.0,
+    hind_back_320: 4.0,
     swing_up_320: 23.0,
     clear_320: 8.0,
     rings_320: [15.0, 32.0],
     level_320: 6.0,
     sole_320: [[0.0; 2]; 2],
     feet_apart_320: 32.0,
+    claws_apart_320: 14.0,
+    in_line_320: 30.0,
     stretch: 0.955,
     height_rate: 1.8,
     tilt_rate: 1.3,
@@ -131,12 +143,15 @@ pub static HEAVY: Habit = Habit {
     stride_320: 80.0,
     turn_per_m_320: 0.012,
     front_ahead_320: 0.0,
+    hind_back_320: 3.0,
     swing_up_320: 12.0,
     clear_320: 4.0,
-    rings_320: [6.0, 14.0],
+    rings_320: [8.4, 19.6],
     level_320: 2.0,
     sole_320: [[0.0, 2.5], [0.0, -2.5]],
-    feet_apart_320: 14.0,
+    feet_apart_320: 19.0,
+    claws_apart_320: 0.0,
+    in_line_320: 12.0,
     stretch: 0.97,
     height_rate: 0.9,
     tilt_rate: 0.6,
@@ -149,6 +164,30 @@ pub static HEAVY: Habit = Habit {
     even_out: 0.03,
     foresee: &[0.6, 1.2, 1.8],
 };
+
+/// A foot without claws of its own turns with its shin, and its lowest point with it: 13 m under what it stood
+/// on to 7 m over it (Sovereign at 2 km), so it came through bridges and roofs. It is held with its lowest point
+/// this far in (m), moved up or down by `REST_MOST_320` at most, and comes to it over `REST_S` after landing.
+const BITE_M: f32 = 1.0;
+const REST_MOST_320: f32 = 3.5;
+const REST_S: f32 = 4.0;
+
+/// Where round the spot asked for one that comes straight down may land instead (m at 320 m), and how many
+/// spots on each ring.
+const LAND_RINGS_320: [f32; 4] = [6.0, 11.0, 17.0, 24.0];
+const LAND_RING_N: usize = 12;
+
+/// At how many moments of a stance to look what is under a long foot's lowest point.
+const TREAD_N: usize = 5;
+
+/// What an uneven spot costs a long foot, for each m (at 320 m) those places differ on average.
+const UNEVEN_COST: f32 = 6.0;
+
+/// One of them this far (m) off the rest shows: the foot would hang over it, or go through it. The heights' own
+/// steps of 2.77 m don't count.
+const ASTRAY_M: f32 = 3.5;
+/// What it costs if they all were. (Tuned over the city's own heights, see `big_ones_in_the_city`.)
+const ASTRAY_COST: f32 = 40.0;
 
 /// Its first strides are this much shorter.
 const SET_OFF: f32 = 0.6;
@@ -185,6 +224,8 @@ const TRIES_PER_TICK: usize = 1;
 /// A claw reaches for ground up to this far above or below its foot; over a deeper drop, or against a
 /// wall, it stays level with the foot.
 const CLAW_REACH_320: f32 = 10.0;
+/// Standing on a bridge is worth this long a way round (see `score`).
+const DECK_COST: f32 = 10.0;
 /// A spot this good (see `score`) is taken without looking further.
 const GOOD_SCORE: f32 = 3.0;
 /// A standing leg folds no shorter than this share (the shin is over twice as long as the thigh).
@@ -312,6 +353,14 @@ pub struct Gait {
     hip: [[f32; 3]; 5],
     /// How far each foot's claws are turned from where its shin points them (rad).
     ankle: [f32; 5],
+    /// The points each foot can stand on, in its bone's frame (see `rest_on`), and how far it has come to
+    /// standing on them (0..1).
+    soles: [Vec<[f32; 3]>; 5],
+    /// Where those touch the ground through a stance, from the foot's point (m, in the body's heading).
+    tread: [Vec<[f32; 2]>; 5],
+    rested: f32,
+    /// How far each foot has to come down to stand on them (m, never above 0), so the body lets it.
+    down: [f32; 5],
     reach: [f32; 5],
     /// How much of its pace the body may take (0 waits for its feet).
     go: f32,
@@ -366,6 +415,20 @@ fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 /// Turns a body-frame vector (right, forward) to the world.
+/// The shortest way from one line to another over the ground.
+fn between(a: [[f32; 2]; 2], b: [[f32; 2]; 2]) -> f32 {
+    let side = |l: [[f32; 2]; 2], p: [f32; 2]| (l[1][0] - l[0][0]) * (p[1] - l[0][1]) - (l[1][1] - l[0][1]) * (p[0] - l[0][0]);
+    if side(a, b[0]) * side(a, b[1]) < 0.0 && side(b, a[0]) * side(b, a[1]) < 0.0 {
+        return 0.0;
+    }
+    let off = |l: [[f32; 2]; 2], p: [f32; 2]| {
+        let d = [l[1][0] - l[0][0], l[1][1] - l[0][1]];
+        let t = (((p[0] - l[0][0]) * d[0] + (p[1] - l[0][1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-6)).clamp(0.0, 1.0);
+        (p[0] - l[0][0] - d[0] * t).hypot(p[1] - l[0][1] - d[1] * t)
+    };
+    off(a, b[0]).min(off(a, b[1])).min(off(b, a[0])).min(off(b, a[1]))
+}
+
 fn turn(yaw: f32, v: [f32; 2]) -> [f32; 2] {
     let (sn, cs) = yaw.sin_cos();
     [v[0] * cs - v[1] * sn, v[0] * sn + v[1] * cs]
@@ -409,6 +472,10 @@ impl Gait {
             hips: Default::default(),
             hip: [[0.0; 3]; 5],
             ankle: [0.0; 5],
+            soles: Default::default(),
+            tread: Default::default(),
+            rested: 0.0,
+            down: [0.0; 5],
             reach: [1.0; 5],
             go: 1.0,
             climb: 0.0,
@@ -441,9 +508,7 @@ impl Gait {
                 c = [c[0] + (a[0] + b[0]) * 0.5 / n as f32, c[1] + (a[1] + b[1]) * 0.5 / n as f32];
             }
             g.centre[k] = c;
-            if g.centre[k][1] > 0.0 {
-                g.centre[k][1] += habit.front_ahead_320 * s;
-            }
+            g.centre[k][1] += if c[1] > 0.0 { habit.front_ahead_320 } else { -habit.hind_back_320 } * s;
             g.claw_xy[k] = match bank.feet.get(k) {
                 Some(rig) => {
                     let stand = bank.sample_walk(rig.mid_stance() * dur, s);
@@ -492,7 +557,7 @@ impl Gait {
         let first = self.legs.iter().flat_map(|&k| self.steps[k].iter().map(|st| st.lift)).fold(1.0, f32::min);
         self.phase = (first - 0.05).rem_euclid(1.0);
         for &k in self.legs {
-            let here = ground(feet[k][0], feet[k][1]);
+            let here = self.stand(k, [feet[k][0], feet[k][1]], yaw, ground).0;
             let rest_z = if (here.z - feet[k][2]).abs() < 2.0 * self.habit.level_320 * self.s { here.z } else { feet[k][2] };
             let mut claw_dz = [0.0; 2];
             for (dz, c) in claw_dz.iter_mut().zip(self.claw_xy[k]) {
@@ -506,6 +571,8 @@ impl Gait {
         }
         self.go = 1.0;
         self.climb = 0.0;
+        self.rested = 0.0;
+        self.down = [0.0; 5];
         (self.stride, self.stepped, self.v) = (SET_OFF, 0, 0.0);
         self.curve = 0.0;
         self.pitch = Spring { x: pitch_roll[0], v: 0.0 };
@@ -626,6 +693,7 @@ impl Gait {
             self.curve += (c - self.curve) * (dt * 3.0).min(1.0);
         }
         let mut landed = Vec::new();
+        self.rested = (self.rested + dt / REST_S).min(1.0);
         for &k in self.legs {
             let Some(mut w) = self.feet[k].swing else {
                 let f = &mut self.feet[k];
@@ -761,14 +829,41 @@ impl Gait {
         w
     }
 
+    /// What foot `k` stands on at a spot, the body heading `face`, and what it costs that it is uneven. A foot without
+    /// claws of its own turns on its lowest point, which is well aside of `at` and wanders through the stance:
+    /// it stands on what is under most of those places.
+    fn stand(&self, k: usize, at: [f32; 2], face: f32, ground: &mut Ground) -> (Stand, f32) {
+        let mut g = ground(at[0], at[1]);
+        if self.tread[k].is_empty() {
+            return (g, 0.0);
+        }
+        let mut z = [0.0; TREAD_N];
+        for (z, c) in z.iter_mut().zip(&self.tread[k]) {
+            let c = turn(face, *c);
+            let under = ground(at[0] + c[0], at[1] + c[1]);
+            *z = under.z;
+            g.tall |= under.tall;
+            g.deck |= under.deck;
+        }
+        let mut by_height = z;
+        by_height.sort_by(f32::total_cmp);
+        g.z = by_height[TREAD_N / 2];
+        let off = |z: &f32| (z - g.z).abs();
+        let astray = z.iter().filter(|z| off(z) > ASTRAY_M).count() as f32 * ASTRAY_COST;
+        (g, (z.iter().map(off).sum::<f32>() / self.s * UNEVEN_COST + astray) / TREAD_N as f32)
+    }
+
     /// How bad a foothold is (m of detour it is worth), with its height and its claws' points from it.
     #[allow(clippy::too_many_arguments)]
     fn score(&self, k: usize, beat: usize, at: [f32; 2], off: [f32; 2], land: ([f32; 2], f32), face: f32, gone: &[f32; STANCE_N], ground: &mut Ground) -> (f32, [[f32; 3]; 2], f32) {
         let (s, level, stretch) = (self.s, self.habit.level_320, self.habit.stretch);
-        let g = ground(at[0], at[1]);
-        let mut score = off[0].hypot(off[1]) / s * 0.5;
+        let (g, uneven) = self.stand(k, at, face, ground);
+        let mut score = uneven + off[0].hypot(off[1]) / s * 0.5;
         if g.tall {
             score += 1000.0;
+        }
+        if g.deck {
+            score += DECK_COST;
         }
         let others: Vec<f32> = self.legs.iter().filter(|&&j| j != k).map(|&j| self.foot_goal_z(j)).collect();
         let base = others.iter().sum::<f32>() / others.len().max(1) as f32;
@@ -779,6 +874,9 @@ impl Gait {
         for (j, c) in self.claw_xy[k].iter().enumerate() {
             let c = turn(face, *c);
             claws[j] = [c[0], c[1], 0.0];
+            if !self.tread[k].is_empty() {
+                continue; // no claws of its own: see `stand`
+            }
             let under = ground(at[0] + c[0], at[1] + c[1]);
             let d = (under.z - g.z) / s;
             if under.tall || d > level {
@@ -810,6 +908,21 @@ impl Gait {
                 let o = self.feet[j].swing.map_or(self.feet[j].pos, |w| w.to);
                 let gap = (o[0] - at[0]).hypot(o[1] - at[1]) / s;
                 score += (self.habit.feet_apart_320 - gap).max(0.0) * 4.0;
+                // A hind foot stays behind the front one on its side: it never steps past it
+                let (mine, theirs) = (self.centre[k], self.centre[j]);
+                if mine[0] * theirs[0] > 0.0 && mine[0].abs() > 10.0 * s && mine[1] * theirs[1] < 0.0 {
+                    let on = turn(-land.1, [o[0] - at[0], o[1] - at[1]])[1] * theirs[1].signum() / s;
+                    score += (self.habit.in_line_320 - on).max(0.0) * 4.0;
+                }
+                if self.habit.claws_apart_320 > 0.0 && gap < 4.0 * self.habit.claws_apart_320 {
+                    let mine = claws.map(|c| [at[0] + c[0], at[1] + c[1]]);
+                    let theirs = match (self.feet[j].swing, self.feet[j].claws) {
+                        (Some(w), _) => w.claws.map(|c| [o[0] + c[0], o[1] + c[1]]),
+                        (None, Some(c)) => c.map(|c| [c[0], c[1]]),
+                        (None, None) => self.claw_xy[j].map(|c| turn(face, c)).map(|c| [o[0] + c[0], o[1] + c[1]]),
+                    };
+                    score += (self.habit.claws_apart_320 - between(mine, theirs) / s).max(0.0) * 4.0;
+                }
             }
         }
         (g.z, claws, score)
@@ -903,7 +1016,8 @@ impl Gait {
                 }
                 continue;
             }
-            upper = upper.min(highest(f.pos[2], flat));
+            let foot_z = f.pos[2] + self.down[k];
+            upper = upper.min(highest(foot_z, flat));
             for &later in habit.foresee {
                 if self.rate * later > self.next_step(k).1 {
                     break;
@@ -911,7 +1025,7 @@ impl Gait {
                 let h1 = self.tilted(self.hip_at(k, self.phase + self.rate * later));
                 let on = d[1] * cs - d[0] * sn - self.v * later - (h1[1] - h[1]);
                 let side = d[0] * cs + d[1] * sn - (h1[0] - h[0]);
-                upper = upper.min(highest(f.pos[2], on.hypot(side)) + h[2] - h1[2]);
+                upper = upper.min(highest(foot_z, on.hypot(side)) + h[2] - h1[2]);
             }
             lowest = lowest.max(f.pos[2] + ((UNFOLD * l).powi(2) - flat * flat).max(0.0).sqrt() - h[2]);
             let now = flat.hypot(self.height.x + h[2] - f.pos[2]) / l;
@@ -963,6 +1077,61 @@ impl Gait {
         [at[0] + xy[0], at[1] + xy[1], self.height.x + o[2]]
     }
 
+    /// Keeps each foot's lowest point on what it stands on: `points` gives those that can be it, for a pose bone
+    /// and which way is down in its frame. Not for feet with claws of their own, which do that already.
+    pub fn rest_on(&mut self, bank: &AnimBank, points: &dyn Fn(usize, [f32; 3]) -> Vec<[f32; 3]>) {
+        if bank.feet.is_empty() {
+            let stand = bank.sample_idle(0.0, self.s);
+            for &k in self.legs {
+                let slot = bank.foot_slot(k);
+                self.soles[k] = points(slot, bank.foot_down(&stand, k));
+                let st = self.steps[k][0];
+                self.tread[k] = (0..TREAD_N).filter(|_| !self.soles[k].is_empty()).map(|i| {
+                    let phase = st.land + (i as f32 + 0.5) / TREAD_N as f32 * ahead(st.land, st.lift);
+                    let pose = bank.sample_walk(phase.rem_euclid(1.0) * bank.walk_duration_s(), self.s);
+                    let at = |v: &[f32; 3]| {
+                        let w = anim::quat_rot(pose[slot].quat, *v);
+                        [0, 1, 2].map(|i| pose[slot].pos[i] + w[i])
+                    };
+                    let low = self.soles[k].iter().map(at).min_by(|a, b| a[2].total_cmp(&b[2])).unwrap();
+                    let foot = bank.foot_tips_local(&pose, self.s)[k];
+                    [low[0] - foot[0], low[1] - foot[1]]
+                }).collect();
+            }
+        }
+    }
+
+    /// Where to come straight down: at `spot`, or as near it as all its feet find something level under them, clear
+    /// of towers and bridges. `tips`: its feet as it lands, from its middle. `wide`: like `ground`, for the whole
+    /// foot and not just what it treads on.
+    pub fn land_at(&self, spot: [f32; 2], yaw: f32, tips: &[[f32; 3]; 5], wide: &mut Ground, ground: &mut Ground) -> [f32; 2] {
+        let mut best = (f32::MAX, spot);
+        for n in 0..=LAND_RINGS_320.len() * LAND_RING_N {
+            let (r, a) = if n == 0 { (0.0, 0.0) } else { (LAND_RINGS_320[(n - 1) / LAND_RING_N] * self.s, n as f32 / LAND_RING_N as f32 * std::f32::consts::TAU) };
+            let at = [spot[0] + a.cos() * r, spot[1] + a.sin() * r];
+            let mut cost = r / self.s * 0.1;
+            for &k in self.legs {
+                if cost >= best.0 {
+                    break;
+                }
+                let p = turn(yaw, [tips[k][0], tips[k][1]]);
+                let p = [at[0] + p[0], at[1] + p[1]];
+                let w = wide(p[0], p[1]);
+                cost += if w.tall { 20.0 } else if w.deck { 10.0 } else { 0.0 };
+                if !self.tread[k].is_empty() && !w.tall {
+                    // Until it walks, the foot is as high as what is under its middle
+                    let (g, uneven) = self.stand(k, p, yaw, ground);
+                    let middle = (ground(p[0], p[1]).z - g.z).abs();
+                    cost += if g.tall { 20.0 } else { (uneven + middle / self.s * UNEVEN_COST).min(15.0) };
+                }
+            }
+            if cost < best.0 {
+                best = (cost, at);
+            }
+        }
+        best.1
+    }
+
     /// Puts the pose's feet where they are planned to be. `origin`, `yaw`, `pitch_roll`: where the
     /// body is drawn.
     pub fn place_feet(&mut self, bank: &AnimBank, pose: &mut Pose, origin: [f32; 3], yaw: f32, pitch_roll: [f32; 2]) {
@@ -976,7 +1145,32 @@ impl Gait {
         for &k in self.legs {
             self.hip[k] = bank.hip(pose, k);
             let f = &mut self.feet[k];
-            let miss = bank.place_foot(pose, k, to_local(f.pos), self.s);
+            let mut miss = bank.place_foot(pose, k, to_local(f.pos), self.s);
+            if !self.soles[k].is_empty() {
+                let (floor, most) = (f.pos[2] - self.habit.sole_up_320 * self.s - BITE_M, REST_MOST_320 * self.s);
+                let mut at = f.pos;
+                for n in 0..3 {
+                    let foot = pose[bank.foot_slot(k)];
+                    let low = self.soles[k].iter().map(|v| {
+                        let w = anim::quat_rot(foot.quat, *v);
+                        to_world(std::array::from_fn(|i| foot.pos[i] + w[i]))[2]
+                    });
+                    let up = floor - low.fold(f32::MAX, f32::min);
+                    if n == 0 {
+                        self.down[k] += ((up * self.rested).clamp(-most, 0.0) - self.down[k]) * 0.1;
+                    }
+                    at[2] = (at[2] + up * self.rested).clamp(f.pos[2] - most * self.rested, f.pos[2] + most * self.rested);
+                    miss = bank.place_foot(pose, k, to_local(at), self.s);
+                    // Not further down than its leg reaches: that would drag it along
+                    for _ in 0..4 {
+                        if miss < 0.02 || at[2] >= f.pos[2] {
+                            break;
+                        }
+                        at[2] = (at[2] + 2.0 * miss + 0.02).min(f.pos[2]);
+                        miss = bank.place_foot(pose, k, to_local(at), self.s);
+                    }
+                }
+            }
             let Some(rig) = bank.feet.get(k) else {
                 // No claws: the whole foot goes with its shin
                 if f.swing.is_none() {
@@ -1109,6 +1303,8 @@ mod tests {
         slope: [f32; 2],
         /// Uneven ground: squares this wide, up to this high (m), with sheer edges.
         bed: [f32; 2],
+        /// The city's own heights, and where in it the walk starts.
+        map: Option<(std::sync::Arc<Heights>, [f32; 2])>,
         /// Boxes taller than this can't be stepped onto.
         tall: f32,
     }
@@ -1119,24 +1315,54 @@ mod tests {
         habit: &'static Habit,
         legs: &'static [usize],
         s: f32,
+        skin: crate::shape::Legs,
     }
 
     impl Who {
         fn destroyer() -> Self {
-            Self { bank: crate::anim::test_destroyer(), habit: &LIGHT, legs: LEGS, s: S }
+            let skin = crate::shape::Legs::new(crate::model::DESTROYER, &["c", "fl", "fr", "bl", "br"], 260);
+            Self { bank: crate::anim::test_destroyer(), habit: &LIGHT, legs: LEGS, s: S, skin }
         }
 
         fn sovereign() -> Self {
-            Self { bank: crate::anim::test_big_one(BIG), habit: &HEAVY, legs: &[0, 1, 2, 3, 4], s: BIG }
+            let skin = crate::shape::Legs::new(crate::model::SOVEREIGN, &["fc", "fl", "fr", "bl", "br"], 260);
+            Self { bank: crate::anim::test_big_one(BIG), habit: &HEAVY, legs: &[0, 1, 2, 3, 4], s: BIG, skin }
         }
 
         fn harbinger() -> Self {
-            Self { legs: LEGS, ..Self::sovereign() }
+            let skin = crate::shape::Legs::new(crate::model::HARBINGER, &["fc", "fl", "fr", "bl", "br"], 260);
+            Self { legs: LEGS, skin, ..Self::sovereign() }
+        }
+    }
+
+    /// The highest and lowest points of the map's squares, as copied from the running game (`GAIT_MAP`; not kept
+    /// with the source).
+    struct Heights {
+        from: [i32; 2],
+        size: [i32; 2],
+        cells: Vec<[f32; 2]>,
+    }
+
+    impl Heights {
+        fn read(path: &str) -> Self {
+            let b = std::fs::read(path).unwrap();
+            let n = |i: usize| i32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
+            let dm = |c: &[u8]| i16::from_le_bytes([c[0], c[1]]) as f32 / 10.0;
+            Self { from: [n(0), n(1)], size: [n(2), n(3)], cells: b[16..].chunks_exact(4).map(|c| [dm(c), dm(&c[2..])]).collect() }
+        }
+
+        fn cell(&self, at: [i32; 2]) -> Option<[f32; 2]> {
+            let [i, j] = [at[0] - self.from[0], at[1] - self.from[1]];
+            (i >= 0 && j >= 0 && i < self.size[0] && j < self.size[1]).then(|| self.cells[(i + j * self.size[0]) as usize])
         }
     }
 
     impl Town {
         fn at(&self, x: f32, y: f32) -> Stand {
+            if let Some((h, o)) = &self.map {
+                let (s, deck) = crate::natives::by_table(x + o[0], y + o[1], 9.0, &mut |c| h.cell(c));
+                return crate::buildings::stand_on(s, deck, crate::buildings::Sole { step_on: self.tall, r: 9.0 });
+            }
             let mut street = x * self.slope[0] + y * self.slope[1];
             if self.bed[0] > 0.0 {
                 let (i, j) = ((x / self.bed[0]).floor() as i32 as u32, (y / self.bed[0]).floor() as i32 as u32);
@@ -1146,7 +1372,7 @@ mod tests {
                 street += ((h ^ (h >> 15)) & 0xFFFF) as f32 / 65535.0 * self.bed[1];
             }
             let top = self.boxes.iter().filter(|b| x > b[0] && x < b[1] && y > b[2] && y < b[3]).map(|b| b[4]).fold(0.0, f32::max);
-            if top > self.tall { Stand { z: street, tall: true } } else { Stand { z: street + top, tall: false } }
+            if top > self.tall { Stand { z: street, tall: true, deck: false } } else { Stand { z: street + top, tall: false, deck: false } }
         }
     }
 
@@ -1174,6 +1400,18 @@ mod tests {
         claw_at: (f32, usize),
         jump_at: (f32, usize),
         stretch_at: f32,
+        /// The least room between two legs (m), when, and which.
+        room: f32,
+        room_at: (f32, usize, usize),
+        /// How far ahead of the body's middle a hind foot gets, standing (m).
+        hind_ahead: f32,
+        /// The lowest a standing foot reaches, and the highest its lowest point gets, over its surface (m).
+        dig: (f32, f32),
+        /// The same against what is really under that point (big two): samples, those over 4 m out, the worst
+        /// through it and the worst over it.
+        true_dig: (u32, u32, f32, f32),
+        /// Samples of it inside a tower.
+        in_tower: u32,
     }
 
     /// Walks the Destroyer like `reaper.rs` does: `goal(t, at)` gives the heading it wants, `halt(t)`
@@ -1190,6 +1428,7 @@ mod tests {
             Stand { z: g.z + up, ..g }
         };
         let mut g = Gait::new(bank, who.habit, legs, s);
+        g.rest_on(bank, &|slot, down| who.skin.soles(slot, down));
         let (mut at, mut yaw, mut t, mut blend) = ([0.0f32; 2], 0.0f32, 0.0f32, 0.0f32);
         let stand = bank.sample_idle(0.0, s);
         let tips = bank.foot_tips_local(&stand, s);
@@ -1201,7 +1440,7 @@ mod tests {
                     g.reach[k], g.steps[k][0].lift, g.steps[k][0].land, who.habit.stride_320 * s * g.travel_between(g.steps[k][0].land, g.lift_after(k, 0)), feet[k]);
             }
         }
-        let mut r = Report { height: (f32::MAX, f32::MIN), apart: f32::MAX, ..Default::default() };
+        let mut r = Report { height: (f32::MAX, f32::MIN), apart: f32::MAX, room: f32::MAX, dig: (f32::MAX, f32::MIN), ..Default::default() };
         let mut held: [Option<[f32; 3]>; 5] = [None; 5];
         let mut held_claws: [Option<[[f32; 3]; 2]>; 5] = [None; 5];
         let mut last: Option<(Pose, [f32; 3], f32, [f32; 2])> = None;
@@ -1233,7 +1472,8 @@ mod tests {
                 let p = world(tips[k]);
                 if g.standing(k) {
                     let h0 = *held[k].get_or_insert(p);
-                    r.slid = r.slid.max((p[0] - h0[0]).hypot(p[1] - h0[1]).max((p[2] - h0[2]).abs()));
+                    // (Without claws it goes up and down as it turns on its lowest point)
+                    r.slid = r.slid.max((p[0] - h0[0]).hypot(p[1] - h0[1]).max(if claws { (p[2] - h0[2]).abs() } else { 0.0 }));
                     let c = if claws { bank.claw_points(&pose, k, s).map(world) } else { [p; 2] };
                     if t < 2.0 {
                         held_claws[k] = None; // still settling from the pose it landed in
@@ -1249,6 +1489,26 @@ mod tests {
                         r.claw_slid = r.claw_slid.max((c[j][0] - c0[j][0]).hypot(c[j][1] - c0[j][1]));
                     }
                     let st = under(p[0], p[1]);
+                    if n % 40 == 0 && t > 6.0 {
+                        let low = who.skin.corners(&pose, bank.foot_slot(k)).iter().map(|v| world(*v)[2]).fold(f32::MAX, f32::min) - (g.foot_pos(k)[2] - up);
+                        r.dig = (r.dig.0.min(low), r.dig.1.max(low));
+                        let deepest = who.skin.corners(&pose, bank.foot_slot(k)).iter().map(|v| world(*v)).min_by(|a, b| a[2].total_cmp(&b[2])).unwrap();
+                        let real = under(deepest[0], deepest[1]);
+                        r.in_tower += real.tall as u32;
+                        if !real.tall && real.z > -0.5 {
+                            let off = deepest[2] - (real.z - up);
+                            if off.abs() > 4.0 && std::env::var("GAIT_DIG").is_ok() {
+                                let f = g.foot_pos(k);
+                                let d = turn(-yaw, [deepest[0] - f[0], deepest[1] - f[1]]);
+                                let treads: Vec<f32> = g.tread[k].iter().map(|c| { let c = turn(yaw, *c); under(f[0] + c[0], f[1] + c[1]).z - up }).collect();
+                                println!("DIG {name} t {t:.1} leg {k} off {off:.1} at {d:.0?} tread {:.0?} foot z {:.1} real {:.1} treads {treads:.1?}", g.tread[k], f[2] - up, real.z - up);
+                            }
+                            r.true_dig = (r.true_dig.0 + 1, r.true_dig.1 + (off.abs() > 4.0) as u32, r.true_dig.2.min(off), r.true_dig.3.max(off));
+                        }
+                        if low > 5.0 && std::env::var("GAIT_WHY").is_ok() {
+                            println!("  {name} t {t:.1} leg {k} lowest {low:.1} over; stretch {:.2}, moved {:.1}", (0..3).map(|i| (g.hip[k][i] - pose[bank.foot_slot(k)].pos[i]).powi(2)).sum::<f32>().sqrt() / g.reach[k], p[2] - g.foot_pos(k)[2]);
+                        }
+                    }
                     // (An ankle that gives may touch a wall its foothold is clear of)
                     let inside = [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]].iter().all(|d| town.at(p[0] + d[0], p[1] + d[1]).tall);
                     let planned = g.foot_pos(k);
@@ -1288,6 +1548,21 @@ mod tests {
                     }
                 }
             }
+            for &k in legs {
+                if k >= 3 && g.standing(k) && t > 2.0 {
+                    r.hind_ahead = r.hind_ahead.max(tips[k][1]);
+                }
+            }
+            if n % 15 == 0 {
+                for (i, &a) in legs.iter().enumerate() {
+                    for &b in &legs[i + 1..] {
+                        let d = who.skin.gap(&pose, a, b);
+                        if d < r.room {
+                            (r.room, r.room_at) = (d, (t, a, b));
+                        }
+                    }
+                }
+            }
             let v = (at[0] - last_at[0]).hypot(at[1] - last_at[1]) / DT;
             if let Some(v0) = hold_v {
                 r.jerk = r.jerk.max((v - v0).abs() / DT);
@@ -1320,6 +1595,8 @@ mod tests {
         let st = g.take_stats();
         (r.miss, r.steps, r.picked, r.climbs, r.waited, r.stretch, r.claw_miss) = (st.miss, st.steps, st.picked, st.climbs, st.waited, st.stretch, st.claw_miss);
         println!("{name}: {r:.2?}, body went {:.0},{:.0}", at[0], at[1]);
+        // No leg runs into another. (Round and round on a steep hillside one still may)
+        assert!(r.room > 0.0 || name == "steep_turn", "{name}: legs {} and {} meet at {:.1} s", r.room_at.1, r.room_at.2, r.room_at.0);
         r
     }
 
@@ -1333,16 +1610,54 @@ mod tests {
                 boxes.push([x - 19.0, x + 19.0, y, y + 38.0, h]);
             }
         }
-        Town { boxes, slope: [0.0; 2], bed: [0.0; 2], tall: 35.0 }
+        Town { boxes, slope: [0.0; 2], bed: [0.0; 2], tall: 35.0, map: None }
     }
 
     fn flat() -> Town {
-        Town { boxes: vec![], slope: [0.0; 2], bed: [0.0; 2], tall: 35.0 }
+        Town { boxes: vec![], slope: [0.0; 2], bed: [0.0; 2], tall: 35.0, map: None }
+    }
+
+    /// How far each foot's lowest point is under what it stands on, and how wide it is there and above.
+    #[test]
+    #[ignore]
+    fn print_foot_depths() {
+        for (who, tag) in [(Who::destroyer(), "des"), (Who::sovereign(), "sov"), (Who::harbinger(), "har")] {
+            let g = Gait::new(&who.bank, who.habit, who.legs, who.s);
+            let pose = who.bank.sample_idle(0.0, who.s);
+            let tips = who.bank.foot_tips_local(&pose, who.s);
+            let r = walk_as(&who, "depth", &flat(), 60.0, if who.s > 1.0 { 2.4 / 1.7 } else { 0.425 }, |t, _| 0.3 * (t * 0.05).sin(), |_| false);
+            println!("{tag} walking: a standing foot's lowest point is {:.1} to {:.1} m over its surface", r.dig.0, r.dig.1);
+            for &k in who.legs {
+                let p = who.skin.points(&pose, k);
+                let floor = tips[k][2] - g.sole_up();
+                let low = p.iter().map(|v| v[2]).fold(f32::MAX, f32::min);
+                let wide = |from: f32, to: f32| p.iter().filter(|v| v[2] >= floor + from && v[2] < floor + to).map(|v| (v[0] - tips[k][0]).hypot(v[1] - tips[k][1])).fold(0.0, f32::max);
+                println!("{tag} leg {k}: point {:.1} m over the ground, lowest {:.1} m; reaches {:.0} m round under it, {:.0} m in the first 5 m, {:.0} m in the next 15", g.sole_up(), low - floor, wide(-99.0, 0.0), wide(0.0, 5.0), wide(5.0, 20.0));
+            }
+        }
+    }
+
+    /// How wide each foot is, by height over the ground.
+    #[test]
+    #[ignore]
+    fn print_foot_sizes() {
+        for who in [Who::destroyer(), Who::sovereign(), Who::harbinger()] {
+            let pose = who.bank.sample_idle(0.0, who.s);
+            let tips = who.bank.foot_tips_local(&pose, who.s);
+            for &k in who.legs {
+                let p = who.skin.points(&pose, k);
+                let row: Vec<String> = [0.0, 10.0, 20.0, 40.0, 60.0].windows(2).map(|w| {
+                    let r = p.iter().filter(|v| v[2] >= (w[0] - 5.0) * who.s && v[2] < w[1] * who.s).map(|v| (v[0] - tips[k][0]).hypot(v[1] - tips[k][1])).fold(0.0, f32::max);
+                    format!("to {:.0} m: {r:.0} m", w[1] * who.s)
+                }).collect();
+                println!("s {} leg {k} at ({:.0},{:.0},{:.1}): {}", who.s, tips[k][0], tips[k][1], tips[k][2], row.join(", "));
+            }
+        }
     }
 
     #[test]
     fn walks_straight_without_sliding() {
-        let r = walk("flat", &flat(), 60.0, 0.4, |_, _| 0.0, |_| false);
+        let r = walk("flat", &flat(), 60.0, 0.425, |_, _| 0.0, |_| false);
         assert!(r.claw_slid < 0.15 && r.miss < 0.05, "{r:?}");
         assert!(r.claw_off < 0.6, "{r:?}");
         assert!(r.far > 300.0 && r.waited < 1.0 && r.picked == 0, "{r:?}");
@@ -1351,21 +1666,21 @@ mod tests {
 
     #[test]
     fn turns_on_its_feet() {
-        let r = walk("turn", &flat(), 60.0, 0.4, |t, _| t * 0.06, |_| false);
+        let r = walk("turn", &flat(), 60.0, 0.425, |t, _| t * 0.06, |_| false);
         assert!(r.claw_slid < 0.1 && r.miss < 0.05 && r.up_max == 2, "{r:?}");
         assert!(r.apart > 16.0, "{r:?}");
     }
 
     #[test]
     fn weaves() {
-        let r = walk("weave", &flat(), 90.0, 0.4, |t, _| 1.2 * (t * 0.12).sin(), |_| false);
+        let r = walk("weave", &flat(), 90.0, 0.425, |t, _| 1.2 * (t * 0.12).sin(), |_| false);
         assert!(r.claw_slid < 0.1 && r.miss < 0.05 && r.up_max == 2, "{r:?}");
         assert!(r.apart > 14.0, "{r:?}");
     }
 
     #[test]
     fn halts_with_all_feet_down() {
-        let r = walk("halt", &flat(), 60.0, 0.4, |_, _| 0.0, |t| (t % 15.0) > 8.0);
+        let r = walk("halt", &flat(), 60.0, 0.425, |_, _| 0.0, |t| (t % 15.0) > 8.0);
         assert!(r.claw_slid < 0.15 && r.miss < 0.05, "{r:?}");
     }
 
@@ -1378,7 +1693,11 @@ mod tests {
             let go = |name: &str, town: &Town, goal: &dyn Fn(f32) -> f32, halt: &dyn Fn(f32) -> bool| {
                 let r = walk_as(&who, &format!("{tag}_{name}"), town, 150.0, rate, |t, _| goal(t), halt);
                 assert!(r.slid < 0.1 && r.miss < 0.1 && r.in_wall == 0, "{tag} {name}: {r:?}");
-                assert!(r.apart > 70.0 && r.up_max <= 2, "{tag} {name}: {r:?}");
+                assert!(r.apart > 70.0 && r.up_max <= 2 && r.dig.0 > -1.5, "{tag} {name}: {r:?}");
+                // Its claws stand on what is really under them, all but now and then (more often not on the
+                // bed, made of sheer 20 m steps, which nobody sees)
+                let most = if name == "bed" { 0.08 } else { 0.01 };
+                assert!(r.true_dig.1 as f32 <= most * r.true_dig.0 as f32, "{tag} {name}: {r:?}");
                 r
             };
             let r = go("flat", &flat(), &|_| 0.0, &|_| false);
@@ -1403,6 +1722,57 @@ mod tests {
         }
     }
 
+    /// The big two over the city's own heights (`GAIT_MAP`), from several places round the bay towards an island in it.
+    #[test]
+    #[ignore]
+    fn big_ones_in_the_city() {
+        let map = std::sync::Arc::new(Heights::read(&std::env::var("GAIT_MAP").expect("GAIT_MAP: the heights to walk on")));
+        for (who, tag) in [(Who::sovereign(), "sov"), (Who::harbinger(), "har")] {
+            // (The foothold costs were tuned on the first six)
+            let starts = [[-981.0, 481.0], [-387.0, -336.0], [-900.0, 300.0], [-700.0, 900.0], [-500.0, 100.0], [100.0, 1150.0],
+                [-1200.0, 700.0], [-800.0, -400.0], [-600.0, 600.0], [-1100.0, 0.0], [-450.0, 1200.0], [-300.0, 300.0]];
+            for (part, starts) in starts.chunks(6).enumerate() {
+                let mut sum = [0u32; 3];
+                let mut landed = [[0u32; 2]; 2];
+                for &from in starts {
+                    let town = Town { tall: 112.5, map: Some((map.clone(), from)), ..flat() };
+                    let mut g = Gait::new(&who.bank, who.habit, who.legs, who.s);
+                    g.rest_on(&who.bank, &|slot, down| who.skin.soles(slot, down));
+                    let stand = who.bank.sample_idle(0.0, who.s);
+                    let tips = who.bank.foot_tips_local(&stand, who.s);
+                    let mut start = [0.0; 2];
+                    for turned in 0..4 {
+                        let yaw = turned as f32 * 1.571;
+                        let t0 = std::time::Instant::now();
+                        let to = g.land_at([0.0; 2], yaw, &tips, &mut |x, y| town.at(x, y), &mut |x, y| town.at(x, y));
+                        assert!(t0.elapsed().as_millis() < 100);
+                        if turned == 0 && std::env::var("NOLAND").is_err() {
+                            start = to;
+                        }
+                        for (n, at) in [(0, [0.0; 2]), (1, to)] {
+                            for &k in who.legs {
+                                let low = who.skin.corners(&stand, who.bank.foot_slot(k)).into_iter().min_by(|a, b| a[2].total_cmp(&b[2])).unwrap();
+                                let [foot, low] = [tips[k], low].map(|p| { let p = turn(yaw, [p[0], p[1]]); town.at(at[0] + p[0], at[1] + p[1]) });
+                                landed[n][0] += 1;
+                                landed[n][1] += (foot.tall || low.tall || (foot.z - low.z).abs() > 4.0) as u32;
+                            }
+                        }
+                    }
+                    // It walks from where it would land
+                    let from = [from[0] + start[0], from[1] + start[1]];
+                    let town = Town { tall: 112.5, map: Some((map.clone(), from)), ..flat() };
+                    let to = [120.0 - from[0], 480.0 - from[1]];
+                    let r = walk_as(&who, &format!("{tag}_city {from:?}"), &town, 60.0, 2.4 / 1.7, |_, at| { let d = [to[0] - at[0], to[1] - at[1]]; if d[0].hypot(d[1]) > 250.0 { (-d[0]).atan2(d[1]) } else { (-to[0]).atan2(to[1]) } }, |_| false);
+                    for (s, n) in sum.iter_mut().zip([r.true_dig.0 + r.in_tower, r.true_dig.1, r.in_tower]) {
+                        *s += n;
+                    }
+                }
+                println!("SUM {tag}: {} samples, {} over 4 m out, {} in a tower", sum[0], sum[1], sum[2]);
+                println!("LANDINGS {tag} part {part}: feet over 4 m out or in a tower {}/{} at the spot asked for, {}/{} where it lands", landed[0][1], landed[0][0], landed[1][1], landed[1][0]);
+            }
+        }
+    }
+
     /// Halts at every point of the walk, then lunges as for a charged shot: how much of the lunge its
     /// legs have room for, how long its feet take to come down, and what the lunge does to them.
     #[test]
@@ -1416,16 +1786,16 @@ mod tests {
             let mut g = Gait::new(&bank, &LIGHT, LEGS, S);
             let stand = bank.sample_idle(0.0, S);
             let feet = bank.foot_tips_local(&stand, S).map(|p| [p[0], p[1], 0.0]);
-            let mut at = g.begin(&feet, [0.0; 3], 0.0, [0.0; 2], &mut |_, _| Stand { z: 0.0, tall: false });
+            let mut at = g.begin(&feet, [0.0; 3], 0.0, [0.0; 2], &mut |_, _| Stand { z: 0.0, tall: false, deck: false });
             let stop = 20.0 + 12.5 * i as f32 / N as f32;
             let (mut t, mut blend, mut lunge_t, mut room, mut down) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
             let mut worst = (0.0f32, 0.0f32);
             while lunge_t < 2.2 {
                 let h = t > stop;
                 blend += ((if h { 0.0 } else { 1.0 }) - blend) * (DT * if h { 1.6 } else { 0.65 }).min(1.0);
-                let go = g.advance(DT, 0.4 * blend / bank.walk_duration_s(), h);
+                let go = g.advance(DT, 0.425 * blend / bank.walk_duration_s(), h);
                 at[1] += go.travel;
-                g.step(DT, at, 0.0, go.travel, 0.0, h, &mut |_, _| Stand { z: 0.0, tall: false });
+                g.step(DT, at, 0.0, go.travel, 0.0, h, &mut |_, _| Stand { z: 0.0, tall: false, deck: false });
                 let (origin, pr) = (g.origin(at, 0.0), g.pitch_roll());
                 let mut pose = anim::blend_pose(&bank.sample_idle(t, S), &bank.sample_walk(g.phase * bank.walk_duration_s(), S), blend);
                 if h && down == 0.0 && g.swinging() == 0 {
@@ -1459,7 +1829,7 @@ mod tests {
 
     #[test]
     fn leans_into_a_hill() {
-        let r = walk("hill", &Town { boxes: vec![], slope: [0.05, 0.22], bed: [0.0; 2], tall: 35.0 }, 60.0, 0.4, |_, _| 0.0, |_| false);
+        let r = walk("hill", &Town { boxes: vec![], slope: [0.05, 0.22], bed: [0.0; 2], tall: 35.0, map: None }, 60.0, 0.425, |_, _| 0.0, |_| false);
         assert!(r.claw_slid < 0.15 && r.miss < 0.05 && r.claw_off < 1.0, "{r:?}");
         assert!(r.tilt > 0.1 && r.far > 250.0, "{r:?}");
     }
@@ -1478,7 +1848,7 @@ mod tests {
             ("bed16_weave", [0.0, 0.0], [20.0, 16.0], 0.0, 1.2, false),
             ("bed8_stop", [0.0, 0.0], [10.0, 8.0], 0.0, 1.2, true),
         ] {
-            let r = walk(name, &Town { boxes: vec![], slope, bed, tall: 35.0 }, 120.0, 0.4, |t, _| t * turning + weave * (t * 0.12).sin(), |t| stops && (t % 20.0) > 12.0);
+            let r = walk(name, &Town { boxes: vec![], slope, bed, tall: 35.0, map: None }, 120.0, 0.425, |t, _| t * turning + weave * (t * 0.12).sin(), |t| stops && (t % 20.0) > 12.0);
             assert!(r.claw_miss < 0.1 && r.miss < 0.05 && r.claw_off < 0.6, "{name}: {r:?}");
         }
     }
@@ -1490,8 +1860,8 @@ mod tests {
         for (high, slant) in [(18.0, 0.6), (33.0, 0.0), (33.0, 0.6)] {
             for i in [0, 1, 2, 3, 5, 8] {
                 let y = 100.0 + 5.0 * i as f32;
-                let town = Town { boxes: vec![[-2000.0, 2000.0, y, y + 170.0, high]], slope: [0.0; 2], bed: [0.0; 2], tall: 35.0 };
-                let r = walk(&format!("quay{high}/{slant}/{i}"), &town, 75.0, 0.4, |_, _| slant, |_| false);
+                let town = Town { boxes: vec![[-2000.0, 2000.0, y, y + 170.0, high]], slope: [0.0; 2], bed: [0.0; 2], tall: 35.0, map: None };
+                let r = walk(&format!("quay{high}/{slant}/{i}"), &town, 75.0, 0.425, |_, _| slant, |_| false);
                 assert!(r.claw_miss < 0.1 && r.miss < 0.05 && r.climbs >= 4, "{high} {slant} {i}: {r:?}");
             }
         }
@@ -1499,7 +1869,7 @@ mod tests {
 
     #[test]
     fn steps_over_and_onto_buildings() {
-        let r = walk("town", &blocks(), 90.0, 0.4, |t, _| 0.35 * (t * 0.07).sin(), |_| false);
+        let r = walk("town", &blocks(), 90.0, 0.425, |t, _| 0.35 * (t * 0.07).sin(), |_| false);
         assert!(r.claw_slid < 0.15 && r.miss < 0.05 && r.in_wall == 0, "{r:?}");
         assert!(r.picked > 3 && r.far > 300.0, "{r:?}");
     }
@@ -1510,7 +1880,7 @@ mod tests {
         for b in town.boxes.iter_mut().step_by(5) {
             b[4] = 90.0;
         }
-        let r = walk("towers", &town, 90.0, 0.4, |t, _| 0.5 * (t * 0.05).sin(), |_| false);
+        let r = walk("towers", &town, 90.0, 0.425, |t, _| 0.5 * (t * 0.05).sin(), |_| false);
         assert!(r.claw_slid < 0.1 && r.miss < 0.05 && r.in_wall == 0, "{r:?}");
     }
 }

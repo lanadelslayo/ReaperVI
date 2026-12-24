@@ -15,6 +15,16 @@ These changes are in the source but not in a release yet, so `Cargo.toml` and th
   - With several out, their horns take turns.
   - **They are on by default,** 20 to 45 minutes of free roam apart. The VISE menu can start or end one, change the settings, or turn them off. `ReaperVI.ini` has the same settings (`invasions`, `invasion_gap_min`, `invasion_gap_max`, `invasion_length`, `invasion_most`).
 - **Reapers can take off.** At the end of an invasion each rises with its legs hanging, folds them, and flies out of sight. A Reaper that is leaving isn't solid, so it doesn't fling what it touches.
+- **The Destroyer has its own sounds,** from its fights in Mass Effect 3.
+  - From Rannoch: the roar it rises with (as it lands), its horns and calls while it hunts, its footfalls and servos, and its laser cover opening as it charges.
+  - Its ordinary shot is Tuchanka's Destroyer laser. Its charged shot is Rannoch's laser, which Mass Effect 3 also gives Harbinger.
+  - It used to borrow Sovereign's sounds.
+- **Sovereign and Harbinger have their own sounds too,** from the capital ships of Mass Effect 3.
+  - From the Earth prologue: the touchdown, footfalls, servos, nine voices for Sovereign, and Sovereign's laser.
+  - From Thessia and London: ten more footfalls, Harbinger's servos, the ground tearing where a beam hits, and a Reaper taking off.
+  - Their sounds now carry in proportion to their size. The distances were still those of a 320 m Reaper, so the servos of a 2,000 m one could not be heard from the ground.
+  - Sovereign's old beam clip was almost silent for its first 4 seconds, and the beam burns for 4.8.
+- To hear all the new sounds, run `setup_reaper.py` again: it extracts 70 more clips.
 - **The Destroyer has two kinds of shot.**
   - Its ordinary shot is now fired on the move. It used to stop for every shot.
   - After every two or three of those it takes a charged shot. It stops, plants its feet and charges for 6 s. Its body draws back, then lunges forward as it fires, as in Mass Effect 3. The beam is 2.2 times as thick and lasts 5 s, with bigger blasts and a wider sweep.
@@ -40,6 +50,7 @@ These changes are in the source but not in a release yet, so `Cargo.toml` and th
 - `ReaperVI.ini`: `attach_parts` (on) and `perf_log` (off, for testing). See the README.
 
 ### Fixed
+- **A crash after many shots.** The beams started small script fires that the game never let go of, until a list of its own was full. The v0.8.0 release has this fault too. The beams' blasts no longer start those fires, and the log warns if one of these lists fills up.
 - **A freeze of about 0.3 s the first time a Reaper was called.** The models are now registered a few at a time.
 - **Slow frames while a Reaper was being built:** about 2 ms a frame, was about 15 ms.
 - **Feet standing in the air** over open water, at the water's edge and beside tall buildings. Away from the player the game has no solid ground to test, and the mod took a building's roof for the street. It now tells the two apart, and feet go down to the seabed.
@@ -56,6 +67,13 @@ These changes are in the source but not in a release yet, so `Cargo.toml` and th
 - **The Destroyer's longest shots.** Its beam ran out at 280 m, but it can fire at things up to 360 m away. (Found in the code; no shot that long has been seen in game.)
 
 ### Changed
+- **Collision fits the hull much more closely.** Each part has up to 72 boxes instead of 16, placed where they cut away the most empty air. The worst overhang on the Destroyer's shell went from 15 m to 6.4 m. The parts have to be built again (`setup_reaper.py`).
+- **The Destroyer lands on its feet.** It used to level out and skim for about 3 seconds before they touched. It now sinks onto its hind feet at full stretch, and they meet the ground at touchdown. The whole way in is faster too.
+- **The Destroyer looks for a clear way in.** It tries several landing spots, headings and steeper approaches, and takes the one with the fewest buildings in its way. It used to fly through them.
+- **Legs keep clear of each other as they walk.** Hind feet no longer reach past the front ones, for all three Reapers.
+- **Feet stand on bridges.** A narrow bridge over water was taken for nothing, so a foot went through it. Feet now avoid bridges where they can and stand on the deck where they can't, and the big two shift their landing to miss them.
+- **Sovereign's and Harbinger's claws rest on what they stand on.** As the leg leaned, the claw's point sank up to 13 m, through bridges and roofs. It now stays within about 1 m, and the foot stands on what is under most of the claw. They also land and step where the ground is level under the whole claw when they can, so a leg seldom goes through a raised road.
+- **Reapers no longer come together piece by piece in the sky.** Their parts now wait far under the ground until all of them are there.
 - Beams land in a soft red glow, sized to the beam, instead of a white ball. On the sea it sits on the water, not on the seabed.
 - Pieces on the same bone are attached to each other, so far fewer are moved each frame.
 - The checks for ground, walls and towers are shared between the Reapers that are out.
@@ -71,6 +89,7 @@ These changes are in the source but not in a release yet, so `Cargo.toml` and th
 - With all three walking and firing, the plugin takes about 3 ms a frame (RTX 3080 test PC). It was 4 to 5 ms in v0.8.0, with far fewer moving parts.
 
 ### Known issues
+- The newest part of Sovereign's and Harbinger's landing and steps, looking for ground that is level under the whole claw, has been tested over a copy of the city's heights but not in game yet.
 - One crash seen on v0.8.0 with three Reapers out is not explained. It came from a different full list and hasn't come back.
 - Now and then the game holds the plugin up for 2 to 7 ms in a single frame.
 - Far from you, a foot at the very edge of a roof can stand on the street inside the building, because the game only gives rough heights there.

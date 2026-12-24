@@ -223,8 +223,7 @@ impl ReaperRig {
                     self.slots[i].timer += dt;
                     if natives::has_model_loaded(host, spec.model_hash) || self.slots[i].timer > 1.5 {
                         if !queued_this_tick {
-                            // Parts wait here until the hull is ready; solid ones must not wait on the player
-                            let stage = [anchor[0], anchor[1], anchor[2] + (150.0 * self.scale).max(450.0)];
+                            let stage = [anchor[0], anchor[1], self.parked_z()];
                             if let Some(tid) = object_spawn::submit_create_object(host, spec.model_hash, stage, false) {
                                 self.slots[i].task_idx = Some(tid);
                                 self.slots[i].state = SlotState::SpawnQueued;
@@ -309,6 +308,13 @@ impl ReaperRig {
         self.logged_missing_models = false;
         self.logged_models_ready = false;
         self.revealed = false;
+    }
+
+    /// Until all of its parts are there they wait this deep, out of sight: the game goes on drawing some that
+    /// were told to hide (a leg and a joint of the Destroyer's hung in the sky as it came together, user
+    /// 2026-12-24).
+    fn parked_z(&self) -> f32 {
+        -self.model.height_m - 200.0
     }
 
     /// Shows every body part at once, and any that spawn later as they come.
@@ -477,6 +483,7 @@ impl ReaperRig {
         let world_q = anim::quat_from_zxy(world_pitch_roll[0], world_pitch_roll[1], world_yaw);
 
         let reach = &self.reach;
+        let parked = (!self.revealed).then(|| self.parked_z());
         // Puts a part where its bone is; false if it was left where it is
         let place = |slot: &mut PartSlot, i: usize, local_pos: [f32; 3], local_quat: [f32; 4]| -> bool {
             if slot.state != SlotState::Ready {
@@ -487,7 +494,7 @@ impl ReaperRig {
             let p_world = [
                 ground_origin[0] + p_rot[0],
                 ground_origin[1] + p_rot[1],
-                ground_origin[2] + p_rot[2],
+                parked.unwrap_or(ground_origin[2] + p_rot[2]),
             ];
             let q_world = anim::quat_mul(world_q, local_quat);
             let now = (p_world, q_world);
@@ -534,7 +541,8 @@ impl ReaperRig {
         for k in 0..self.model.guns.len() {
             let (slot_i, pos) = (self.idx_core(k), muzzles[k]);
             let spin_dir = if k % 2 == 0 { 1.0f32 } else { -1.0 };
-            if self.slots[slot_i].state != SlotState::Ready {
+            // (Until the body shows they stay down where they came in)
+            if self.slots[slot_i].state != SlotState::Ready || !self.revealed {
                 continue;
             }
             let h = self.slots[slot_i].handle;
