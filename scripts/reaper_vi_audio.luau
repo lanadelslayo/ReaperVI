@@ -14,6 +14,10 @@ local CLIPS: { [string]: string } = {
     -- The Destroyer's own (Rannoch): the roar it rises with, and its laser cover opening
     des_land = "reaper_vi_audio/des_land.wav",
     des_open = "reaper_vi_audio/des_open.wav",
+    -- ... and being fought: the blast that brings it down, it getting up again, and its end (London)
+    des_boom = "reaper_vi_audio/des_boom.wav",
+    des_rise = "reaper_vi_audio/des_rise.wav",
+    des_death = "reaper_vi_audio/des_death.wav",
     -- The capital ships' own: landing and firing on Earth, a Reaper taking off from London, and Sovereign
     -- flying away from Eden Prime (Mass Effect 1, not there if that game wasn't when this was set up)
     big_land = "reaper_vi_audio/big_land.wav",
@@ -36,6 +40,7 @@ local RANDOM_CLIPS: { [string]: { file: string, n: number, last: number } } = {
     des_step = { file = "des_step", n = 5, last = 0 },
     des_servo = { file = "des_servo", n = 5, last = 0 },
     des_laser = { file = "des_laser", n = 4, last = 0 },
+    des_hit = { file = "des_hit", n = 4, last = 0 },
     -- The capital ships' own: footfalls and servos, the ground tearing under a beam, and the voices of
     -- the Reapers on Earth
     big_step = { file = "big_step", n = 13, last = 0 },
@@ -46,7 +51,7 @@ local RANDOM_CLIPS: { [string]: { file: string, n: number, last: number } } = {
 
 -- Calls that are logged each time they play; of any other clip, the first 8 each session
 local LOGGED: { [string]: boolean } =
-    { horn = true, horn_land = true, har_vox = true, sov_vox = true, des_horn = true, des_call = true, des_land = true, big_land = true, big_leave = true, big_flyaway = true }
+    { horn = true, horn_land = true, har_vox = true, sov_vox = true, des_horn = true, des_call = true, des_land = true, big_land = true, big_leave = true, big_flyaway = true, des_hit = true, des_boom = true, des_rise = true, des_death = true }
 local other_logs = {}
 
 local function pick_clip(name: string): string?

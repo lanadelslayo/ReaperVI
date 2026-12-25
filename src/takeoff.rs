@@ -13,8 +13,13 @@ type V3 = [f32; 3];
 
 const ASSET: &str = "ent_core_amb";
 /// A bank of dust that spreads along the ground, and how big it is made (by its scale).
-const DUST: &str = "ent_amb_fire_landfill_LOD";
+pub const DUST: &str = "ent_amb_fire_landfill_LOD";
 const DUST_SIZE: f32 = 4.8;
+/// An oil well's fire under a column of black smoke, for a wreck (`reaper/hurt.rs`).
+pub const FIRE: &str = "ent_amb_fire_refinery_stack";
+/// The game's explosions, of which these two look best blown up.
+const BLASTS: &str = "exp_core";
+const BLAST: [&str; 2] = ["exp_air_veh_plane", "exp_grd_petrol_pump"];
 /// A dense, fast plume, for the vents.
 const VENT: &str = "ent_amb_smoke_factory_stack_thick_lrg";
 const VENT_SIZE: f32 = 2.4;
@@ -51,6 +56,27 @@ const fn joaat(name: &str) -> u32 {
     h = h.wrapping_add(h << 3);
     h ^= h >> 11;
     h.wrapping_add(h << 15)
+}
+
+/// Starts one of the effects here, `size` times as big as the game has it, if they are loaded. Its number, or 0.
+pub fn start(host: HostPtr, effect: &str, at: V3, size: f32) -> i32 {
+    if !natives::ptfx_loaded(host, joaat(ASSET)) {
+        Show::get_ready(host);
+        return 0;
+    }
+    natives::start_ptfx(host, joaat(ASSET), joaat(effect), at, size)
+}
+
+/// Has the explosions loaded.
+pub fn blasts_ready(host: HostPtr) {
+    natives::request_ptfx(host, joaat(BLASTS));
+}
+
+/// The sight of an explosion `size` times as big as the game has it; the `i`th of a row.
+pub fn blast(host: HostPtr, i: usize, at: V3, size: f32) {
+    if natives::ptfx_loaded(host, joaat(BLASTS)) {
+        natives::trigger_ptfx(host, joaat(BLASTS), joaat(BLAST[i % BLAST.len()]), at, size);
+    }
 }
 
 impl Show {

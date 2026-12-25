@@ -4,6 +4,7 @@ mod anim;
 mod buildings;
 mod config;
 mod crush;
+mod fight;
 mod gait;
 mod glide;
 mod invasion;

@@ -24,6 +24,8 @@ use crate::rig::{Aim, ReaperRig};
 use crate::traffic::{self, Traffic, Walker, Way};
 use crate::vise_abi::{self, HostPtr};
 
+mod hurt;
+
 pub const MAX_LIGHTNING_ARCS: usize = 8;
 pub const LIGHTNING_VERTS: usize = 7;
 
@@ -35,6 +37,10 @@ pub enum Phase {
     OrbitDescend,
     LandedBrace,
     Patrol,
+    /// Hit hard: it plays one of ME3's hurt clips, then walks on (`reaper/hurt.rs`).
+    Reeling,
+    /// Destroyed: it falls, lies there smoking for a while, and fades away.
+    Wreck,
     /// It has had enough: up and away, folding as it goes.
     TakeOff,
 }
@@ -48,6 +54,8 @@ impl Phase {
             Phase::OrbitDescend => "Orbital Descent",
             Phase::LandedBrace => "Landfall",
             Phase::Patrol => "Colossal Patrol",
+            Phase::Reeling => "Staggering",
+            Phase::Wreck => "Destroyed",
             Phase::TakeOff => "Leaving",
         }
     }
@@ -231,6 +239,8 @@ pub struct HudSnapshot {
     pub beam_label: &'static str,
     /// What Sovereign is hunting ("" when it is ringing the player with no target).
     pub hunt_label: &'static str,
+    /// What is left of its health (1: unhurt).
+    pub health: f32,
     pub fx: VisualFxData,
 }
 
@@ -247,6 +257,7 @@ impl Default for HudSnapshot {
             beam_progress: 0.0,
             beam_label: "",
             hunt_label: "",
+            health: 1.0,
             fx: VisualFxData::default(),
         }
     }
@@ -338,6 +349,8 @@ struct Controller {
     /// The dust, lightning and vapour it takes off in.
     show: crate::takeoff::Show,
     away: Away,
+    /// What it has taken (`reaper/hurt.rs`).
+    hurt: hurt::Hurt,
     /// The pose it was last shown in.
     shown_pose: Pose,
 
@@ -533,6 +546,7 @@ fn new_controller(host: HostPtr, class: &'static ReaperClass, index: usize) -> C
         leave_t: 0.0,
         show: Default::default(),
         away: Away { start: [0.0; 3], level: anim::REST, pins: [None; 5], t: 0.0, from: [0.0; 3], pose: anim::REST, tilt: [0.0; 2], pivot: [0.0; 3], v: 0.0, up: 0.0, ahead: 0.0, shows: 1.0 },
+        hurt: hurt::Hurt::new(class.health),
         shown_pose: anim::REST,
         entry_lightning_cd: 0.0,
         entry_bolt_seed: 1,
@@ -998,6 +1012,7 @@ impl Controller {
     fn leave(&mut self, now: bool) {
         match self.phase {
             Phase::Inactive | Phase::TakeOff => {}
+            Phase::Wreck => self.clear_wreck(),
             // (Not to be seen yet)
             Phase::Spawning | Phase::StaticPreview => self.despawn_now(),
             _ if now => self.take_off(),
@@ -1016,6 +1031,7 @@ impl Controller {
     }
 
     fn take_off(&mut self) {
+        self.hurt.reel = None;
         let pivot = (self.class.anims)().sample_idle(0.0, self.s)[0].pos;
         // As it stands, with its lean worked into the pose: the clip starts upright
         let lean = anim::quat_from_zxy(self.world_pitch_roll[0], self.world_pitch_roll[1], 0.0);
@@ -1172,6 +1188,7 @@ impl Controller {
     fn remove(&mut self, flown_off: bool) {
         self.rig.despawn(self.host);
         self.show.end(self.host);
+        self.hurt.end(self.host);
         crate::shape::remove(self.shape_id);
         self.crusher = Default::default();
         if self.blip != 0 {
@@ -1370,6 +1387,7 @@ impl Controller {
         self.touchdown_flash_t = 0.0;
         self.phase = Phase::Spawning;
         self.phase_t = 0.0;
+        self.hurt = hurt::Hurt::new(self.full_health(cfg));
         // Staggered first shots; afterwards each projector keeps its own randomised interval
         self.guns = Projector::all_of(self.class);
         for (i, g) in self.guns.iter_mut().enumerate() {
@@ -1663,6 +1681,7 @@ impl Controller {
         let peak = clip * 40.0 / 65.0;
         let charging = self.guns.iter().find(|g| g.state == GunState::Charging).map(|g| g.t / g.charge_s);
         let firing = self.guns.iter().any(|g| g.state == GunState::Firing);
+        let hangs_open = self.hurt.lying();
         let heavy = self.lunge_t > 0.0 || self.guns.iter().any(Projector::heavy);
         if heavy {
             // The head goes with the body's lunge
@@ -1679,7 +1698,7 @@ impl Controller {
         }
         let want = if heavy || firing || charging.is_some() || self.fire_anim_t > 0.0 { 1.0 } else { 0.0 };
         self.fire_anim_w = lerp(self.fire_anim_w, want, (dt * 4.0).min(1.0));
-        self.plates_open = if firing || charging.is_some() {
+        self.plates_open = if firing || charging.is_some() || hangs_open {
             (self.plates_open + dt / PLATES_OPEN_S).min(1.0)
         } else {
             (self.plates_open - dt / PLATES_CLOSE_S).max(0.0)
@@ -2655,7 +2674,7 @@ impl Controller {
         // 1. Destroyer-style crimson/white-pink beam + projector bloom per projector (LOS-tested!)
         for idx in 0..self.guns.len() {
             let g = &self.guns[idx];
-            let glow = g.glow();
+            let glow = g.glow().max(self.open_core_glow());
             let firing = g.state == GunState::Firing;
             let prelock = g.prelock();
             let mut s = BeamStream2D::default();
@@ -2742,7 +2761,8 @@ impl Controller {
                 Command::SpawnPatrol => self.start_spawn(ped_pos, ped_hdg, &cfg, false, None),
                 Command::SpawnStatic => self.start_spawn(ped_pos, ped_hdg, &cfg, true, None),
                 // Sent away it takes off; asked again, or not on its feet yet, it is just gone
-                Command::Despawn if self.leave_soon || !matches!(self.phase, Phase::Patrol | Phase::LandedBrace) => self.despawn_now(),
+                Command::Despawn if self.phase == Phase::Wreck && !self.wreck_fades() => self.clear_wreck(),
+                Command::Despawn if self.leave_soon || !matches!(self.phase, Phase::Patrol | Phase::LandedBrace | Phase::Reeling) => self.despawn_now(),
                 Command::Despawn => {
                     log::info(&format!("reaper: {} is sent away", self.tag));
                     self.leave(false);
@@ -2838,6 +2858,16 @@ impl Controller {
                     return;
                 }
             },
+            Phase::Reeling | Phase::Wreck => {
+                let there = self.hurt_effects(dt, &cfg);
+                match self.reel(dt, &cfg) {
+                    Some(p) if there => pose = p,
+                    _ => {
+                        self.despawn_now();
+                        return;
+                    }
+                }
+            }
             Phase::StaticPreview => {
                 self.world_pos[2] = target_ground_z;
                 self.world_pitch_roll = [0.0, 0.0];
@@ -3104,7 +3134,8 @@ impl Controller {
         let foot_gap = FOOT_PROBE_S / legs.len() as f32;
         self.ground_probe_t = (self.ground_probe_t + dt).min(FOOT_PROBE_S);
         let mut round_done = false;
-        let away = self.phase == Phase::TakeOff;
+        // (A wreck has settled by then)
+        let away = self.phase == Phase::TakeOff || self.phase == Phase::Wreck && self.phase_t > 12.0;
         while !walking && !away && self.ground_probe_t >= foot_gap && !round_done {
             let _span = perf::span("feet");
             self.ground_probe_t -= foot_gap;
@@ -3128,6 +3159,8 @@ impl Controller {
                     // A planted foot stands where it is pinned, so look there
                     let at = self.foot_pin_xy[k];
                     buildings::foothold_z(self.host, at[0], at[1], self.foot_ground_z[k], self.class.sole())
+                } else if matches!(self.phase, Phase::Reeling | Phase::Wreck) {
+                    buildings::foothold_z(self.host, fw[0], fw[1], self.foot_ground_z[k], self.class.sole())
                 } else {
                     // A swinging foot also looks a stride ahead, so it rises before the wall
                     let (fx, fy) = (-self.world_yaw.sin(), self.world_yaw.cos());
@@ -3248,7 +3281,7 @@ impl Controller {
             self.foot_pin_weight = [0.0; 5];
         }
         self.shown_pose = pose;
-        if self.phase == Phase::LandedBrace {
+        if matches!(self.phase, Phase::LandedBrace | Phase::Reeling | Phase::Patrol) && self.gait.is_none() {
             // The planned walk sets off from here
             let tips = bank.foot_tips_local(&pose, self.s);
             self.shown_feet = tips.map(|p| ReaperRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, p));
@@ -3311,6 +3344,12 @@ impl Controller {
             let _span = perf::span("legs");
             self.smash_buildings(dt, ped_pos, &cfg);
         }
+        if self.hurt.lying() {
+            self.open_core_light(muzzles[0]);
+        }
+        let span = perf::span("hits");
+        self.take_hits(dt, &muzzles, ped, ped_pos, &cfg);
+        drop(span);
         let span = perf::span("guns");
         self.update_guns(dt, muzzles, ped, ped_pos, can_fire, &cfg);
         drop(span);
@@ -3331,7 +3370,7 @@ impl Controller {
         let span = perf::span("glows");
         let mut fx = self.build_visual_fx(muzzles, &pose, dt);
         drop(span);
-        if away {
+        if self.phase == Phase::TakeOff {
             fx.eyes.iter_mut().for_each(|e| e.glow *= self.away.shows);
         }
         fx.rods_3d = cfg.beam_3d;
@@ -3353,7 +3392,9 @@ impl Controller {
                 _ => {}
             }
         }
-        let hunt_label = if self.leave_soon {
+        let hunt_label = if !self.hurt.label().is_empty() {
+            self.hurt.label()
+        } else if self.leave_soon {
             "Leaving"
         } else if !self.hunt_active || self.phase != Phase::Patrol {
             ""
@@ -3381,6 +3422,7 @@ impl Controller {
             beam_progress,
             beam_label,
             hunt_label,
+            health: self.hurt.health.share(),
             fx,
         };
     }
@@ -3598,7 +3640,7 @@ fn direct(all: &mut Vec<Controller>, dt: f32) {
     let on = |b: Option<bool>| b == Some(true);
     let out: Vec<Out> = all
         .iter()
-        .filter(|c| c.invader && c.phase != Phase::Inactive)
+        .filter(|c| c.invader && !matches!(c.phase, Phase::Inactive | Phase::Wreck))
         .map(|c| Out {
             id: c.index,
             class: CLASSES.iter().position(|k| std::ptr::eq(k, c.class)).unwrap_or(0),
@@ -3615,6 +3657,17 @@ fn direct(all: &mut Vec<Controller>, dt: f32) {
         out: &out,
         harbinger_out: all.iter().any(|c| c.phase != Phase::Inactive && std::ptr::eq(c.class, &CLASSES[crate::model::HARBINGER])),
     };
+    // Wrecks aren't part of it any more, but they don't lie about in a mission either
+    for i in 0..all.len() {
+        if all[i].phase == Phase::Wreck && (seen.mission || seen.dark) {
+            if seen.dark {
+                all[i].others = others_of(all, i);
+                all[i].despawn_now();
+            } else {
+                all[i].clear_wreck();
+            }
+        }
+    }
     let there = all.iter().filter(|c| c.phase != Phase::Inactive).count();
     let to_come: usize = all.iter().filter(|c| c.phase != Phase::Inactive).map(|c| c.rig.parts_to_come()).sum();
     let (cost, frame) = (d.cost_ms, d.frame_ms);

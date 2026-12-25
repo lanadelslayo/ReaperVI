@@ -107,6 +107,12 @@ pub struct Sounds {
     /// The same for its charged shot (unused by a class without one).
     pub charged_charge: &'static [&'static str],
     pub charged_fire: &'static [&'static str],
+    /// As it is hurt badly, and as it dies (only one with ME3's clips for that does).
+    pub hurt: &'static str,
+    pub death: &'static str,
+    /// The blast that brings it down or finishes it, and it getting up again.
+    pub boom: &'static str,
+    pub rise: &'static str,
 }
 
 /// The big two share ME3's capital-ship sounds: London's horn as they come in and the Earth prologue's
@@ -130,6 +136,10 @@ const BIG_SOUNDS: Sounds = Sounds {
     rip: Some("big_rip"),
     charged_charge: &["beam_charge"],
     charged_fire: &["sov_fire", "sov_laser_a", "sov_laser_b"],
+    hurt: "sov_vox",
+    death: "sov_vox",
+    boom: "big_land",
+    rise: "big_servo",
 };
 
 /// How one class behaves. Distances named `_320` are for a 320 m Reaper and are multiplied by
@@ -137,6 +147,8 @@ const BIG_SOUNDS: Sounds = Sounds {
 pub struct ReaperClass {
     /// Name in the HUD and menu.
     pub label: &'static str,
+    /// Its name in a sentence.
+    pub name: &'static str,
     /// Short tag for log lines.
     pub tag: &'static str,
     pub model: &'static ReaperModel,
@@ -197,6 +209,10 @@ pub struct ReaperClass {
     /// Radius of its beam rods (m at 320 m), as the builder makes them; the overlay's glow and aura
     /// are sized from it.
     pub beam_r_320: f32,
+    /// What it takes to destroy it, or to drive off one of the big two (a rocket into the open core is 100).
+    pub health: f32,
+    /// How far round a muzzle its weak point reaches (m at 320 m).
+    pub weak_r_320: f32,
     pub sounds: Sounds,
 }
 
@@ -220,6 +236,7 @@ pub const CLASS_COUNT: usize = 3;
 pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
     ReaperClass {
         label: "SOVEREIGN",
+        name: "Sovereign",
         tag: "sovereign",
         model: &parts_gen::MODEL,
         anims: anim::sovereign,
@@ -257,12 +274,15 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         glide_landing: false,
         muzzle_flare: false,
         beam_r_320: 0.7,
+        health: 1800.0,
+        weak_r_320: 8.0,
         sounds: BIG_SOUNDS,
     },
     // No front leg: its three muzzles sit on the front plate, ahead of its legs, so it can face
     // its target and shoot closer to its feet.
     ReaperClass {
         label: "HARBINGER",
+        name: "Harbinger",
         tag: "harbinger",
         model: &parts_har::MODEL,
         anims: anim::sovereign,
@@ -292,6 +312,8 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         glide_landing: false,
         muzzle_flare: true,
         beam_r_320: 0.7,
+        health: 2400.0,
+        weak_r_320: 8.0,
         // Its own calls, and the laser of ME3's finale (a start and two layers of beam)
         sounds: Sounds {
             hunt: &["horn", "har_vox"],
@@ -306,6 +328,7 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
     // 18 m/s), turns 4x as fast and charges in half the time.
     ReaperClass {
         label: "DESTROYER",
+        name: "The Destroyer",
         tag: "destroyer",
         model: &parts_des::MODEL,
         anims: anim::destroyer,
@@ -350,6 +373,8 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         glide_landing: true,
         muzzle_flare: false,
         beam_r_320: 1.12,
+        health: 900.0,
+        weak_r_320: 18.0,
         // Its own sounds from ME3's Rannoch fight (2026-12-24): the roar it rises with for the landing,
         // Rannoch's horns and calls, footfalls and servos, and the laser cover opening as it charges.
         // The shot on the move is Tuchanka's Destroyer laser; the charged one is Rannoch's stationary
@@ -371,6 +396,11 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
             rip: None,
             charged_charge: &["des_open", "beam_charge"],
             charged_fire: &["har_laser_attack", "har_laser_a", "har_laser_b"],
+            // Rannoch's, under the fleet's fire, and London's last Destroyer going up
+            hurt: "des_hit",
+            death: "des_death",
+            boom: "des_boom",
+            rise: "des_rise",
         },
     },
 ];

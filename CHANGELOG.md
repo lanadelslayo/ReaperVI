@@ -4,9 +4,14 @@ Every version of ReaperVI, newest first. v0.8.0, v0.9.0 and v0.9.1 were publishe
 
 ## Unreleased
 
-Run the setup again for this one: the textures, one animation bank and a sound are new.
+Run the setup again for this one: the textures, two animation banks and eight sounds are new.
 
 ### Added
+- **You can fight them** (`src/fight.rs`, `src/reaper/hurt.rs`). Rockets, grenades, sticky bombs and the like hurt them wherever they go off on the hull. The weak point is where the beam comes from, while it charges or fires: a rocket there counts five times as much, and bullets count too.
+  - **A Destroyer can be destroyed.** It flinches, staggers, goes down with its firing chamber hanging open, gets up again, and dies, all with Mass Effect 3's animations from the end of Rannoch. The wreck burns for 75 seconds and fades away.
+  - **Sovereign and Harbinger can be driven off.** A hit in an open port silences it for a while, and once they have had enough they sound the horn and leave.
+  - A bar in the banner shows what is left of it. `fight` and `reaper_toughness` in `ReaperVI.ini`, and both menus, set it.
+  - Seven new sounds go with it: Rannoch's Destroyer under the fleet's fire and getting up again, and London's last one going up.
 - **They crush what they step on** (`src/crush.rs`). Vehicles under a foot that comes down blow up, and people under it die. So do those a leg swings into. It goes by the real shape of the claws, so you can stand between them. `crush` in `ReaperVI.ini`, and both menus, turn it off.
 - **A real take-off for Sovereign and Harbinger.** They leave with Mass Effect 3's own animation from the invasion of Earth (`SOV_TakeOff`): a crouch, a spring off the feet, and the legs folding behind as it climbs away. It was made up before.
 - **Mass Effect 1's effects go with it** (`src/takeoff.rs`), from Sovereign leaving Eden Prime: dust boiling up round the feet, lightning striking the hull and vapour from its flanks. If Mass Effect 1 Legendary Edition is installed beside ME3, the setup takes that scene's roar as well.

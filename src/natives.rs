@@ -58,6 +58,7 @@ pub mod hash {
     pub const HAS_NAMED_PTFX_ASSET_LOADED: u64 = 0x6EC7_0A29_9A44_8D0D;
     pub const USE_PARTICLE_FX_ASSET: u64 = 0x3DCB_22ED_5EF2_4F80;
     pub const START_PTFX_LOOPED_AT_COORD: u64 = 0x98DF_1D7A_C33C_D18C;
+    pub const TRIGGER_PTFX_AT_COORD: u64 = 0xAEF2_62DA_D70A_4BA1;
     pub const SET_PARTICLE_FX_LOOPED_OFFSETS: u64 = 0x36B0_17C4_2C5B_56A0;
     pub const SET_PARTICLE_FX_LOOPED_FAR_CLIP_DIST: u64 = 0x25F5_2855_64FB_2B8E;
     pub const STOP_PARTICLE_FX_LOOPED: u64 = 0xF774_ECC4_DD68_F0C5;
@@ -98,6 +99,8 @@ pub mod hash {
     pub const GET_SHAPE_TEST_RESULT: u64 = 0xAEF7_04E2_1217_5383;
 
     pub const ADD_EXPLOSION: u64 = 0x6256_DACF_8290_A709;
+    pub const IS_EXPLOSION_IN_AREA: u64 = 0xEC5D_A52C_7C6E_45BC;
+    pub const HAS_BULLET_IMPACTED_IN_AREA: u64 = 0x30BE_E7EB_3EAC_1A43;
     pub const DRAW_LIGHT_WITH_RANGE: u64 = 0xF206_D80B_2D26_1FB3;
 
     pub const SET_CURR_WEATHER_STATE: u64 = 0x5E21_92A2_05C1_C357;
@@ -166,6 +169,8 @@ pub fn name_of(h: u64) -> &'static str {
         hash::START_EXPENSIVE_SYNC_LOS_PROBE => "START_EXPENSIVE_SYNC_LOS_PROBE",
         hash::GET_SHAPE_TEST_RESULT => "GET_SHAPE_TEST_RESULT",
         hash::ADD_EXPLOSION => "ADD_EXPLOSION",
+        hash::IS_EXPLOSION_IN_AREA => "IS_EXPLOSION_IN_AREA",
+        hash::HAS_BULLET_IMPACTED_IN_AREA => "HAS_BULLET_IMPACTED_IN_AREA",
         hash::DRAW_LIGHT_WITH_RANGE => "DRAW_LIGHT_WITH_RANGE",
         hash::SET_CURR_WEATHER_STATE => "SET_CURR_WEATHER_STATE",
         hash::SET_WEATHER_TYPE_FROZEN => "SET_WEATHER_TYPE_FROZEN",
@@ -450,6 +455,10 @@ pub fn model_size(host: HostPtr, model: u64) -> Option<[f32; 3]> {
 }
 
 pub fn explode_vehicle(host: HostPtr, e: Entity) {
+    // (A helicopter or plane that goes up under a Reaper's foot isn't an attack on it)
+    if let Some(at) = get_entity_coords(host, e) {
+        crate::fight::ours_aircraft(at);
+    }
     let mut c = ViseNativeCtxV1::new();
     c.push_handle(e);
     c.push_bool(true);
@@ -1013,6 +1022,7 @@ fn probe_once(host: HostPtr, from: [f32; 3], to: [f32; 3], mask: i32, ignore: En
 
 pub fn add_explosion(host: HostPtr, pos: [f32; 3], exp_type: i32, scale: f32, cam_shake: f32) {
     if !finite3(pos, "add_explosion") { return; }
+    crate::fight::ours(pos, exp_type);
     let mut c = ViseNativeCtxV1::new();
     c.push_vec3(pos);
     c.push_i32(exp_type);
@@ -1021,6 +1031,27 @@ pub fn add_explosion(host: HostPtr, pos: [f32; 3], exp_type: i32, scale: f32, ca
     c.push_bool(false); // visible
     c.push_f32(cam_shake);
     let _ = host.call_native(hash::ADD_EXPLOSION, &mut c);
+}
+
+/// Whether an explosion of this kind (-1: any) is going on in the box.
+pub fn is_explosion_in_area(host: HostPtr, exp_type: i32, lo: [f32; 3], hi: [f32; 3]) -> bool {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_i32(exp_type);
+    c.push_vec3(lo);
+    c.push_vec3(hi);
+    host.call_native(hash::IS_EXPLOSION_IN_AREA, &mut c) && c.ret_bool()
+}
+
+/// Whether anybody's bullet has hit something this near the place in this frame.
+/// (The native for a box takes a pointer somewhere among its arguments: a guess at them crashed the game.)
+pub fn bullet_hit_near(host: HostPtr, at: [f32; 3], radius: f32) -> bool {
+    if !finite3(at, "bullet_hit_near") { return false; }
+    let mut c = ViseNativeCtxV1::new();
+    c.push_vec3(at);
+    c.push_f32(radius);
+    c.push_bool(false);
+    c.push_bool(false);
+    host.call_native(hash::HAS_BULLET_IMPACTED_IN_AREA, &mut c) && c.ret_bool()
 }
 
 pub fn draw_light(host: HostPtr, pos: [f32; 3], r: i32, g: i32, b: i32, range: f32, intensity: f32) {
@@ -1210,6 +1241,24 @@ pub fn start_ptfx(host: HostPtr, asset: u32, effect: u32, pos: [f32; 3], scale: 
         let _ = host.call_native(hash::SET_PARTICLE_FX_LOOPED_FAR_CLIP_DIST, &mut c);
     }
     id
+}
+
+/// Plays an effect that ends by itself, `scale` times as big as the game has it.
+pub fn trigger_ptfx(host: HostPtr, asset: u32, effect: u32, pos: [f32; 3], scale: f32) {
+    if !finite3(pos, "trigger_ptfx") { return; }
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u32(asset);
+    if !host.call_native(hash::USE_PARTICLE_FX_ASSET, &mut c) { return; }
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u32(effect);
+    c.push_vec3(pos);
+    c.push_vec3([0.0; 3]);
+    c.push_f32(scale);
+    for _ in 0..4 {
+        c.push_bool(false);
+    }
+    c.push_i32(0);
+    let _ = host.call_native(hash::TRIGGER_PTFX_AT_COORD, &mut c);
 }
 
 pub fn move_ptfx(host: HostPtr, id: i32, pos: [f32; 3]) {

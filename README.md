@@ -46,6 +46,12 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - Its range scales with the Reaper, as the other sounds' do, so you hear it across the map. Footstep stomps, servo whine and beam charge/sweep sounds play too, all positioned in 3D through VISE's XAudio2 audio (`scripts/reaper_vi_audio.luau`).
 - **Solid bodies.** Every body part, hull to feet, carries 16 to 72 collision boxes fitted to its mesh, so vehicles, aircraft and people can hit it. The Reapers themselves move by script: nothing can push them over.
 - **They crush what they step on** (`src/crush.rs`). A foot that comes down on vehicles or people, or a leg that swings into them, wrecks the vehicles and kills the people. It can be turned off (`crush`).
+- **You can fight them** (`src/fight.rs`, `src/reaper/hurt.rs`).
+  - Explosives hurt them wherever they go off on the hull, whoever fired them. The armour takes most of it. The weak point is where the beam comes from, and only while it charges or fires: there a rocket counts five times as much, and bullets count too.
+  - **A Destroyer can be destroyed,** with Mass Effect 3's own animations from the end of Rannoch. It flinches at a hit in the open core, staggers at two thirds of its health, and goes down at one third. It lies there for a few seconds with its firing chamber hanging open and glowing, then gets up again if you let it. At nothing left it rears up, blows up in stages and falls. What is under it is crushed. The wreck burns for 75 seconds, then fades away.
+  - **Sovereign and Harbinger can be driven off.** Mass Effect 3 never shows one of the big ones die on the ground, so these leave. A hit in an open port puts it out for 12 seconds, a heavy blow puts out all of them, and once it has had enough it sounds its horn and takes off.
+  - Hit one, and it comes after you. A bar in the banner shows what is left of it.
+  - `reaper_toughness` sets how much they can take, and `fight` turns it off.
 - **Taking off.**
   - Sovereign and Harbinger leave as Sovereign does in ME3's invasion of Earth (`SOV_TakeOff`): it crouches, springs off its feet, folds its legs behind it and climbs away.
   - What goes with it is from Sovereign leaving Eden Prime in Mass Effect 1 (`src/takeoff.rs`): dust boiling up round its feet, lightning striking its hull, vapour from its flanks, and that scene's roar if Mass Effect 1 Legendary Edition is installed beside ME3.
@@ -161,7 +167,7 @@ Other flags:
    - `target/release/reaper_vi.dll` goes to `plugins/ReaperVI.asi`.
    - The `.zdr`/`.ztyp` files go to `plugins/ReaperVI_assets/`, and so do `src/reaper_anims.bin`, `src/reaper_des_anims.bin` and the three `src/reaper_*_shape.bin` files (without those, beam glows near a leg can start late).
    - The `.dgtex` files go to `mods/textures/reaper_vi/`.
-   - `scripts/reaper_vi_audio.luau` goes to `scripts/`, and the 92 `.wav` clips (93 with Mass Effect 1's) to `scripts/reaper_vi_audio/`.
+   - `scripts/reaper_vi_audio.luau` goes to `scripts/`, and the 99 `.wav` clips (100 with Mass Effect 1's) to `scripts/reaper_vi_audio/`.
 
 ## Controls and configuration
 - **`F8`** calls Sovereign, **`F3`** Harbinger and **`F1`** the Destroyer. Press it again and it takes off; once more, and it is gone at once. (One that hasn't landed yet goes at once.) During an invasion each key sends away every Reaper of its class. Change them with `hotkey_vk`, `hotkey_harbinger_vk` and `hotkey_destroyer_vk` in `plugins/ReaperVI.ini`.
@@ -171,7 +177,7 @@ Other flags:
   |---|---|
   | Reapers | Sovereign, Harbinger and the Destroyer: call one, or send it away, make it fire or sound its horn. The Destroyer also has its charged shot. |
   | Invasions | Start or end one, turn the random ones on or off, the shortest and longest gap between two, how long they last, and the most Reapers at once |
-  | Settings | Whether they fire, the time between shots, the storm, smashing and avoiding buildings, crushing what they step on, solid bodies, the status banner and the volume |
+  | Settings | Whether they fire, the time between shots, the storm, smashing and avoiding buildings, crushing what they step on, whether they can be hurt and how tough they are, solid bodies, the status banner and the volume |
 
   What you ask for happens when you close the menu, because the game is paused until then. The settings are kept in `ReaperVI.ini` when you leave the page.
 - **VISE menu** (Insert): start or end an invasion, turn the random ones on or off, and set how often they come, how long they last and how many Reapers there are at most. For each Reaper: spawn (patrol or static), send away, fire a beam, sound the horn. The Destroyer also has a button for its charged shot.
@@ -190,6 +196,8 @@ Other flags:
 | `solid_body` | Solid body parts (read when it spawns) |
 | `buildings` | Steering round tall buildings, feet on lower roofs, building impacts |
 | `crush` | Vehicles and people under their feet are crushed (on) |
+| `fight` | They can be hurt: a Destroyer destroyed, the other two driven off (on) |
+| `reaper_toughness` | How much they can take (1; 0.5 is half as much, 2 twice). Counts from the next one that comes |
 | `storm_weather` | Storm and lightning as it arrives |
 | `storm_rain_fog_keep`, `storm_aerosol_max`, `storm_fog_density` | How much rain fog is kept (0.15), the most far haze (1.0) and the most fog (0.0006) while the storm is in |
 | `storm_clear_s` | How long the storm takes to clear once they have landed (120 s; 0 for at once) |
