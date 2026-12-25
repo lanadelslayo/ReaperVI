@@ -2598,3 +2598,19 @@ Pictures and two clips: `captures\news-20261225\` (not in the repository).
 - **Full setup check** (`python setup_reaper.py` from the release folder, into a made-up launcher holding only `vise_core.dll` and three of VISE's plugins, `st14` in the scratch folder): exit 0 in 9 min 31 s, with the game running beside it for part of that. It built 605 assets, 16 textures and 100 sounds, and every one matches what is installed, as do the generated files in `src`, `reaper_vi_audio.luau` and `ReaperVI.asi`. It made the data link itself; that test link was removed afterwards without touching what it pointed at.
 - **Not checked in game:** see "Not checked" in the section above. The release notes say so.
 
+**Published:** commit `bb436050b8373d3aace89c6ec7f529a94f94dd49` on `main`, tag `v0.11.0`, <https://github.com/lanadelslayo/ReaperVI/releases/tag/v0.11.0>. GitHub's digests match the local files.
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `ReaperVI-v0.11.0.zip` (also in `G:\Game Modding\`) | 919,323 B | `e55594b919bbee4dd62ccd5ada60c03e4c7b5ef83b7ad6e9902e30c0433d958f` |
+| `ReaperVI.asi` (also installed in LarpMoreBetter) | 878,080 B | `2c15014d5806960807fa10fce3ad99724e25923c14a06af7cc1bbc508989492d` |
+| `ReaperVI-Setup.exe` | 56,320 B | `42ddaf055d7c4685cd1096f024cc6ce42a69f589abae507e5769aa73c25ff2fc` |
+
+The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.11.0-installed.zip`, 783 files, 144,060,309 B, `b00534b8bedeb703bdb680065acfac3e835f0d6b8dcc0af0dee35e05c06d6dc5`.
+
+### Pending
+1. The user's own test: the news helicopters (one shot down by hand, and a mission starting while they are about), rockets past 650 m, the health bar from the start of a fight, and beams that end on another Reaper.
+2. Military helicopters in invasions: undecided, not to be built unasked.
+3. The orbital strike as a finisher, and the rest of the list in "Fighting back" above.
+4. `F3` opens LarpMoreBetter's achievements window too: ask whether Harbinger's default key should move.
+
