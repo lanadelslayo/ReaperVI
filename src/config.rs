@@ -1,13 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+use crate::{keys, log};
+
 #[derive(Clone, Debug)]
 pub struct Config {
-    pub hotkey_vk: i32,
-    /// Spawns or despawns Harbinger (`hotkey_vk` is Sovereign's).
-    pub hotkey_harbinger_vk: i32,
-    /// Spawns or despawns the Destroyer.
-    pub hotkey_destroyer_vk: i32,
+    /// The keys that call each of them and send it away: virtual-key codes, 0 for none. By name in the file (`keys.rs`).
+    pub hotkey_sovereign: i32,
+    pub hotkey_harbinger: i32,
+    pub hotkey_destroyer: i32,
     pub hover_clearance_m: f32,
     pub patrol_radius_m: f32,
     pub patrol_speed_mps: f32,
@@ -77,9 +78,9 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            hotkey_vk: 0x77, // F8
-            hotkey_harbinger_vk: 0x72, // F3 (VODKA uses F5-F11)
-            hotkey_destroyer_vk: 0x70, // F1
+            hotkey_sovereign: 0x77, // F8
+            hotkey_harbinger: 0x72, // F3 (VODKA uses F5-F11)
+            hotkey_destroyer: 0x70, // F1
             hover_clearance_m: 0.0,
             patrol_radius_m: 320.0,
             patrol_speed_mps: 2.4,
@@ -133,28 +134,79 @@ pub fn update<F: FnOnce(&mut Config)>(f: F) {
     f(&mut g);
 }
 
-/// A virtual-key code, decimal or `0x` hex.
-fn parse_vk(v: &str) -> Option<i32> {
-    match v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
-        Some(hex) => i32::from_str_radix(hex, 16).ok(),
-        None => v.parse().ok(),
+/// The settings for the keys, and what they were called up to v0.11.0, when they took a virtual-key code.
+const HOTKEYS: [(&str, &str); 3] = [
+    ("hotkey_sovereign", "hotkey_vk"),
+    ("hotkey_harbinger", "hotkey_harbinger_vk"),
+    ("hotkey_destroyer", "hotkey_destroyer_vk"),
+];
+const KEYS_NOTE: &str = "# Keys go by name: F8, K, 5, Num5, PageUp, Home... None for no key. The README has them all.";
+
+/// What a line of the file sets, and to what.
+fn setting(line: &str) -> Option<(&str, &str)> {
+    line.split('#').next()?.split_once('=').map(|(k, v)| (k.trim(), v.trim()))
+}
+
+/// The file with its keys by name: the old settings are renamed where they stand, and any that are missing are added,
+/// so that they can be found. The rest stays as it is.
+fn with_key_names(text: &str, default: &Config) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let at = |lines: &[String], key: &str| lines.iter().rposition(|l| setting(l).is_some_and(|(k, _)| k == key));
+    if HOTKEYS.iter().all(|(new, old)| at(&lines, new).is_some() && at(&lines, old).is_none()) {
+        return text.to_string();
     }
+    let defaults = [default.hotkey_sovereign, default.hotkey_harbinger, default.hotkey_destroyer];
+    // New ones go under the heading, if there is one, and then each under the one before it
+    let mut next = lines.iter().take_while(|l| l.starts_with('#')).count();
+    for ((new, old), default) in HOTKEYS.into_iter().zip(defaults) {
+        if at(&lines, new).is_none() {
+            let was = at(&lines, old);
+            // (The last of two counts, as it did when it was read)
+            // A number was a code, 0 for none. Nobody can have meant one of the first few, so those are the keys 1 to 9.
+            let number = |v: &str| v.parse().ok().map(|n: i32| n.max(0)).filter(|n| !(1..=9).contains(n));
+            let code = was.and_then(|i| setting(&lines[i])).and_then(|(_, v)| number(v).or_else(|| keys::code(v)));
+            let line = format!("{new} = {}", keys::name(code.unwrap_or(default)));
+            match was {
+                Some(i) => lines[i] = lines[i].split_once('#').map_or(line.clone(), |(_, note)| format!("{line} #{note}")),
+                None => lines.insert(next, line),
+            }
+        }
+        lines.retain(|l| setting(l).is_none_or(|(k, _)| k != old));
+        next = at(&lines, new).map_or(next, |i| i + 1);
+    }
+    if !lines.iter().any(|l| l == KEYS_NOTE) {
+        let first = HOTKEYS.iter().filter_map(|(new, _)| lines.iter().position(|l| setting(l).is_some_and(|(k, _)| k == *new))).min();
+        lines.insert(first.unwrap_or(0), KEYS_NOTE.to_string());
+    }
+    let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    lines.join(end) + end
+}
+
+/// The key `v` names, or the one there is now if there is no such key.
+fn hotkey(setting: &str, v: &str, now: i32) -> i32 {
+    keys::code(v).unwrap_or_else(|| {
+        log::warn(&format!("ReaperVI.ini: no key is called \"{v}\", so {setting} stays {}. The README lists the names.", keys::name(now)));
+        now
+    })
 }
 
 pub fn load_or_create(dir: &Path) -> Config {
     let path = dir.join("ReaperVI.ini");
     let _ = CFG_PATH.set(path.clone());
     let mut cfg = Config::default();
-    if let Ok(text) = std::fs::read_to_string(&path) {
-        for raw in text.lines() {
-            let line = raw.split('#').next().unwrap_or("").trim();
-            let Some((k, v)) = line.split_once('=') else { continue };
-            let k = k.trim();
-            let v = v.trim();
+    if let Ok(was) = std::fs::read_to_string(&path) {
+        let text = with_key_names(&was, &cfg);
+        if text != was {
+            match std::fs::write(&path, &text) {
+                Ok(()) => log::info("ReaperVI.ini: the hotkeys go by name now, such as F8"),
+                Err(e) => log::warn(&format!("ReaperVI.ini: couldn't write the hotkeys by name ({e}); they count all the same")),
+            }
+        }
+        for (k, v) in text.lines().filter_map(setting) {
             match k {
-                "hotkey_vk" => if let Some(n) = parse_vk(v) { cfg.hotkey_vk = n; },
-                "hotkey_harbinger_vk" => if let Some(n) = parse_vk(v) { cfg.hotkey_harbinger_vk = n; },
-                "hotkey_destroyer_vk" => if let Some(n) = parse_vk(v) { cfg.hotkey_destroyer_vk = n; },
+                "hotkey_sovereign" => cfg.hotkey_sovereign = hotkey(k, v, cfg.hotkey_sovereign),
+                "hotkey_harbinger" => cfg.hotkey_harbinger = hotkey(k, v, cfg.hotkey_harbinger),
+                "hotkey_destroyer" => cfg.hotkey_destroyer = hotkey(k, v, cfg.hotkey_destroyer),
                 "hover_clearance_m" => if let Ok(n) = v.parse::<f32>() { cfg.hover_clearance_m = n.clamp(-15.0, 140.0); },
                 "patrol_radius_m" => if let Ok(n) = v.parse::<f32>() { cfg.patrol_radius_m = n.clamp(120.0, 800.0); },
                 "patrol_speed_mps" => if let Ok(n) = v.parse::<f32>() { cfg.patrol_speed_mps = n.clamp(0.6, 8.0); },
@@ -243,9 +295,10 @@ fn save_to(path: &Path, c: &Config) {
 pub fn as_text(c: &Config) -> String {
     format!(
         "# ReaperVI configuration\n\
-hotkey_vk = {:#x}\n\
-hotkey_harbinger_vk = {:#x}\n\
-hotkey_destroyer_vk = {:#x}\n\
+{KEYS_NOTE}\n\
+hotkey_sovereign = {}\n\
+hotkey_harbinger = {}\n\
+hotkey_destroyer = {}\n\
 hover_clearance_m = {:.1}\n\
 patrol_radius_m = {:.1}\n\
 patrol_speed_mps = {:.1}\n\
@@ -279,9 +332,9 @@ invasion_gap_max = {:.0}\n\
 invasion_length = {:.0}\n\
 invasion_most = {:.0}\n\
 perf_log = {}\n",
-        c.hotkey_vk,
-        c.hotkey_harbinger_vk,
-        c.hotkey_destroyer_vk,
+        keys::name(c.hotkey_sovereign),
+        keys::name(c.hotkey_harbinger),
+        keys::name(c.hotkey_destroyer),
         c.hover_clearance_m,
         c.patrol_radius_m,
         c.patrol_speed_mps,
@@ -321,6 +374,26 @@ perf_log = {}\n",
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_keys_get_their_names() {
+        let named = |text: &str| with_key_names(text, &Config::default());
+        let keys = |s: &str, h: &str, d: &str| format!("{KEYS_NOTE}\nhotkey_sovereign = {s}\nhotkey_harbinger = {h}\nhotkey_destroyer = {d}\n");
+        // From when there was only Sovereign, and as the last few versions wrote it
+        assert_eq!(named("# ReaperVI configuration\nhotkey_vk = 0x77\nshow_hud = true\n"), format!("# ReaperVI configuration\n{}show_hud = true\n", keys("F8", "F3", "F1")));
+        assert_eq!(named("hotkey_vk = 0x77\nhotkey_harbinger_vk = 0x24\nhotkey_destroyer_vk = 0x70\n"), keys("F8", "Home", "F1"));
+        // Changed by hand: a plain number, none at all, a name under the old setting, a remark
+        assert_eq!(named("hotkey_vk = 119\nhotkey_harbinger_vk = 0\nhotkey_destroyer_vk = k # mine\n"), keys("F8", "None", "K # mine"));
+        // The new one counts if both are there, wherever they are, and the line ends stay
+        let both = named("a = 1\r\nhotkey_harbinger_vk = 0x72\r\nhotkey_harbinger = F6\r\n");
+        assert_eq!(both, format!("{KEYS_NOTE}\nhotkey_sovereign = F8\na = 1\nhotkey_harbinger = F6\nhotkey_destroyer = F1\n").replace('\n', "\r\n"));
+        // Once done it is left alone, whatever is in it, and so is a file that is written new
+        for text in [&both, "hotkey_destroyer = banana\nhotkey_harbinger=\n\n hotkey_sovereign = 5", &as_text(&Config::default())] {
+            assert_eq!(&named(text), text);
+        }
+        assert!(as_text(&Config::default()).starts_with(&format!("# ReaperVI configuration\n{}hover", keys("F8", "F3", "F1"))));
+        assert_eq!(["Home", "banana", "None"].map(|v| hotkey("hotkey_sovereign", v, 0x77)), [0x24, 0x77, 0]);
+    }
 
     #[test]
     fn new_values_leave_the_rest_alone() {

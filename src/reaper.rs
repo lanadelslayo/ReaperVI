@@ -3857,9 +3857,9 @@ pub unsafe extern "C" fn on_key(
     let snaps = shown().reapers;
     let out = |class: usize| snaps.iter().any(|s| s.class == class);
     for (class, vk) in [
-        (crate::model::SOVEREIGN, cfg.hotkey_vk),
-        (crate::model::HARBINGER, cfg.hotkey_harbinger_vk),
-        (crate::model::DESTROYER, cfg.hotkey_destroyer_vk),
+        (crate::model::SOVEREIGN, cfg.hotkey_sovereign),
+        (crate::model::HARBINGER, cfg.hotkey_harbinger),
+        (crate::model::DESTROYER, cfg.hotkey_destroyer),
     ] {
         if vk > 0 && vk_code == vk as u32 {
             let cmd = if out(class) { Command::Despawn } else { Command::SpawnPatrol };

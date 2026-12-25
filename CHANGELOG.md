@@ -1,6 +1,13 @@
 # Changelog
 
-Every version of ReaperVI, newest first. v0.8.0, v0.9.0, v0.9.1, v0.10.0 and v0.11.0 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
+Every version of ReaperVI, newest first. v0.8.0, v0.9.0, v0.9.1, v0.10.0, v0.11.0 and v0.11.1 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
+
+## v0.11.1 (2026-12-25)
+
+Only the plugin changed. If you have v0.10.0 or v0.11.0, replacing `ReaperVI.asi` is enough.
+
+### Changed
+- **The hotkeys go by name in `ReaperVI.ini`** (`src/keys.rs`): `hotkey_sovereign = F8`, `hotkey_harbinger = F3`, `hotkey_destroyer = F1`, where it used to be `hotkey_vk = 0x77` and the like. Write the name of any other key instead, or `None` for no key. The README lists them all. A file from an older version is changed over by itself and keeps its keys. The keys they start with are the same.
 
 ## v0.11.0 (2026-12-25)
 

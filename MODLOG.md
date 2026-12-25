@@ -2608,9 +2608,44 @@ Pictures and two clips: `captures\news-20261225\` (not in the repository).
 
 The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.11.0-installed.zip`, 783 files, 144,060,309 B, `b00534b8bedeb703bdb680065acfac3e835f0d6b8dcc0af0dee35e05c06d6dc5`.
 
+---
+
+## 2026-12-25 — Hotkeys by name in the settings file
+
+**Asked for:** asked whether Harbinger's `F3` should move: "Keep them as defaults. In the settings ini make it so you can rebind them using the name of the key as opposed to a 0x... entry please".
+
+**Backup:** `backup\keynames-20261225\` (sources and documents as of v0.11.0, the installed `ReaperVI.asi` `2c15014d…` and `ReaperVI.ini` `6ffce1e8…`).
+
+- **Settings:** `hotkey_sovereign = F8`, `hotkey_harbinger = F3`, `hotkey_destroyer = F1`. They were `hotkey_vk`, `hotkey_harbinger_vk` and `hotkey_destroyer_vk`, with a virtual-key code. The defaults are the same.
+- **`src/keys.rs`** (new): names to codes and back. Which names there are follows from what VISE passes on (`dx12_imgui_overlay.cpp`, `handle_wndproc`: `WM_KEYDOWN` and `WM_SYSKEYDOWN` only, so no mouse buttons) and from `reaper::on_key`, which ignores presses with Shift, Ctrl or Alt. For signs such as `'` Windows is asked (`VkKeyScanW`), because their codes differ between a British and an American keyboard.
+- **Older files** are changed over when the plugin starts (`config::with_key_names`): the old lines are renamed where they stand, with their keys and remarks, and any that are missing are added. The user's file only had Sovereign's. A name that isn't known leaves the default and gives a warning in `ReaperVI.log`.
+- The two lines in the logs that list the hotkeys say their names too.
+
+**Build:** `ReaperVI.asi` 904,192 B, SHA-256 `b5e5d03d7bb27488bb1ca9e221a3ce04236654b2df2ea1b3480ea6c9c5c8f80f`, 0 warnings. Tests: 71 passed, 0 failed, 13 ignored (new: the names, every name read back, and the changing over of older files). Installed in `G:\Games\Larp More Better\bin\plugins`. Replaced by v0.11.1's build the same day (next section).
+
+**Checked in game** (15:19 to 15:22) with the user's file plus `hotkey_harbinger_vk = '` and `hotkey_destroyer_vk = 0x6D # was F1`:
+- The file was changed over at the start to `F8`, `Apostrophe` and `NumMinus # was F1`, and the log listed those.
+- `-` on the number pad called the Destroyer, `'` Harbinger and `F8` Sovereign. `F1` did nothing. No warnings or errors.
+- Afterwards the user's file was given its own keys back, under the new names (`F8`, `F3`, `F1`). Nothing else in it differs from the backup.
+
+---
+
+## 2026-12-25 — v0.11.1: the hotkeys by name, as a release
+
+**Asked for:** offered a push to GitHub and a release as v0.11.1: "Yes, push to GitHub".
+
+- The section above, and the version: 0.11.1 in `Cargo.toml`, `Cargo.lock`, `app/ReaperVISetup.cs` and `app/app.manifest`. "Unreleased" in `CHANGELOG.md` became v0.11.1. The setup script, the builders and the assets are as in v0.10.0, so anyone on v0.10.0 or v0.11.0 only needs the new `ReaperVI.asi`.
+- The README said that a key whose name isn't known "stays as it was". It is the default key that is used (`config::hotkey`), and the README says so now.
+- **Backup:** `backup\release-0.11.1-20261225\` (the files before, the 0.11.0 app, the plugin that was installed, `b5e5d03d…`, and the user's `ReaperVI.ini`, `b59fd267…`).
+
+**Checks:**
+- 0 warnings; `cargo test --release --offline`: 71 passed, 13 ignored.
+- **The released `ReaperVI.asi` in game** (904,192 B, `6e15916d…`, "ReaperVI v0.11.1 loaded"), with `hotkey_destroyer = banana` put in the user's file for the test: the log warned that no key is called that and that the setting stays `F1`. `F1` called the Destroyer, `F8` Sovereign and `F3` Harbinger. A news helicopter came. The same keys sent all three away, each "despawned cleanly", and the helicopter was gone from the game's list. No other warnings or errors in the log. The user's `ReaperVI.ini` and `lmb.toml` were put back afterwards (checked by hash).
+- `vise.log` has one "perf hitch" of ours in that run (26 ms), while all three were out and the setup check below was running beside the game. Not looked into.
+- **Full setup check** (`python setup_reaper.py` from the release folder, into a made-up launcher, `st15` in the scratch folder): exit 0 in 9 min 53 s, with the game running beside it for part of that. It built 605 assets, 16 textures and 100 sounds, and every one matches what is installed, as do the generated files in `src`, `reaper_vi_audio.luau` and `ReaperVI.asi`. The test's data link was removed afterwards without touching what it pointed at.
+- **Not checked in game:** still what "News helicopters" above lists. The release notes say so.
+
 ### Pending
 1. The user's own test: the news helicopters (one shot down by hand, and a mission starting while they are about), rockets past 650 m, the health bar from the start of a fight, and beams that end on another Reaper.
 2. Military helicopters in invasions: undecided, not to be built unasked.
 3. The orbital strike as a finisher, and the rest of the list in "Fighting back" above.
-4. `F3` opens LarpMoreBetter's achievements window too: ask whether Harbinger's default key should move.
-
