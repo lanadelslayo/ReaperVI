@@ -24,6 +24,7 @@ mod reaper;
 mod rig;
 mod rockets;
 mod shape;
+mod sheets;
 mod takeoff;
 mod traffic;
 mod ui;
@@ -129,6 +130,7 @@ pub unsafe extern "C" fn vise_plugin_init(
             missing.join(", ")
         ));
     }
+    sheets::load(&dir);
     let host_ptr = HostPtr(host);
 
     log::info(&format!(

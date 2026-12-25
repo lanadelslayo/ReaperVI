@@ -85,7 +85,7 @@ Each [release](https://github.com/lanadelslayo/ReaperVI/releases) has a zip with
 
 *Uninstall* in the same window removes every ReaperVI file.
 
-**Black Reapers?** VISE can't find the game's textures from your launcher's folder. Run the setup again: it links them (`game\data` beside the folder with `vise_core.dll`), and replaces a link that has broken. Do this after you change launchers, extract a new version of yours into another folder, or move GTA VI. If the link can't be made, the setup says what to do instead.
+**Black Reapers?** VISE can't find the game's textures from your launcher's folder. Run the setup again: it links them (`game\data` beside the folder with `vise_core.dll`), and replaces a link that has broken. Do this after you change launchers, extract a new version of yours into another folder, or move GTA VI. If the link can't be made, the setup says what to do instead. (Up to v0.9.1 they could also be black from far off, and for some seconds after landing. v0.10.0 fixes that.)
 
 The prebuilt plugin contains code only. Everything that comes from Mass Effect 3 (models, textures, animations, sounds) is built on your PC from your own copy. That includes the two animation banks and three shape files the plugin reads from `plugins/ReaperVI_assets/` at load time. The prebuilt plugin is compiled for the canon sizes. To use custom sizes, pick *Custom sizes* in the app, which rebuilds the plugin with Rust.
 
@@ -172,7 +172,7 @@ Other flags:
    - `scripts/reaper_vi_audio.luau` goes to `scripts/`, and the 99 `.wav` clips (100 with Mass Effect 1's) to `scripts/reaper_vi_audio/`.
 
 ## Controls and configuration
-- **`F8`** calls Sovereign, **`F3`** Harbinger and **`F1`** the Destroyer. Press it again and it takes off; once more, and it is gone at once. (One that hasn't landed yet goes at once.) During an invasion each key sends away every Reaper of its class. Change them with `hotkey_vk`, `hotkey_harbinger_vk` and `hotkey_destroyer_vk` in `plugins/ReaperVI.ini`.
+- **`F8`** calls Sovereign, **`F3`** Harbinger and **`F1`** the Destroyer. Press it again and it takes off; once more, and it is gone at once. (One that hasn't landed yet goes at once.) During an invasion each key sends away every Reaper of its class. Change them with `hotkey_vk`, `hotkey_harbinger_vk` and `hotkey_destroyer_vk` in `plugins/ReaperVI.ini`. In LarpMoreBetter `F3` also opens the achievements window. To keep them apart, change `hotkey_harbinger_vk`, or the list key in that window's own settings.
 - **The VISE Plugins menu:** pause the game, open **VISE Plugins** and pick **ReaperVI** (VISE v0.9.8 or newer). It works with the keyboard, the mouse and a controller.
 
   | Part of the page | What it has |
