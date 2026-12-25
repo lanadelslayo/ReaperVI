@@ -136,6 +136,11 @@ pub fn blocks(from: V3, to: V3, margin: f32) -> bool {
     PLACED.lock().is_ok_and(|all| all.iter().any(|p| p.blocks(from, to, margin)))
 }
 
+/// Reaper `id`, as last placed, meets any of `lines`.
+pub fn touches(id: usize, lines: &[[V3; 2]]) -> bool {
+    PLACED.lock().is_ok_and(|all| all.iter().find(|p| p.id == id).is_some_and(|p| lines.iter().any(|[a, b]| p.blocks(*a, *b, 0.0))))
+}
+
 impl Placed {
     fn blocks(&self, from: V3, to: V3, margin: f32) -> bool {
         let a = anim::quat_rot(self.inv, sub(from, self.pos));

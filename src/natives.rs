@@ -54,6 +54,25 @@ pub mod hash {
     pub const GET_PED_NEARBY_VEHICLES: u64 = 0x05DE_F27D_3007_9634;
     pub const GET_PED_NEARBY_PEDS: u64 = 0x8173_B594_DC07_0A03;
 
+    pub const REQUEST_NAMED_PTFX_ASSET: u64 = 0x43F2_B170_0D4D_CAC4;
+    pub const HAS_NAMED_PTFX_ASSET_LOADED: u64 = 0x6EC7_0A29_9A44_8D0D;
+    pub const USE_PARTICLE_FX_ASSET: u64 = 0x3DCB_22ED_5EF2_4F80;
+    pub const START_PTFX_LOOPED_AT_COORD: u64 = 0x98DF_1D7A_C33C_D18C;
+    pub const SET_PARTICLE_FX_LOOPED_OFFSETS: u64 = 0x36B0_17C4_2C5B_56A0;
+    pub const SET_PARTICLE_FX_LOOPED_FAR_CLIP_DIST: u64 = 0x25F5_2855_64FB_2B8E;
+    pub const STOP_PARTICLE_FX_LOOPED: u64 = 0xF774_ECC4_DD68_F0C5;
+
+    pub const CREATE_ITEMSET: u64 = 0xCCDF_F9A5_5E50_E9F7;
+    pub const DESTROY_ITEMSET: u64 = 0xEFAB_646D_8ED4_3960;
+    pub const GET_INDEXED_ITEM_IN_ITEMSET: u64 = 0xF054_89ED_D8A5_D1D3;
+    pub const GET_ITEMSET_SIZE: u64 = 0x539F_E756_AA0D_1C8A;
+    pub const GET_ENTITIES_NEAR_POINT: u64 = 0xF9AC_E1E1_A64A_83B4;
+    pub const GET_PED_FROM_INDEXED_ITEM: u64 = 0xBF98_232B_C004_EAAC;
+    pub const GET_VEHICLE_FROM_INDEXED_ITEM: u64 = 0xE8C8_E64C_1A87_3751;
+    pub const GET_MODEL_DIMENSIONS: u64 = 0x2FAB_5818_2347_222A;
+    pub const EXPLODE_VEHICLE: u64 = 0x13A8_9628_8A23_1261;
+    pub const APPLY_DAMAGE_TO_PED: u64 = 0x29C0_E72B_968E_A831;
+
     pub const DELETE_OBJECT: u64 = 0x78DD_3D9C_6CE6_EBD9;
     pub const GET_CLOSEST_OBJECT_OF_TYPE: u64 = 0xB6C9_BC96_1EBC_05DD;
 
@@ -375,6 +394,83 @@ pub fn get_ped_nearby_peds(host: HostPtr, ped: Entity, out: &mut [Entity; NEARBY
     read_nearby_array(cell.lo, out)
 }
 
+/// What `entities_near` looks for.
+pub const NEAR_PEDS: i32 = 1;
+pub const NEAR_VEHICLES: i32 = 2;
+
+/// The people or vehicles within `radius` m of `pos`, wherever the player is: `_GET_ENTITIES_NEAR_POINT` puts
+/// them in an item set, which holds 256.
+pub fn entities_near(host: HostPtr, pos: [f32; 3], radius: f32, kind: i32) -> Vec<Entity> {
+    if !finite3(pos, "entities_near") {
+        return Vec::new();
+    }
+    let int = |h: u64, args: &[i32]| {
+        let mut c = ViseNativeCtxV1::new();
+        args.iter().for_each(|&a| c.push_i32(a));
+        if host.call_native(h, &mut c) { c.ret_i32() } else { 0 }
+    };
+    let set = int(hash::CREATE_ITEMSET, &[1]);
+    if set == 0 {
+        return Vec::new();
+    }
+    let mut c = ViseNativeCtxV1::new();
+    c.push_vec3(pos);
+    c.push_f32(radius);
+    c.push_i32(set);
+    c.push_i32(kind);
+    let mut out = Vec::new();
+    if host.call_native(hash::GET_ENTITIES_NEAR_POINT, &mut c) {
+        let n = int(hash::GET_ITEMSET_SIZE, &[set]).clamp(0, 256);
+        let to_entity = if kind == NEAR_PEDS { hash::GET_PED_FROM_INDEXED_ITEM } else { hash::GET_VEHICLE_FROM_INDEXED_ITEM };
+        for i in 0..n {
+            let item = int(hash::GET_INDEXED_ITEM_IN_ITEMSET, &[i, set]);
+            let mut c = ViseNativeCtxV1::new();
+            c.push_i32(item);
+            if item != 0 && host.call_native(to_entity, &mut c) && handle_valid(c.ret_handle()) {
+                out.push(c.ret_handle());
+            }
+        }
+    }
+    let _ = int(hash::DESTROY_ITEMSET, &[set]);
+    out
+}
+
+/// A model's length, width and height (m).
+pub fn model_size(host: HostPtr, model: u64) -> Option<[f32; 3]> {
+    let (mut lo, mut hi) = (AlignedVec3::default(), AlignedVec3::default());
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u64(model);
+    c.push_u64((&mut lo as *mut AlignedVec3) as usize as u64);
+    c.push_u64((&mut hi as *mut AlignedVec3) as usize as u64);
+    if model == 0 || !host.call_native(hash::GET_MODEL_DIMENSIONS, &mut c) {
+        return None;
+    }
+    let s = [hi.y - lo.y, hi.x - lo.x, hi.z - lo.z];
+    s.iter().all(|v| v.is_finite() && *v > 0.01).then_some(s)
+}
+
+pub fn explode_vehicle(host: HostPtr, e: Entity) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    c.push_bool(true);
+    c.push_bool(false);
+    c.push_handle([0, 0]);
+    let _ = host.call_native(hash::EXPLODE_VEHICLE, &mut c);
+}
+
+/// Far more damage than anybody has health. It leaves those alone who can't be hurt, such as the player with
+/// a trainer's god mode on.
+pub fn kill_ped(host: HostPtr, e: Entity) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    c.push_i32(10_000);
+    c.push_i32(0);
+    c.push_handle([0, 0]);
+    c.push_bool(false);
+    c.push_u32(0);
+    let _ = host.call_native(hash::APPLY_DAMAGE_TO_PED, &mut c);
+}
+
 pub fn delete_object(host: HostPtr, e: Entity) {
     if !handle_valid(e) { return; }
     let mut aligned = AlignedHandle { lo: e[0], hi: e[1] };
@@ -494,16 +590,21 @@ pub fn disable_entity_collision(host: HostPtr, e: Entity) {
     let _ = host.call_native(hash::SET_ENTITY_COMPLETELY_DISABLE_COL, &mut c2);
 }
 
+/// How opaque it is drawn: 255 is solid, less leaves gaps in it that blur into see-through.
+pub fn set_entity_alpha(host: HostPtr, e: Entity, alpha: i32) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    c.push_i32(alpha);
+    c.push_bool(false);
+    let _ = host.call_native(hash::SET_ENTITY_ALPHA, &mut c);
+}
+
 /// Safe GTA VI 1.0.2.1 visibility toggle (matching VISE `set_entity_visibility_safe`):
 /// hides via `SET_ENTITY_ALPHA(0)` so component visibility flags stay intact, and restores
 /// via `RESET_ENTITY_ALPHA` + `SET_ENTITY_VISIBLE(true)` + `SET_ENTITY_VISIBLE_REAL(true, true)`.
 pub fn set_entity_visible(host: HostPtr, e: Entity, visible: bool) {
     if !visible {
-        let mut c = ViseNativeCtxV1::new();
-        c.push_handle(e);
-        c.push_i32(0);
-        c.push_bool(false);
-        let _ = host.call_native(hash::SET_ENTITY_ALPHA, &mut c);
+        set_entity_alpha(host, e, 0);
     } else {
         let mut c0 = ViseNativeCtxV1::new();
         c0.push_handle(e);
@@ -1069,6 +1170,64 @@ pub fn force_lightning_strike_at_coords(host: HostPtr, pos: [f32; 3]) {
     let mut c = ViseNativeCtxV1::new();
     c.push_vec3(pos);
     let _ = host.call_native(hash::FORCE_LIGHTNING_STRIKE_AT_COORDS, &mut c);
+}
+
+/// Asks for a dictionary of particle effects (by its hash) to be loaded.
+pub fn request_ptfx(host: HostPtr, asset: u32) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u32(asset);
+    let _ = host.call_native(hash::REQUEST_NAMED_PTFX_ASSET, &mut c);
+}
+
+pub fn ptfx_loaded(host: HostPtr, asset: u32) -> bool {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u32(asset);
+    host.call_native(hash::HAS_NAMED_PTFX_ASSET_LOADED, &mut c) && c.ret_bool()
+}
+
+/// Starts an effect of a loaded dictionary that runs until it is stopped, seen from up to 20 km (if the
+/// effect itself allows it). Its number, 0 if it didn't start.
+pub fn start_ptfx(host: HostPtr, asset: u32, effect: u32, pos: [f32; 3], scale: f32) -> i32 {
+    if !finite3(pos, "start_ptfx") { return 0; }
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u32(asset);
+    if !host.call_native(hash::USE_PARTICLE_FX_ASSET, &mut c) { return 0; }
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u32(effect);
+    c.push_vec3(pos);
+    c.push_vec3([0.0; 3]);
+    c.push_f32(scale);
+    for _ in 0..4 {
+        c.push_bool(false);
+    }
+    c.push_i32(0);
+    if !host.call_native(hash::START_PTFX_LOOPED_AT_COORD, &mut c) { return 0; }
+    let id = c.ret_i32();
+    if id != 0 {
+        let mut c = ViseNativeCtxV1::new();
+        c.push_i32(id);
+        c.push_f32(20_000.0);
+        let _ = host.call_native(hash::SET_PARTICLE_FX_LOOPED_FAR_CLIP_DIST, &mut c);
+    }
+    id
+}
+
+pub fn move_ptfx(host: HostPtr, id: i32, pos: [f32; 3]) {
+    if id == 0 || !finite3(pos, "move_ptfx") { return; }
+    let mut c = ViseNativeCtxV1::new();
+    c.push_i32(id);
+    c.push_vec3(pos);
+    c.push_vec3([0.0; 3]);
+    let _ = host.call_native(hash::SET_PARTICLE_FX_LOOPED_OFFSETS, &mut c);
+}
+
+/// Lets an effect run out: no more of it comes, what there is fades. (0: does nothing.)
+pub fn stop_ptfx(host: HostPtr, id: i32) {
+    if id == 0 { return; }
+    let mut c = ViseNativeCtxV1::new();
+    c.push_i32(id);
+    c.push_bool(false);
+    let _ = host.call_native(hash::STOP_PARTICLE_FX_LOOPED, &mut c);
 }
 
 pub fn create_reaper_blip(host: HostPtr, pos: [f32; 3]) -> i32 {

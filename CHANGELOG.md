@@ -2,6 +2,20 @@
 
 Every version of ReaperVI, newest first. v0.8.0, v0.9.0 and v0.9.1 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
 
+## Unreleased
+
+Run the setup again for this one: the textures, one animation bank and a sound are new.
+
+### Added
+- **They crush what they step on** (`src/crush.rs`). Vehicles under a foot that comes down blow up, and people under it die. So do those a leg swings into. It goes by the real shape of the claws, so you can stand between them. `crush` in `ReaperVI.ini`, and both menus, turn it off.
+- **A real take-off for Sovereign and Harbinger.** They leave with Mass Effect 3's own animation from the invasion of Earth (`SOV_TakeOff`): a crouch, a spring off the feet, and the legs folding behind as it climbs away. It was made up before.
+- **Mass Effect 1's effects go with it** (`src/takeoff.rs`), from Sovereign leaving Eden Prime: dust boiling up round the feet, lightning striking the hull and vapour from its flanks. If Mass Effect 1 Legendary Edition is installed beside ME3, the setup takes that scene's roar as well.
+- **They fade into the haze as they leave.** The game draws nothing further off than 10 km, so a 2 km Reaper used to be cut off leg by leg, still large in the sky.
+
+### Changed
+- **Sharper textures for Sovereign and Harbinger.** The builder used to shrink Mass Effect 3's 4096×4096 sheets to 2048 (colour) and 1024 (surface detail). They are now used at full size.
+- **The hotkeys send a Reaper away properly.** Pressed again, it takes off instead of vanishing. Press once more and it is gone at once.
+
 ## v0.9.1 (2026-12-24)
 
 Only the setup and the README changed. If you have v0.9.0 and your Reapers aren't black, you don't need this one. The models are the same.

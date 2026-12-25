@@ -308,6 +308,63 @@ def cut_wav(path: str, seconds: float, fade: float = 0.4) -> float:
     return n / params.framerate
 
 
+# From Mass Effect 1 LE, if it is installed beside ME3 (the mod does without it otherwise): Sovereign
+# leaving Eden Prime. WAV name, its bank, the name in it, and the part taken (s): the first seconds are
+# silence and a far rumble, and its roar is to come as the Reaper gets off the ground.
+ME1_AUDIO = [("big_flyaway.wav", "snd_PRO_AL.isb", "AL_PRO_Sovereign_Flyaway.wav", (6.0, 62.0))]
+
+
+def me1_banks(me3_root: str) -> str:
+    """Where ME1 LE keeps its sound banks, going by where ME3 LE is (they share a `Game` folder)."""
+    game = os.path.dirname(os.path.abspath(me3_root))
+    return os.path.join(game, "ME1", "BioGame", "Content", "Packages", "ISACT")
+
+
+def mono_part(path: str, start: float, end: float, fade: float = 1.0) -> float:
+    """Cut a 16-bit WAV to `start`..`end` (s), mixed to one channel and faded at both ends. Gives its length."""
+    with wave.open(path, "rb") as w:
+        ch, width, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
+        w.setpos(min(int(start * rate), w.getnframes()))
+        frames = w.readframes(int((end - start) * rate))
+    if width != 2:
+        raise RuntimeError(f"{path}: not a 16-bit WAV")
+    s = array.array("h", frames)
+    mono = array.array("h", (sum(s[i:i + ch]) // ch for i in range(0, len(s) - ch + 1, ch)))
+    n, k = len(mono), int(rate * fade)
+    for i in range(min(k, n // 2)):
+        mono[i] = mono[i] * i // k
+        mono[n - 1 - i] = mono[n - 1 - i] * i // k
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(mono.tobytes())
+    return n / rate
+
+
+def export_me1_audio(me3_root: str, vgmstream_exe: str, out_final_dir: str) -> list[str]:
+    """Decode the ME1_AUDIO clips. Gives the names of those made: none if ME1 LE isn't there."""
+    made = []
+    for wav_name, bank, stream, part in ME1_AUDIO:
+        isb = os.path.join(me1_banks(me3_root), bank)
+        if not os.path.isfile(isb):
+            print(f"  [AUDIO] {wav_name:16s} left out: no Mass Effect 1 LE beside ME3 ({isb})")
+            continue
+        out_wav = os.path.join(out_final_dir, wav_name)
+        os.makedirs(out_final_dir, exist_ok=True)
+        for i in range(1, 100):
+            meta = subprocess.run([vgmstream_exe, "-m", "-s", str(i), isb], capture_output=True, text=True)
+            if meta.returncode != 0:
+                raise RuntimeError(f"'{stream}' not found in {isb}")
+            if f"stream name: {stream}" in meta.stdout:
+                break
+        subprocess.run([vgmstream_exe, "-s", str(i), "-o", out_wav, isb], check=True, capture_output=True)
+        dur = mono_part(out_wav, *part)
+        print(f"  [AUDIO] {wav_name:16s} <- ME1 {bank} ({stream}) -> {dur:.2f}s ({os.path.getsize(out_wav):,} B)")
+        made.append(wav_name)
+    return made
+
+
 def export_reaper_audio_pack(me3_root: str, vgmstream_exe: str, out_final_dir: str) -> dict[str, str]:
     """Deterministically extract and decode the ReaperVI spatial WAV files (REAPER_AUDIO_PACK)."""
     cooked = os.path.join(me3_root, "BioGame", "CookedPCConsole")
@@ -352,11 +409,16 @@ def main():
     ap.add_argument("--me3-dir", default=DEFAULT_ME3_ROOT, help="Path to Mass Effect LE Game/ME3 directory")
     ap.add_argument("--vgmstream", default=DEFAULT_VGMSTREAM, help="Path to vgmstream-cli.exe")
     ap.add_argument("--out", default=os.path.join(DEFAULT_OUT_DIR, "final"), help="Output directory for the WAV clips")
+    ap.add_argument("--me1-only", action="store_true", help="Only the clips from Mass Effect 1 LE (ME1_AUDIO)")
     ap.add_argument("--dump-all", action="store_true", help="Dump all matching Reaper events/streams instead of only the 5 pack WAVs")
     args = ap.parse_args()
 
+    if args.me1_only:
+        export_me1_audio(args.me3_dir, args.vgmstream, args.out)
+        return
     if not args.dump_all:
         export_reaper_audio_pack(args.me3_dir, args.vgmstream, args.out)
+        export_me1_audio(args.me3_dir, args.vgmstream, args.out)
         return
 
     cooked = os.path.join(args.me3_dir, "BioGame", "CookedPCConsole")

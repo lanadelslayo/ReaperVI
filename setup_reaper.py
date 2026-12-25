@@ -681,10 +681,29 @@ def extract_me3_beam_textures(umodel_exe: pathlib.Path, me3_dir: pathlib.Path, o
         print(f"  Extracted beam texture -> {png}")
 
 
+def me1_audio_names() -> list[str]:
+    """The WAV files it makes from Mass Effect 1 LE, if that is installed beside ME3 (its ME1_AUDIO)."""
+    sys.path.insert(0, str(REPO_ROOT / "tools"))
+    try:
+        import resolve_me3_audio
+        return [entry[0] for entry in resolve_me3_audio.ME1_AUDIO]
+    finally:
+        sys.path.pop(0)
+
+
 def extract_me3_audio(me3_dir: pathlib.Path, vgmstream_exe: pathlib.Path, out_final_dir: pathlib.Path, force: bool):
     expected = [out_final_dir / n for n in audio_pack_names()]
     if not force and all(p.is_file() and p.stat().st_size > 1000 for p in expected):
         print(f"  {len(expected)} spatial Reaper WAV clips already decoded in {out_final_dir}")
+        if not all((out_final_dir / n).is_file() for n in me1_audio_names()):
+            run_checked([
+                sys.executable,
+                str(REPO_ROOT / "tools" / "resolve_me3_audio.py"),
+                "--me1-only",
+                "--me3-dir", str(me3_dir),
+                "--vgmstream", str(vgmstream_exe),
+                "--out", str(out_final_dir),
+            ])
         return out_final_dir
 
     run_checked([
@@ -754,6 +773,25 @@ def extract_me3_destroyer(umodel_exe: pathlib.Path, me3_dir: pathlib.Path, out_d
     return out_dir
 
 
+def extract_me3_takeoff(umodel_exe: pathlib.Path, me3_dir: pathlib.Path, out_dir: pathlib.Path, force: bool):
+    """The big ones' take-off (`SOV_TakeOff`): the animation set of BioD_ProEar_140Invasion.pcc."""
+    psa = out_dir / "BioD_ProEar_140Invasion" / "AnimSet" / "Sov_anims.psa"
+    if not force and psa.is_file():
+        print(f"  Take-off animation already extracted: {psa}")
+        return psa
+    win64_bin = me3_dir / "Binaries" / "Win64"
+    env = os.environ.copy()
+    if win64_bin.is_dir():
+        env["PATH"] = str(win64_bin) + os.pathsep + env.get("PATH", "")
+    game = "-game=massl" if (win64_bin / "oo2core_8_win64.dll").is_file() else "-game=mass3"
+    run_checked([str(umodel_exe), "-export", game, f"-path={me3_dir / 'BioGame' / 'CookedPCConsole'}", f"-out={out_dir}",
+                 "-nomesh", "-notex", "BioD_ProEar_140Invasion.pcc"], env=env)
+    if not psa.is_file():
+        fail(f"umodel export finished, but the take-off animation is missing: {psa}")
+    print(f"  Extracted the take-off animation -> {psa}")
+    return psa
+
+
 def convert_reaper_assets(
     vise_dir: pathlib.Path,
     psk: pathlib.Path,
@@ -770,6 +808,7 @@ def convert_reaper_assets(
     harbinger_height_m: float,
     destroyer_dir: pathlib.Path,
     destroyer_height_m: float,
+    takeoff_psa: pathlib.Path,
 ):
     anims_bin = REPO_ROOT / "src" / "reaper_anims.bin"
     meta_json = REPO_ROOT / "reaper_rig_meta.json"
@@ -796,6 +835,7 @@ def convert_reaper_assets(
             "--meta", str(meta),
             "--anims", str(anims_bin),
             "--destroyer-dir", str(destroyer_dir),
+            "--takeoff-psa", str(takeoff_psa),
         ])
 
     addon_dir = stream_out / "addon"
@@ -1074,8 +1114,9 @@ def install_to_runner(
     if audio_final_dir and audio_final_dir.is_dir():
         audio_dst.mkdir(parents=True, exist_ok=True)
         # Clips from older versions (e.g. horn.wav) are no longer played
+        extra = me1_audio_names()
         for old in audio_dst.glob("*.wav"):
-            if old.name not in pack:
+            if old.name not in pack + extra:
                 old.unlink()
                 print(f"  Removed old clip {old.name}")
         for name in pack:
@@ -1084,6 +1125,10 @@ def install_to_runner(
                 shutil.copy2(f, audio_dst / name)
                 wav_cnt += 1
         print(f"  Installed {wav_cnt} spatial WAV clips -> {audio_dst}")
+        for name in extra:
+            if (audio_final_dir / name).is_file():
+                shutil.copy2(audio_final_dir / name, audio_dst / name)
+                print(f"  Installed {name} (from Mass Effect 1)")
 
     told = os.environ.get("VISE_GAME_DIR")  # VISE goes by this before anything else
     if not (told and safe_is_dir(pathlib.Path(told) / "data" / "ttdb")):
@@ -1238,6 +1283,7 @@ def main():
     harbinger_psk = extract_me3_harbinger_mesh(umodel_exe, me3_dir, work_dir / "umodel_out", force=args.force)
     extract_me3_beam_textures(umodel_exe, me3_dir, work_dir / "umodel_out", force=args.force)
     destroyer_dir = extract_me3_destroyer(umodel_exe, me3_dir, work_dir / "umodel_out", force=args.force)
+    takeoff_psa = extract_me3_takeoff(umodel_exe, me3_dir, work_dir / "umodel_out", force=args.force)
 
     banner(3, total_steps, "Extracting & decoding the Reaper horns, voices, footsteps, servos and lasers from Mass Effect 3")
     audio_final_dir = None
@@ -1267,6 +1313,7 @@ def main():
         harbinger_height_m=args.harbinger_height,
         destroyer_dir=destroyer_dir,
         destroyer_height_m=args.destroyer_height,
+        takeoff_psa=takeoff_psa,
     )
 
     banner(6, total_steps, "Building ReaperVI.asi (Rust release)")

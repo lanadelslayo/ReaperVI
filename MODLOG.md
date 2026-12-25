@@ -2318,9 +2318,49 @@ The zip has 50 files: the tracked ones without this log, the plugin and the app.
 
 **Backup:** `backup\release-0.9.1-20261224\` (the files before, and `ReaperVI-0.9.0.asi`, the plugin that was installed).
 
+## 2026-12-25 — Feet that crush, a real take-off, and ME3's textures at full size
+
+**Asked for (2026-12-24, before going to bed):** "Next steps should be to work on the feet crushing anything they stand on, then working on the take off animation (also look at Mass Effect 1 in the Legendary Edition for animations as I recall sovereign taking off in that game, it also had some cool effects as well), I'd also like you to compare Sovereign's texture in the remastered Mass Effect to the one from Mass Effect 3 and if it's better quality we could maybe use it instead. Only after those are done should we continue on with developing a way to fight them in the game." The user approved the walking and the big two's sounds in the same message, and testing without them.
+
+**Backup:** `backup\crush-20261224\` (sources, scripts, tools, setup, documents, the installed `ReaperVI.asi` `d117024782a1…` and its ini), with `installed-assets\` in it: the 177 `reaper_sov_*` / `reaper_har_*` `.ztyp` and the four `body_` / `legs_` `.dgtex` that were installed (2,818,560 B for each colour sheet, 700,928 B for each normal map).
+
+### 1. What they step on is crushed (`src/crush.rs`)
+- The legs were solid, but the game only pushes things out of the way of a solid that a script moves, so a car under a foot was shoved aside or stood in it, whole.
+- Now, while a foot moves faster than 1 m/s, the vehicles and people near it (asked for every 0.12 s) are tested against the real shape of the leg (`Shape::touches` in `shape.rs`). A vehicle blows up (`EXPLODE_VEHICLE`), a person dies. At most two vehicles and six people in one frame; the rest follow in the next ones. A foot at rest crushes nothing.
+- `crush` in `ReaperVI.ini` (on), a tick box in the VISE menu and a row on the pause-menu page.
+- **In game:** the Destroyer and Sovereign both crushed traffic and people on the street; in the invasion below a Destroyer crushed four vehicles in 45 s. It costs 0.01 ms a frame on average.
+
+### 2. The take-off
+- **ME3 has one:** `SOV_TakeOff` in `Sov_anims` of `BioD_ProEar_140Invasion.pcc` (the invasion of Earth). 18 s of it are in the bank: the crouch, the spring off the feet, the legs folding behind, the climb. Until the clip lifts a foot, that foot stays where it stood (IK), so nothing slides. `src/reaper_anims.bin` is 526,280 B (was 394,500 B), SHA-256 `0ddc355b3e7992a517f092c8d07a5881d26fc09d7a181f89d795b9b7b517da17`. An older bank without the clip still works, with the old take-off.
+- **ME1's effects** (`src/takeoff.rs`): in Mass Effect 1 LE Sovereign leaves Eden Prime with smoke at its base (0–15 s), lightning on it (0–20 s) and four vents at hip height on its flanks (12–30 s). Here they are GTA VI's own effects from `ent_core_amb`: `ent_amb_fire_landfill_LOD` at every standing foot, `ent_amb_smoke_factory_stack_thick_lrg` at the four flank points, and the storm's lightning strikes on the hull and leg joints every 0.25–0.8 s.
+- **ME1's sound:** `AL_PRO_Sovereign_Flyaway`, stream 5 of `ME1\BioGame\Content\Packages\ISACT\snd_PRO_AL.isb`, 65.5 s. Seconds 6–62 of it, in mono, are `big_flyaway.wav` (4,939,244 B, SHA-256 `933389dd5b13d45ea7a9bb202203e325c2604aae4c7b87aadb0d6ac97b4c05f2`). It is optional: without ME1 the setup leaves it out and says so. The push-off itself is `big_leave`, as before.
+- **Leaving by hotkey:** pressed again, a Reaper that has landed takes off (it used to vanish). Pressed once more, or while it is still coming down, it goes at once.
+- **The game's 10 km limit.** Nothing is drawn further than 10 km from the camera: an object vanishes there piece by piece, whatever `SET_ENTITY_LOD_DIST` (tried 25,000), the archetype's distances (tried 25,000) or the drawable's own last distance (`.zdr` 0x8C, tried 30,000) say. At 10 km a 2 km Reaper is still 10 degrees tall, so it was cut off leg by leg. It now fades out between 5.5 and 8.7 km from the camera, and at the end of its flight (`FADE_M`, `fade_away`, `ReaperRig::fade`, through `SET_ENTITY_ALPHA`). The game misses the order for a few parts now and then, so 12 parts are told again every frame. Harbinger's eye glow fades with it. The three distances are back as they were.
+- **In game:** Sovereign, Harbinger and the Destroyer each filmed leaving; the hotkey pressed twice; and a whole invasion with three Destroyers, which came, hunted and left one by one with no warning in the log.
+
+### 3. Textures: ME1's Sovereign against ME3's
+- ME1 LE's ship has one 4096×2048 sheet, plainer and darker: about 2.2 texels a metre at our size. ME3's has two 4096×4096 sheets: about 4.0. **ME3's stay.**
+- But the builder shrank them to 2048 (colour) and 1024 (normals), so about 2.0 was what the mod showed. They are now 4096×4096 with 11 mips: the stock 2048 BC1 record with its first word changed to `0x83FFCFFF`, which is the first word of the 36 stock 4096 records in `octa_imposters.ttpf`. Harbinger shares them.
+- **Do the bigger levels reach the screen?** `vise.log` says "texture-set entry points differ; cannot request added base mips", so a test sheet was made with a different colour in each level. Up close the legs were red (4096), and from 700 m green (2048): yes.
+- 11,207,168 B each:
+
+| File | SHA-256 |
+|---|---|
+| `body_diff.dgtex` | `8078fedc2afe913c639978a9ab970cafc79870831336e00af685dbe5c36e03f6` |
+| `body_norm.dgtex` | `36ec0e6add7d6a4ac5272ba7ab222002c5adfa62f2a197fed362abd9a6d9742d` |
+| `legs_diff.dgtex` | `61e3c67bd4eb3d0052969efebab944c2a96e1577e4b314b97d1fce05f493934d` |
+| `legs_norm.dgtex` | `2995ccdfba1f31d8850dd0265339689bdfabdb6c35a91e30eba1b577da74afe7` |
+
+- Also found: ME3's cutscene mesh `SovereignA_Cine_MDL` (40,376 triangles against 21,483, on the same skeleton) and a landing clip, `SOV_Land`. Both are offers for the user.
+
+**Setup** (`setup_reaper.py`): extracts the take-off clip and, when Mass Effect 1 LE is beside ME3, its sound. `--takeoff-psa` passes the clip to the builder.
+**Whole setup checked:** a full run of `setup_reaper.py` from a copy of the repo, into a made-up launcher in the scratch folder, ended with exit code 0. All it built and installed is identical, byte for byte, to what is installed in LarpMoreBetter and to the repo's generated files: 605 asset files, 16 textures, 93 sounds, `ReaperVI.asi`, the audio script, the three part tables, both animation banks and the three shapes. (Its one warning, a missing `vise-luau.asi`, is about the made-up launcher.)
+**Build:** `ReaperVI.asi` 787,968 B, SHA-256 `399251cc2bf0164a9de32d2687b7058e77dc349c241693d935450f443ebf7f32`, 0 warnings, 50 tests passed (13 ignored), installed in `G:\Games\Larp More Better\bin\plugins\` with the other new files. Its version still reads 0.9.1.
+
+**Pictures and films:** `captures\takeoff-20261225\`.
+
 ### Pending
-1. **In game, this build:** Sovereign and Harbinger landing and walking by the bay. On LarpMoreBetter, with their textures.
-2. ~~Commit and push~~: done before 1, because the user said "push anyway".
-3. The user's verdict on the big two's new sounds.
-4. Idea put to the user: ME3's `SOV_TakeOff` clip for the big two's take-off, which is made up so far.
-5. **In game:** an invasion with two or more Destroyers: they go round or wait for each other, the short strides look right, and the pace suits the user. (Pushed and released as v0.9.0 before this, as the user asked. The release notes say it isn't tested in game; take that out of them and of `CHANGELOG.md` once it is.)
+1. Fighting back, which the user put next: "a way to fight them in the game". ME3's clips for it are in `BioD_Gth002_320ReaperDeath.pcc`: `CB_HitReact` (2.8 s), `CB_HitReact2` (7.3 s), `CB_OrbitalHit` (20.3 s: it staggers, falls, lies still, gets up) and Rannoch's death (`Gth002_QuarBomb_7` and `_8`).
+2. The user's verdict: the take-off, its sound (`big_flyaway.wav`), the crushing.
+3. Offers: ME3's cutscene model for Sovereign, `SOV_Land` for its landing, a warning in game when the Reapers would be black.
+4. A hind leg may brush past a front one when stepping straight off a sheer 33 m wall.

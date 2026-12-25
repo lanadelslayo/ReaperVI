@@ -31,7 +31,7 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - The body moves on 26 bones: the hull, FrontClav (which carries the two projector arms), 12 leg segments, the two-part spire, the shoulders, the hips and the six upper claws. They're driven by BioWare's own *Mass Effect 3* `SOV_Idle` and `SOV_Walk` animations, plus a descent-and-unfold landing.
   - Sizes are set at build time (`--height`, `--harbinger-height`, `--destroyer-height`). `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs` are generated to match.
   - They are built at canon size by default (ME3's own meshes are 2 km tall). At that size Sovereign splits into 83 body pieces and Harbinger into 90 (cut so no piece reaches past the game's streaming limit), all shown at once, and is drawn and textured from up to 10 km away. Smaller builds still work, e.g. `--height 640 --harbinger-height 960`.
-- **Real ME3 textures.** Sovereign's 2K diffuse and 1K normal maps stream at runtime through `vise-textures.asi` (`.dgtex`), with no `.rpf` repacking.
+- **Real ME3 textures.** Sovereign's and Harbinger's colour and normal maps are ME3's own at their full 4096×4096, and stream at runtime through `vise-textures.asi` (`.dgtex`), with no `.rpf` repacking. (Mass Effect 1's Sovereign has one 4096×2048 sheet for the whole ship, about half as sharp.)
 - **Planned steps.** All three choose where each foot goes (`src/gait.rs`) and step there with a two-bone IK. Sovereign and Harbinger lift one foot at a time, the Destroyer two. A foot that is down stays exactly where it landed until it lifts again.
 - **Sovereign's twin beams.**
   - They fire from the round ports on the two underside projector arms (each beside the barrel with the lit holes, pointing forward and down along it). The left one covers from 2° across the bow to 26° out; the right one from 4° across to 24° out, fitted to where its own legs leave it a clear shot.
@@ -45,6 +45,12 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - Sovereign and Harbinger have the capital ships' touchdown, footsteps, servos and take-off, and the ground tears where their beams hit. Sovereign's voice and laser are those of the Reapers on Earth.
   - Its range scales with the Reaper, as the other sounds' do, so you hear it across the map. Footstep stomps, servo whine and beam charge/sweep sounds play too, all positioned in 3D through VISE's XAudio2 audio (`scripts/reaper_vi_audio.luau`).
 - **Solid bodies.** Every body part, hull to feet, carries 16 to 72 collision boxes fitted to its mesh, so vehicles, aircraft and people can hit it. The Reapers themselves move by script: nothing can push them over.
+- **They crush what they step on** (`src/crush.rs`). A foot that comes down on vehicles or people, or a leg that swings into them, wrecks the vehicles and kills the people. It can be turned off (`crush`).
+- **Taking off.**
+  - Sovereign and Harbinger leave as Sovereign does in ME3's invasion of Earth (`SOV_TakeOff`): it crouches, springs off its feet, folds its legs behind it and climbs away.
+  - What goes with it is from Sovereign leaving Eden Prime in Mass Effect 1 (`src/takeoff.rs`): dust boiling up round its feet, lightning striking its hull, vapour from its flanks, and that scene's roar if Mass Effect 1 Legendary Edition is installed beside ME3.
+  - The Destroyer lifts off and climbs away nose-up, folding its legs.
+  - They fade into the haze before 10 km, where the game stops drawing things.
 - **Several at once.** Each part of a Reaper takes a slot in a few of the game's fixed-size lists, and GTA VI stops when one is full. ReaperVI asks for bigger lists in memory while the game starts (`src/pools.rs`), and doesn't send a Reaper there is no room for.
 - **Buildings.** It scans ahead for buildings too tall to walk on and walks round them, choosing the clear heading nearest its goal. If it is boxed in, it slows down while it turns out. Its feet plant on lower roofs: up to 112 m for Sovereign and Harbinger, and 35 m (about 11 storeys) for the Destroyer, whose hips stand only 27–35 m up. A swinging foot rises before it reaches the wall. Legs that still go into a building set off a blast, a crash and camera shake.
 - **Storm weather and lightning** as it arrives (optional).
@@ -87,8 +93,8 @@ python setup_reaper.py
 It does the whole job, start to finish:
 
 1. Installs Pillow. Downloads the open-source tools: VISE, OpenRAGE, UE Viewer (`umodel`) and `vgmstream-cli`.
-2. Extracts Sovereign's mesh, animations and 4K textures from ME3 LE (`BioD_Cat002_080Reapers.pcc`), Harbinger's mesh (`BioD_End001_900Facility.pcc`), and the Destroyer's meshes and textures (`BioD_Gth002_999Reaper.pcc`) and animations (`BioD_Kro002_875Reaper.pcc`).
-3. Extracts and decodes the Reaper audio from ME3 LE: the landing horn, 7 hunting horns, beam charge, Harbinger's laser and growls, the Destroyer's own set (24 clips from Rannoch and Tuchanka), and the capital ships' set (46 clips from the Earth prologue, Thessia and London).
+2. Extracts Sovereign's mesh, animations and 4K textures from ME3 LE (`BioD_Cat002_080Reapers.pcc`), Harbinger's mesh (`BioD_End001_900Facility.pcc`), and the Destroyer's meshes and textures (`BioD_Gth002_999Reaper.pcc`) and animations (`BioD_Kro002_875Reaper.pcc`). The take-off animation comes from `BioD_ProEar_140Invasion.pcc`.
+3. Extracts and decodes the Reaper audio from ME3 LE: the landing horn, 7 hunting horns, beam charge, Harbinger's laser and growls, the Destroyer's own set (24 clips from Rannoch and Tuchanka), and the capital ships' set (46 clips from the Earth prologue, Thessia and London). If Mass Effect 1 LE is installed beside ME3, Sovereign's take-off from Eden Prime comes from there (`snd_PRO_AL.isb`).
 4. Extracts 3 stock GTA VI files with OpenRAGE:
    - `Prop_Am_Camera_Action_01a.#dr` and `am_electronics.#typ`, the model and archetype templates for the body parts.
    - `le_led_diode_02_red.#dr`, the self-lit shader for the beams and projector cores.
@@ -140,7 +146,7 @@ Other flags:
    - `levels.rpf/levels/americas/props/lighting/am_lights_emitters.rpf/le_led_diode_02_red.#dr`
 4. **Build the props, textures, animations and part table:**
    ```powershell
-   python tools/build_reaper_props.py --vise-dir <VISE> --psk <...> --psa <...> --tex-dir <...> `
+   python tools/build_reaper_props.py --vise-dir <VISE> --psk <...> --psa <...> --takeoff-psa <Sov_anims.psa> --tex-dir <...> `
      --donor-dr <...> --donor-typ <...> --emissive-donor <...> --stock-pool <GTA VI>\data\ttdb\props\ttdb_props_1_3.ttpf `
      --height 2000 --out <dir> --dgtex-out <dir>
    ```
@@ -155,25 +161,25 @@ Other flags:
    - `target/release/reaper_vi.dll` goes to `plugins/ReaperVI.asi`.
    - The `.zdr`/`.ztyp` files go to `plugins/ReaperVI_assets/`, and so do `src/reaper_anims.bin`, `src/reaper_des_anims.bin` and the three `src/reaper_*_shape.bin` files (without those, beam glows near a leg can start late).
    - The `.dgtex` files go to `mods/textures/reaper_vi/`.
-   - `scripts/reaper_vi_audio.luau` goes to `scripts/`, and the 92 `.wav` clips to `scripts/reaper_vi_audio/`.
+   - `scripts/reaper_vi_audio.luau` goes to `scripts/`, and the 92 `.wav` clips (93 with Mass Effect 1's) to `scripts/reaper_vi_audio/`.
 
 ## Controls and configuration
-- **`F8`** spawns or despawns Sovereign, **`F3`** Harbinger and **`F1`** the Destroyer. During an invasion each key sends away every Reaper of its class. Change them with `hotkey_vk`, `hotkey_harbinger_vk` and `hotkey_destroyer_vk` in `plugins/ReaperVI.ini`.
+- **`F8`** calls Sovereign, **`F3`** Harbinger and **`F1`** the Destroyer. Press it again and it takes off; once more, and it is gone at once. (One that hasn't landed yet goes at once.) During an invasion each key sends away every Reaper of its class. Change them with `hotkey_vk`, `hotkey_harbinger_vk` and `hotkey_destroyer_vk` in `plugins/ReaperVI.ini`.
 - **The VISE Plugins menu:** pause the game, open **VISE Plugins** and pick **ReaperVI** (VISE v0.9.8 or newer). It works with the keyboard, the mouse and a controller.
 
   | Part of the page | What it has |
   |---|---|
   | Reapers | Sovereign, Harbinger and the Destroyer: call one, or send it away, make it fire or sound its horn. The Destroyer also has its charged shot. |
   | Invasions | Start or end one, turn the random ones on or off, the shortest and longest gap between two, how long they last, and the most Reapers at once |
-  | Settings | Whether they fire, the time between shots, the storm, smashing and avoiding buildings, solid bodies, the status banner and the volume |
+  | Settings | Whether they fire, the time between shots, the storm, smashing and avoiding buildings, crushing what they step on, solid bodies, the status banner and the volume |
 
   What you ask for happens when you close the menu, because the game is paused until then. The settings are kept in `ReaperVI.ini` when you leave the page.
-- **VISE menu** (Insert): start or end an invasion, turn the random ones on or off, and set how often they come, how long they last and how many Reapers there are at most. For each Reaper: spawn (patrol or static), despawn, fire a beam, sound the horn. The Destroyer also has a button for its charged shot.
+- **VISE menu** (Insert): start or end an invasion, turn the random ones on or off, and set how often they come, how long they last and how many Reapers there are at most. For each Reaper: spawn (patrol or static), send away, fire a beam, sound the horn. The Destroyer also has a button for its charged shot.
 - **`plugins/ReaperVI.ini`** is created on first launch. Its keys:
 
 | Key | What it sets |
 |---|---|
-| `hotkey_vk`, `hotkey_harbinger_vk`, `hotkey_destroyer_vk` | Spawn/despawn keys for Sovereign, Harbinger and the Destroyer |
+| `hotkey_vk`, `hotkey_harbinger_vk`, `hotkey_destroyer_vk` | The keys that call and send away Sovereign, Harbinger and the Destroyer |
 | `invasions` | Invasions start by themselves in free roam (on) |
 | `invasion_gap_min`, `invasion_gap_max` | Minutes of free roam between two (20 to 45) |
 | `invasion_length` | Minutes from the last landing until they leave (6) |
@@ -183,6 +189,7 @@ Other flags:
 | `beam_3d`, `beam_2d_glow` | Self-lit rods, and the glow drawn around them |
 | `solid_body` | Solid body parts (read when it spawns) |
 | `buildings` | Steering round tall buildings, feet on lower roofs, building impacts |
+| `crush` | Vehicles and people under their feet are crushed (on) |
 | `storm_weather` | Storm and lightning as it arrives |
 | `storm_rain_fog_keep`, `storm_aerosol_max`, `storm_fog_density` | How much rain fog is kept (0.15), the most far haze (1.0) and the most fog (0.0006) while the storm is in |
 | `storm_clear_s` | How long the storm takes to clear once they have landed (120 s; 0 for at once) |

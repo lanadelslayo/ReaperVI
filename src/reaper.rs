@@ -264,6 +264,11 @@ struct Controller {
     invader: bool,
     /// Its number in `shape`.
     shape_id: usize,
+    crusher: crate::crush::Crusher,
+    /// Vehicles and people crushed since it was last logged, and the wait until it is.
+    crushed: [u32; 2],
+    crush_at: [f32; 3],
+    crush_log_t: f32,
     /// Size relative to 320 m: every distance below was tuned at that height.
     s: f32,
     /// The other Reaper's position and scale while it's out (refreshed every tick).
@@ -328,6 +333,10 @@ struct Controller {
     step_log_t: f32,
     /// It takes off once its shot is over.
     leave_soon: bool,
+    /// How long it has been on its way out while still on its feet (s).
+    leave_t: f32,
+    /// The dust, lightning and vapour it takes off in.
+    show: crate::takeoff::Show,
     away: Away,
     /// The pose it was last shown in.
     shown_pose: Pose,
@@ -392,6 +401,13 @@ struct Controller {
 /// A take-off: where the body's middle left from and how it was held, and how far it has come.
 #[derive(Clone, Copy)]
 struct Away {
+    /// The Reaper's place as it left, and its pose there with its tilt worked into it (ME3's clip).
+    start: [f32; 3],
+    level: Pose,
+    /// Where each foot stands until the clip lifts it (`None`: it was in the air).
+    pins: [Option<[f32; 3]>; 5],
+    /// How far the clip has played (s).
+    t: f32,
     from: [f32; 3],
     pose: Pose,
     tilt: [f32; 2],
@@ -400,6 +416,8 @@ struct Away {
     v: f32,
     up: f32,
     ahead: f32,
+    /// How much of it shows (1: all) as the end of its flight comes.
+    shows: f32,
 }
 
 /// One controller per entry of `CLASSES`, in the same order, and after them those made for invasions, which
@@ -463,6 +481,10 @@ fn new_controller(host: HostPtr, class: &'static ReaperClass, index: usize) -> C
         tag: if index < CLASS_COUNT { class.tag } else { Box::leak(format!("{} #{index}", class.tag).into_boxed_str()) },
         invader: false,
         shape_id: crate::shape::new_id(),
+        crusher: Default::default(),
+        crushed: [0; 2],
+        crush_at: [0.0; 3],
+        crush_log_t: 0.0,
         s,
         others: Vec::new(),
         walkers: Vec::new(),
@@ -508,7 +530,9 @@ fn new_controller(host: HostPtr, class: &'static ReaperClass, index: usize) -> C
         kick: 0.0,
         step_log_t: 30.0,
         leave_soon: false,
-        away: Away { from: [0.0; 3], pose: anim::REST, tilt: [0.0; 2], pivot: [0.0; 3], v: 0.0, up: 0.0, ahead: 0.0 },
+        leave_t: 0.0,
+        show: Default::default(),
+        away: Away { start: [0.0; 3], level: anim::REST, pins: [None; 5], t: 0.0, from: [0.0; 3], pose: anim::REST, tilt: [0.0; 2], pivot: [0.0; 3], v: 0.0, up: 0.0, ahead: 0.0, shows: 1.0 },
         shown_pose: anim::REST,
         entry_lightning_cd: 0.0,
         entry_bolt_seed: 1,
@@ -713,12 +737,25 @@ fn emit_audio(host: HostPtr, clip: &str, pos: [f32; 3], near: f32, far: f32, vol
 const AWAY_EASE_S: f32 = 2.5;
 const AWAY_ACC_320: f32 = 8.0;
 const AWAY_UP_320: f32 = 2400.0;
+/// As it leaves, a Reaper fades into the haze over these distances from the camera (m). The game draws
+/// nothing further off than 10 km, whatever a model and an entity ask for: 2 km of Reaper used to be cut
+/// off there leg by leg, still 10 degrees tall (2026-12-25).
+const FADE_M: [f32; 2] = [5500.0, 8700.0];
 const AWAY_ACC_GLIDE_320: f32 = 50.0;
 const AWAY_FAST_GLIDE_320: f32 = 500.0;
 const AWAY_UP_GLIDE_320: f32 = 5000.0;
 /// The slope a glider climbs away at, and how far its nose comes up.
 const AWAY_CLIMB_RAD: f32 = 0.55;
 const AWAY_NOSE_RAD: f32 = 0.30;
+/// How fast ME3's take-off plays for the big ones: slowly as they crouch and push off, then faster, from
+/// and until these moments of the clip (s). At its own pace 2 km of Reaper hopped off like a flea.
+const OFF_RATE: [f32; 2] = [0.5, 0.8];
+const OFF_FASTER_S: [f32; 2] = [3.0, 7.0];
+/// The pose it stood in eases into the clip's over this long, and a foot into the clip's once it lifts.
+const OFF_BLEND_S: f32 = 1.2;
+const OFF_LIFT_S: f32 = 0.5;
+/// It takes off with a foot still in the air if they aren't all down after this long.
+const STAND_WAIT_S: f32 = 8.0;
 
 const HORN_NEAR_320: f32 = 450.0;
 const HORN_FAR_320: f32 = 4000.0;
@@ -964,13 +1001,37 @@ impl Controller {
             // (Not to be seen yet)
             Phase::Spawning | Phase::StaticPreview => self.despawn_now(),
             _ if now => self.take_off(),
-            _ => self.leave_soon = true,
+            _ => {
+                self.leave_soon = true;
+                if self.takes_off_as_in_me3() {
+                    crate::takeoff::Show::get_ready(self.host);
+                }
+            }
         }
+    }
+
+    /// Whether it plays ME3's take-off: the big ones, unless their bank is from before it had that.
+    fn takes_off_as_in_me3(&self) -> bool {
+        !self.class.glide_landing && (self.class.anims)().take_off_s() > 0.0
     }
 
     fn take_off(&mut self) {
         let pivot = (self.class.anims)().sample_idle(0.0, self.s)[0].pos;
+        // As it stands, with its lean worked into the pose: the clip starts upright
+        let lean = anim::quat_from_zxy(self.world_pitch_roll[0], self.world_pitch_roll[1], 0.0);
+        let level = self.shown_pose.map(|p| anim::PartTransform { pos: anim::quat_rot(lean, p.pos), quat: anim::quat_norm(anim::quat_mul(lean, p.quat)) });
+        let tips = (self.class.anims)().foot_tips_local(&level, self.s);
+        let mut pins = [None; 5];
+        for &k in self.class.legs {
+            if self.gait.as_ref().is_none_or(|g| g.standing(k)) {
+                pins[k] = Some(ReaperRig::reaper_local_to_world(self.world_pos, self.world_yaw, [0.0; 2], tips[k]));
+            }
+        }
         self.away = Away {
+            start: self.world_pos,
+            level,
+            pins,
+            t: 0.0,
             from: ReaperRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, pivot),
             pose: self.shown_pose,
             tilt: self.world_pitch_roll,
@@ -978,12 +1039,19 @@ impl Controller {
             v: 0.0,
             up: 0.0,
             ahead: 0.0,
+            shows: 1.0,
         };
         storm_landed(self.host, 1 << self.index, self.tag);
         self.rig.let_go(self.host);
         self.phase = Phase::TakeOff;
-        if let Some(clip) = self.class.sounds.leave {
-            self.say(clip, self.away.from, 450.0, 3000.0, config::current().audio_volume * 1.3);
+        let volume = config::current().audio_volume;
+        if self.takes_off_as_in_me3() {
+            // Its engines as it pushes off come in `fly_off_as_in_me3`
+            if let Some(clip) = self.class.sounds.fly_away {
+                self.say(clip, self.away.from, 450.0, 3000.0, volume);
+            }
+        } else if let Some(clip) = self.class.sounds.leave {
+            self.say(clip, self.away.from, 450.0, 3000.0, volume * 1.3);
         }
         self.phase_t = 0.0;
         self.leave_soon = false;
@@ -996,10 +1064,73 @@ impl Controller {
         log::info(&format!("reaper: {} takes off", self.tag));
     }
 
+    /// One frame of ME3's take-off: it crouches on its planted feet, springs off, climbs away ahead with
+    /// its nose coming up, and folds its legs behind it. The pose, or `None` once the clip is over.
+    fn fly_off_as_in_me3(&mut self, dt: f32) -> Option<Pose> {
+        let s = self.s;
+        let bank = (self.class.anims)();
+        let a = &mut self.away;
+        let faster = smoothstep((a.t - OFF_FASTER_S[0]) / (OFF_FASTER_S[1] - OFF_FASTER_S[0]));
+        let lift_s = self.class.legs.iter().map(|&k| bank.take_off_lift_s(k)).fold(f32::MAX, f32::min);
+        let before = a.t;
+        a.t += dt * lerp(OFF_RATE[0], OFF_RATE[1], faster);
+        let pushes_off = before < lift_s && a.t >= lift_s;
+        if a.t >= bank.take_off_s() {
+            return None;
+        }
+        a.shows = smoothstep(bank.take_off_s() - a.t);
+        let (first, now) = (bank.sample_take_off(0.0, s)?, bank.sample_take_off(a.t, s)?);
+        // The clip carries on from where the body is, not from where the clip has it
+        let by: [f32; 3] = std::array::from_fn(|i| a.level[0].pos[i] - first.pose[0].pos[i]);
+        let clip = now.pose.map(|p| anim::PartTransform { pos: std::array::from_fn(|i| p.pos[i] + by[i]), ..p });
+        let mut pose = anim::blend_pose(&a.level, &clip, smoothstep(a.t / OFF_BLEND_S));
+
+        self.world_pitch_roll = [0.0, 0.0];
+        self.world_pos = ReaperRig::reaper_local_to_world(a.start, self.world_yaw, [0.0; 2], now.gone);
+        let tips = bank.foot_tips_local(&pose, s);
+        let (sy, cy) = self.world_yaw.sin_cos();
+        for &k in self.class.legs {
+            let Some(pin) = a.pins[k] else { continue };
+            let gone = smoothstep((a.t - bank.take_off_lift_s(k)) / OFF_LIFT_S);
+            if gone >= 1.0 {
+                continue;
+            }
+            let d: [f32; 3] = std::array::from_fn(|i| pin[i] - self.world_pos[i]);
+            let stand = [d[0] * cy + d[1] * sy, -d[0] * sy + d[1] * cy, d[2]];
+            bank.place_foot(&mut pose, k, std::array::from_fn(|i| lerp(stand[i], tips[k][i], gone)), s);
+        }
+        let (t, pins, from) = (a.t, a.pins, a.from);
+        let (place, yaw) = (self.world_pos, self.world_yaw);
+        self.show.update(self.host, dt, t, lift_s, &pins, &pose, s, |p| ReaperRig::reaper_local_to_world(place, yaw, [0.0; 2], p));
+        if pushes_off {
+            if let Some(clip) = self.class.sounds.leave {
+                self.say(clip, from, 450.0, 3000.0, config::current().audio_volume * 1.3);
+            }
+            natives::force_lightning_flash(self.host);
+            let far = natives::get_gameplay_cam_coord(self.host).map_or(f32::MAX, |c| dist3(c, from));
+            natives::shake_gameplay_cam(self.host, 1.4 * (1.0 - far / (700.0 * s)).clamp(0.0, 1.0));
+        }
+        Some(pose)
+    }
+
+    /// Fades it into the haze as it gets far from the camera, and at the end of its flight. Whether there is
+    /// still something to see.
+    fn fade_away(&mut self, pose: &Pose) -> bool {
+        let mid = ReaperRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, pose[0].pos);
+        let far = natives::get_gameplay_cam_coord(self.host).map_or(0.0, |c| dist3(c, mid));
+        self.away.shows *= 1.0 - smoothstep((far - FADE_M[0]) / (FADE_M[1] - FADE_M[0]));
+        self.rig.fade(self.host, self.away.shows);
+        self.away.shows > 0.03
+    }
+
     /// One frame of its take-off: the pose, or `None` once it is out of sight. The body rises, its legs
-    /// hang and then fold; a gliding lander leans forward and climbs away, the others go straight up.
+    /// hang and then fold; a gliding lander leans forward and climbs away. The big ones play ME3's (with
+    /// a bank from before it had that, they go straight up).
     fn fly_off(&mut self, dt: f32) -> Option<Pose> {
         let s = self.s;
+        if self.takes_off_as_in_me3() {
+            return self.fly_off_as_in_me3(dt);
+        }
         let glide = self.class.glide_landing;
         let (acc, fast) = if glide { (AWAY_ACC_GLIDE_320, AWAY_FAST_GLIDE_320) } else { (AWAY_ACC_320, f32::MAX / s) };
         let a = &mut self.away;
@@ -1008,9 +1139,11 @@ impl Controller {
         let climb = lerp(std::f32::consts::FRAC_PI_2, AWAY_CLIMB_RAD, lean);
         a.up += a.v * climb.sin() * dt;
         a.ahead += a.v * climb.cos() * dt;
-        if a.up > if glide { AWAY_UP_GLIDE_320 } else { AWAY_UP_320 } * s {
+        let top = if glide { AWAY_UP_GLIDE_320 } else { AWAY_UP_320 } * s;
+        if a.up > top {
             return None;
         }
+        a.shows = 1.0 - smoothstep((a.up / top - 0.85) / 0.15);
 
         // Its legs trail off the ground as they were, then fold for flight
         let bank = (self.class.anims)();
@@ -1032,8 +1165,15 @@ impl Controller {
     }
 
     fn despawn_now(&mut self) {
+        self.remove(false);
+    }
+
+    /// Takes it away. `flown_off`: its sounds go on, the roar of its flight fades out by itself.
+    fn remove(&mut self, flown_off: bool) {
         self.rig.despawn(self.host);
+        self.show.end(self.host);
         crate::shape::remove(self.shape_id);
+        self.crusher = Default::default();
         if self.blip != 0 {
             natives::remove_blip(self.host, self.blip);
             self.blip = 0;
@@ -1041,7 +1181,7 @@ impl Controller {
         // The storm is released once no Reaper is still coming down; the sounds are shared, so they
         // stay while the other Reaper is out
         storm_landed(self.host, 1 << self.index, self.tag);
-        if self.others.is_empty() {
+        if self.others.is_empty() && !flown_off {
             stop_all_audio(self.host);
         }
         self.phase = Phase::Inactive;
@@ -1912,6 +2052,27 @@ impl Controller {
         self.buildings.steer(self.host, dt, self.world_pos, goal_yaw, self.s, self.ground_z, self.class.tower_z_320 * self.s, target, self.probe_share)
     }
 
+    /// What its feet come down on or run into.
+    fn crush(&mut self, dt: f32, pose: &Pose) {
+        let local = (self.class.anims)().foot_tips_local(pose, self.s);
+        let mut tips = [None; 5];
+        for &k in self.class.legs {
+            tips[k] = Some(ReaperRig::reaper_local_to_world(self.world_pos, self.world_yaw, self.world_pitch_roll, local[k]));
+        }
+        let now = self.crusher.update(self.host, dt, tips, self.class.claw_r_320 * self.s, self.shape_id);
+        self.crushed[0] += now.vehicles;
+        self.crushed[1] += now.people;
+        if now.vehicles + now.people > 0 {
+            self.crush_at = now.at;
+        }
+        self.crush_log_t -= dt;
+        if self.crushed != [0; 2] && self.crush_log_t <= 0.0 {
+            self.crush_log_t = 5.0;
+            let ([cars, people], at) = (std::mem::take(&mut self.crushed), self.crush_at);
+            log::info(&format!("reaper: {} crushed {cars} vehicles and {people} people, the last at ({:.0},{:.0},{:.0})", self.tag, at[0], at[1], at[2]));
+        }
+    }
+
     /// Blast, crash sound and shake where a leg goes into a building.
     fn smash_buildings(&mut self, dt: f32, ped_pos: [f32; 3], cfg: &Config) {
         let Some(hit) = self.buildings.leg_impact(self.host, dt, &self.leg_caps, self.ground_z, self.class.step_on_320 * self.s) else { return };
@@ -2580,7 +2741,12 @@ impl Controller {
             match cmd {
                 Command::SpawnPatrol => self.start_spawn(ped_pos, ped_hdg, &cfg, false, None),
                 Command::SpawnStatic => self.start_spawn(ped_pos, ped_hdg, &cfg, true, None),
-                Command::Despawn => self.despawn_now(),
+                // Sent away it takes off; asked again, or not on its feet yet, it is just gone
+                Command::Despawn if self.leave_soon || !matches!(self.phase, Phase::Patrol | Phase::LandedBrace) => self.despawn_now(),
+                Command::Despawn => {
+                    log::info(&format!("reaper: {} is sent away", self.tag));
+                    self.leave(false);
+                }
                 Command::PlayHorn => {
                     let pos = if self.phase != Phase::Inactive {
                         [self.world_pos[0], self.world_pos[1], self.world_pos[2] + 120.0 * self.s]
@@ -2607,7 +2773,10 @@ impl Controller {
             return;
         }
 
-        if self.leave_soon && self.phase == Phase::Patrol && self.lunge_t <= 0.0 && self.guns.iter().all(|g| g.state == GunState::Ready) {
+        // It leaves once its shot is over and it stands on all its feet
+        let on_its_feet = self.gait.as_ref().is_none_or(|g| g.swinging() == 0);
+        self.leave_t = if self.leave_soon && self.phase == Phase::Patrol { self.leave_t + dt } else { 0.0 };
+        if self.leave_t > 0.0 && (on_its_feet || self.leave_t > STAND_WAIT_S) && self.lunge_t <= 0.0 && self.guns.iter().all(|g| g.state == GunState::Ready) {
             self.take_off();
             if Self::horns_quiet() {
                 let clip = self.hunt_clip();
@@ -2663,9 +2832,9 @@ impl Controller {
                 }
             }
             Phase::TakeOff => match self.fly_off(dt) {
-                Some(p) => pose = p,
-                None => {
-                    self.despawn_now();
+                Some(p) if self.fade_away(&p) => pose = p,
+                _ => {
+                    self.remove(true);
                     return;
                 }
             },
@@ -2790,7 +2959,7 @@ impl Controller {
                 // stay where they are) until the shot is over and it has straightened up, then walks on
                 let halt = self.lunge_t > 0.0 || self.guns.iter().any(Projector::heavy);
                 // It also stands to let another Reaper by
-                let halt = halt || self.traffic.waiting();
+                let halt = halt || self.traffic.waiting() || self.leave_soon;
                 let (walk_to, walk_rate) = if halt { (0.0, 1.6) } else { (1.0, 0.65) };
                 self.walk_blend = lerp(self.walk_blend, walk_to, (dt * walk_rate).min(1.0));
 
@@ -3134,6 +3303,10 @@ impl Controller {
         if let Some(i) = crate::model::CLASSES.iter().position(|c| std::ptr::eq(c, self.class)) {
             crate::shape::place(self.shape_id, i, self.world_pos, self.world_yaw, self.world_pitch_roll, &pose);
         }
+        if cfg.crush && matches!(self.phase, Phase::OrbitDescend | Phase::LandedBrace | Phase::Patrol) {
+            let _span = perf::span("crush");
+            self.crush(dt, &pose);
+        }
         if cfg.buildings && self.phase == Phase::Patrol {
             let _span = perf::span("legs");
             self.smash_buildings(dt, ped_pos, &cfg);
@@ -3158,6 +3331,9 @@ impl Controller {
         let span = perf::span("glows");
         let mut fx = self.build_visual_fx(muzzles, &pose, dt);
         drop(span);
+        if away {
+            fx.eyes.iter_mut().for_each(|e| e.glow *= self.away.shows);
+        }
         fx.rods_3d = cfg.beam_3d;
         fx.glow_2d = cfg.beam_2d_glow;
 
