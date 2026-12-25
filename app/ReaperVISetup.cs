@@ -20,8 +20,8 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("ReaperVI Setup")]
 [assembly: System.Reflection.AssemblyProduct("ReaperVI")]
-[assembly: System.Reflection.AssemblyVersion("0.11.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.11.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.1.0")]
 
 namespace ReaperVISetup
 {
@@ -45,7 +45,7 @@ namespace ReaperVISetup
 
     sealed class SetupForm : Form
     {
-        const string Version = "0.11.0";
+        const string Version = "0.11.1";
         static readonly Color Accent = Color.FromArgb(200, 30, 40);
 
         readonly string baseDir = AppDomain.CurrentDomain.BaseDirectory;

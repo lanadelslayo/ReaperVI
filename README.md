@@ -173,7 +173,26 @@ Other flags:
    - `scripts/reaper_vi_audio.luau` goes to `scripts/`, and the 99 `.wav` clips (100 with Mass Effect 1's) to `scripts/reaper_vi_audio/`.
 
 ## Controls and configuration
-- **`F8`** calls Sovereign, **`F3`** Harbinger and **`F1`** the Destroyer. Press it again and it takes off; once more, and it is gone at once. (One that hasn't landed yet goes at once.) During an invasion each key sends away every Reaper of its class. Change them with `hotkey_vk`, `hotkey_harbinger_vk` and `hotkey_destroyer_vk` in `plugins/ReaperVI.ini`. In LarpMoreBetter `F3` also opens the achievements window. To keep them apart, change `hotkey_harbinger_vk`, or the list key in that window's own settings.
+- **`F8`** calls Sovereign, **`F3`** Harbinger and **`F1`** the Destroyer. Press it again and it takes off; once more, and it is gone at once. (One that hasn't landed yet goes at once.) During an invasion each key sends away every Reaper of its class. In LarpMoreBetter `F3` also opens the achievements window. To keep them apart, change Harbinger's key, or the list key in that window's own settings.
+- **Changing the keys:** write the name of the key in `plugins/ReaperVI.ini`, and start the game again:
+
+  ```ini
+  hotkey_sovereign = F8
+  hotkey_harbinger = Home
+  hotkey_destroyer = Num5
+  ```
+
+  | Keys | Names |
+  |---|---|
+  | Function keys | `F1` to `F24` |
+  | Letters and numbers | `A` to `Z`, `0` to `9` |
+  | Number pad (with Num Lock on) | `Num0` to `Num9`, `NumPlus`, `NumMinus`, `NumMultiply`, `NumDivide`, `NumDot` |
+  | Moving about | `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `Delete`, `Up`, `Down`, `Left`, `Right` |
+  | Signs | The sign itself, such as `[` or `;`, or its name: `Minus`, `Equals`, `LeftBracket`, `RightBracket`, `Semicolon`, `Apostrophe`, `Comma`, `Period`, `Slash`, `Backslash`, `Backtick`, `Hash` (`#` has to be written as `Hash`) |
+  | Others | `Space`, `Enter`, `Tab`, `Backspace`, `Escape`, `CapsLock`, `NumLock`, `ScrollLock`, `Pause`, `Menu` |
+  | No key | `None` |
+
+  Capitals and spaces don't matter (`page up` is fine). Mouse buttons, `Shift`, `Ctrl`, `Alt` and combinations with them don't work. If a name isn't known, that Reaper gets the key it started with (`F8`, `F3` or `F1`), and `ReaperVI.log` says so. A file from an older version, with codes such as `0x77`, is changed over by itself.
 - **The VISE Plugins menu:** pause the game, open **VISE Plugins** and pick **ReaperVI** (VISE v0.9.8 or newer). It works with the keyboard, the mouse and a controller.
 
   | Part of the page | What it has |
@@ -188,7 +207,7 @@ Other flags:
 
 | Key | What it sets |
 |---|---|
-| `hotkey_vk`, `hotkey_harbinger_vk`, `hotkey_destroyer_vk` | The keys that call and send away Sovereign, Harbinger and the Destroyer |
+| `hotkey_sovereign`, `hotkey_harbinger`, `hotkey_destroyer` | The keys that call and send away Sovereign (`F8`), Harbinger (`F3`) and the Destroyer (`F1`), by name (see above) |
 | `invasions` | Invasions start by themselves in free roam (on) |
 | `invasion_gap_min`, `invasion_gap_max` | Minutes of free roam between two (20 to 45) |
 | `invasion_length` | Minutes from the last landing until they leave (6) |

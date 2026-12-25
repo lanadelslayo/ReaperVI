@@ -10,6 +10,7 @@ mod flight;
 mod gait;
 mod glide;
 mod invasion;
+mod keys;
 mod log;
 mod maptypes;
 mod perf;
@@ -137,12 +138,12 @@ pub unsafe extern "C" fn vise_plugin_init(
     let host_ptr = HostPtr(host);
 
     log::info(&format!(
-        "ReaperVI v{} loaded from {} (hotkeys: Sovereign {:#x}, Harbinger {:#x}, Destroyer {:#x}, patrol_r={:.0}m, beam={})",
+        "ReaperVI v{} loaded from {} (hotkeys: Sovereign {}, Harbinger {}, Destroyer {}, patrol_r={:.0}m, beam={})",
         env!("CARGO_PKG_VERSION"),
         dir.display(),
-        cfg.hotkey_vk,
-        cfg.hotkey_harbinger_vk,
-        cfg.hotkey_destroyer_vk,
+        keys::name(cfg.hotkey_sovereign),
+        keys::name(cfg.hotkey_harbinger),
+        keys::name(cfg.hotkey_destroyer),
         cfg.patrol_radius_m,
         cfg.beam_enabled
     ));
@@ -182,7 +183,12 @@ pub unsafe extern "C" fn vise_plugin_init(
     pause_page::register(host_ptr);
 
     *slot = Some(Session { host: host_ptr, tick: tick_handle, hud: hud_handle, ui: ui_handle, key: key_handle });
-    host_ptr.log_info("ReaperVI ready (F8 Sovereign, F3 Harbinger, F1 Destroyer, the pause menu's VISE Plugins, or Insert -> ReaperVI)");
+    host_ptr.log_info(&format!(
+        "ReaperVI ready ({} Sovereign, {} Harbinger, {} Destroyer, the pause menu's VISE Plugins, or Insert -> ReaperVI)",
+        keys::name(cfg.hotkey_sovereign),
+        keys::name(cfg.hotkey_harbinger),
+        keys::name(cfg.hotkey_destroyer)
+    ));
     VISE_OK
 }
 
