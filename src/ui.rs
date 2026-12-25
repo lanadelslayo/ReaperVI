@@ -688,8 +688,8 @@ unsafe fn draw_heading(d: &ViseDrawApiV1, label: &str, y: f32) -> f32 {
 unsafe fn draw_banner(d: &ViseDrawApiV1, snap: &HudSnapshot, y: f32) -> f32 {
     let w = 380.0f32;
     let beam_busy = !snap.beam_label.is_empty();
-    // Once it has been hurt: what is left of it
-    let hurt = snap.health > 0.0 && snap.health < 0.999;
+    // In a fight, and once it has been hurt: what is left of it
+    let hurt = snap.health > 0.0 && (snap.in_fight || snap.health < 0.999);
     let row = if beam_busy { 52.0 } else { 36.0 };
     let h = if hurt { row + 10.0 } else { row };
     let x = (d.viewport_width - w) * 0.5;

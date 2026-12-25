@@ -49,8 +49,10 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
 - **You can fight them** (`src/fight.rs`, `src/reaper/hurt.rs`).
   - Explosives hurt them wherever they go off on the hull, whoever fired them. The armour takes most of it. The weak point is where the beam comes from, and only while it charges or fires: there a rocket counts five times as much, and bullets count too.
   - **A Destroyer can be destroyed,** with Mass Effect 3's own animations from the end of Rannoch. It flinches at a hit in the open core, staggers at two thirds of its health, and goes down at one third. It lies there for a few seconds with its firing chamber hanging open and glowing, then gets up again if you let it. At nothing left it rears up, blows up in stages and falls. What is under it is crushed. The wreck burns for 75 seconds, then fades away.
-  - **Sovereign and Harbinger can be driven off.** Mass Effect 3 never shows one of the big ones die on the ground, so these leave. A hit in an open port puts it out for 12 seconds, a heavy blow puts out all of them, and once it has had enough it sounds its horn and takes off.
-  - Hit one, and it comes after you. A bar in the banner shows what is left of it.
+  - **Sovereign and Harbinger can be driven off.** Mass Effect 3 never shows one of the big ones die on the ground, so these leave. A hit in an open port puts it out for 8 seconds, a heavy blow puts out all of them and leaves them hanging open for 14, and once it has had enough it sounds its horn and takes off.
+  - **Shoot at one from nearby and it stays to fight** (1,500 m for the big two, 400 m for the Destroyer; a near miss counts). It stops walking, turns to keep facing you and fires more often, and the big two charge twice as long. Leave that zone, or leave it alone for two minutes, and it goes back to its patrol with what health it has left. Hit from further off, it comes after you.
+  - Your rockets fly for up to 14 seconds while a Reaper is out. The game blows them up after 5, about 645 m away, which is short of a port 400 m up. Once the Reaper is gone they are as the game has them.
+  - A bar in the banner shows what is left of it.
   - `reaper_toughness` sets how much they can take, and `fight` turns it off.
 - **Taking off.**
   - Sovereign and Harbinger leave as Sovereign does in ME3's invasion of Earth (`SOV_TakeOff`): it crouches, springs off its feet, folds its legs behind it and climbs away.
