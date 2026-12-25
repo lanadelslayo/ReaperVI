@@ -101,6 +101,7 @@ pub mod hash {
     pub const ADD_EXPLOSION: u64 = 0x6256_DACF_8290_A709;
     pub const IS_EXPLOSION_IN_AREA: u64 = 0xEC5D_A52C_7C6E_45BC;
     pub const HAS_BULLET_IMPACTED_IN_AREA: u64 = 0x30BE_E7EB_3EAC_1A43;
+    pub const IS_WEAPON_LAUNCHER: u64 = 0xC6F4_7CEF_4B19_3234;
     pub const DRAW_LIGHT_WITH_RANGE: u64 = 0xF206_D80B_2D26_1FB3;
 
     pub const SET_CURR_WEATHER_STATE: u64 = 0x5E21_92A2_05C1_C357;
@@ -171,6 +172,7 @@ pub fn name_of(h: u64) -> &'static str {
         hash::ADD_EXPLOSION => "ADD_EXPLOSION",
         hash::IS_EXPLOSION_IN_AREA => "IS_EXPLOSION_IN_AREA",
         hash::HAS_BULLET_IMPACTED_IN_AREA => "HAS_BULLET_IMPACTED_IN_AREA",
+        hash::IS_WEAPON_LAUNCHER => "IS_WEAPON_LAUNCHER",
         hash::DRAW_LIGHT_WITH_RANGE => "DRAW_LIGHT_WITH_RANGE",
         hash::SET_CURR_WEATHER_STATE => "SET_CURR_WEATHER_STATE",
         hash::SET_WEATHER_TYPE_FROZEN => "SET_WEATHER_TYPE_FROZEN",
@@ -1241,6 +1243,13 @@ pub fn start_ptfx(host: HostPtr, asset: u32, effect: u32, pos: [f32; 3], scale: 
         let _ = host.call_native(hash::SET_PARTICLE_FX_LOOPED_FAR_CLIP_DIST, &mut c);
     }
     id
+}
+
+/// Whether this weapon is a launcher.
+pub fn is_launcher(host: HostPtr, weapon: u32) -> bool {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u32(weapon);
+    weapon != 0 && host.call_native(hash::IS_WEAPON_LAUNCHER, &mut c) && c.ret_bool()
 }
 
 /// Plays an effect that ends by itself, `scale` times as big as the game has it.

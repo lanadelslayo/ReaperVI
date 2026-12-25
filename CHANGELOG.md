@@ -10,6 +10,7 @@ Run the setup again for this one: the textures, two animation banks and eight so
 - **You can fight them** (`src/fight.rs`, `src/reaper/hurt.rs`). Rockets, grenades, sticky bombs and the like hurt them wherever they go off on the hull. The weak point is where the beam comes from, while it charges or fires: a rocket there counts five times as much, and bullets count too.
   - **A Destroyer can be destroyed.** It flinches, staggers, goes down with its firing chamber hanging open, gets up again, and dies, all with Mass Effect 3's animations from the end of Rannoch. The wreck burns for 75 seconds and fades away.
   - **Sovereign and Harbinger can be driven off.** A hit in an open port silences it for a while, and once they have had enough they sound the horn and leave.
+  - Shoot at one from nearby and it stays there and faces you until you leave its zone. Rockets fly for up to 14 seconds instead of 5 while a Reaper is out, so they reach it. Its health shows as soon as the fight starts.
   - A bar in the banner shows what is left of it. `fight` and `reaper_toughness` in `ReaperVI.ini`, and both menus, set it.
   - Seven new sounds go with it: Rannoch's Destroyer under the fleet's fire and getting up again, and London's last one going up.
 - **They crush what they step on** (`src/crush.rs`). Vehicles under a foot that comes down blow up, and people under it die. So do those a leg swings into. It goes by the real shape of the claws, so you can stand between them. `crush` in `ReaperVI.ini`, and both menus, turn it off.

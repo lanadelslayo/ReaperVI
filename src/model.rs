@@ -213,6 +213,9 @@ pub struct ReaperClass {
     pub health: f32,
     /// How far round a muzzle its weak point reaches (m at 320 m).
     pub weak_r_320: f32,
+    /// Shot at from within this far (m at 320 m), it stays where it is and fights until the player is out of
+    /// it again (`reaper/hurt.rs`).
+    pub zone_320: f32,
     pub sounds: Sounds,
 }
 
@@ -274,8 +277,11 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         glide_landing: false,
         muzzle_flare: false,
         beam_r_320: 0.7,
-        health: 1800.0,
-        weak_r_320: 8.0,
+        // 1800 and 8 at first, with ports that hardly ever faced the player: Harbinger took 114 rockets, none of
+        // them into an open port (user, 2026-12-25)
+        health: 500.0,
+        weak_r_320: 12.0,
+        zone_320: 240.0,
         sounds: BIG_SOUNDS,
     },
     // No front leg: its three muzzles sit on the front plate, ahead of its legs, so it can face
@@ -312,8 +318,9 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         glide_landing: false,
         muzzle_flare: true,
         beam_r_320: 0.7,
-        health: 2400.0,
-        weak_r_320: 8.0,
+        health: 700.0,
+        weak_r_320: 12.0,
+        zone_320: 240.0,
         // Its own calls, and the laser of ME3's finale (a start and two layers of beam)
         sounds: Sounds {
             hunt: &["horn", "har_vox"],
@@ -375,6 +382,7 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         beam_r_320: 1.12,
         health: 900.0,
         weak_r_320: 18.0,
+        zone_320: 800.0,
         // Its own sounds from ME3's Rannoch fight (2026-12-24): the roar it rises with for the landing,
         // Rannoch's horns and calls, footfalls and servos, and the laser cover opening as it charges.
         // The shot on the move is Tuchanka's Destroyer laser; the charged one is Rannoch's stationary

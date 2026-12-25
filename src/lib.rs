@@ -22,6 +22,7 @@ mod parts_har;
 mod parts_des;
 mod reaper;
 mod rig;
+mod rockets;
 mod shape;
 mod takeoff;
 mod traffic;

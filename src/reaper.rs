@@ -25,6 +25,7 @@ use crate::traffic::{self, Traffic, Walker, Way};
 use crate::vise_abi::{self, HostPtr};
 
 mod hurt;
+use hurt::Stance;
 
 pub const MAX_LIGHTNING_ARCS: usize = 8;
 pub const LIGHTNING_VERTS: usize = 7;
@@ -241,6 +242,8 @@ pub struct HudSnapshot {
     pub hunt_label: &'static str,
     /// What is left of its health (1: unhurt).
     pub health: f32,
+    /// It fights the player, so its health shows even when it is unhurt.
+    pub in_fight: bool,
     pub fx: VisualFxData,
 }
 
@@ -258,6 +261,7 @@ impl Default for HudSnapshot {
             beam_label: "",
             hunt_label: "",
             health: 1.0,
+            in_fight: false,
             fx: VisualFxData::default(),
         }
     }
@@ -1831,15 +1835,19 @@ impl Controller {
     fn load(&mut self, idx: usize, charged: bool) {
         let (class, s) = (self.class, self.s);
         let c = class.charged.as_ref().filter(|_| charged);
+        // (In a fight it stands, so it needn't mind walking up to what it fires at)
+        let (slow, nearest, fights) = (self.fight_charge(), self.shortest_shot(), self.hurt.engaged.is_some());
         let g = &mut self.guns[idx];
         g.charged = c.is_some();
-        (g.charge_s, g.fire_s) = c.map_or((class.charge_s, class.fire_s), |c| (c.charge_s, c.fire_s));
-        g.near = s * if g.charged {
-            CHARGED_NEAR_320
+        (g.charge_s, g.fire_s) = c.map_or((class.charge_s * slow, class.fire_s), |c| (c.charge_s, c.fire_s));
+        g.near = if fights {
+            nearest
+        } else if g.charged {
+            CHARGED_NEAR_320 * s
         } else if class.bow_gun {
-            MOVING_SHOT_NEAR_320
+            MOVING_SHOT_NEAR_320 * s
         } else {
-            class.range_min_320
+            nearest
         };
     }
 
@@ -1856,7 +1864,7 @@ impl Controller {
             picked = self.pick_target(idx, origin, ped, ped_pos, cfg);
         }
         // Once it has begun, it follows its target nearer
-        self.guns[idx].near = self.class.range_min_320 * self.s;
+        self.guns[idx].near = self.shortest_shot();
         let Some((kind, target, pos, sweep_half)) = picked else {
             // Every target is behind a leg; look again shortly (Sovereign keeps turning while it hunts)
             self.guns[idx].cooldown_t = 0.75;
@@ -2116,6 +2124,9 @@ impl Controller {
     /// Keeps the hunt target's position current and drops it when gone, too far or committed long enough.
     fn update_hunt(&mut self, dt: f32, ped: Entity, ped_pos: [f32; 3], cfg: &Config) {
         self.hunt_t += dt;
+        if self.fights_player(cfg) {
+            (self.hunt_active, self.hunt_kind, self.hunt_t) = (true, TargetKind::Player, 0.0);
+        }
         if self.hunt_active {
             let mut ok = true;
             if self.hunt_kind == TargetKind::Player {
@@ -2149,7 +2160,7 @@ impl Controller {
 
     /// Projector `idx` stops firing and cools down.
     fn end_burst(&mut self, idx: usize, cfg: &Config) {
-        let jitter = 0.6 + 0.8 * self.next_rand();
+        let jitter = (0.6 + 0.8 * self.next_rand()) * self.fight_haste();
         let g = &mut self.guns[idx];
         g.state = GunState::Ready;
         g.t = 0.0;
@@ -2988,8 +2999,9 @@ impl Controller {
                 // For a charged shot it eases into its idle (walk and ground speed together, so its feet
                 // stay where they are) until the shot is over and it has straightened up, then walks on
                 let halt = self.lunge_t > 0.0 || self.guns.iter().any(Projector::heavy);
-                // It also stands to let another Reaper by
-                let halt = halt || self.traffic.waiting() || self.leave_soon;
+                // It also stands to let another Reaper by, and while it fights somebody it faces
+                let stance = self.stance(dt, ped_pos, &cfg);
+                let halt = halt || self.traffic.waiting() || self.leave_soon || stance == Some(Stance::Hold);
                 let (walk_to, walk_rate) = if halt { (0.0, 1.6) } else { (1.0, 0.65) };
                 self.walk_blend = lerp(self.walk_blend, walk_to, (dt * walk_rate).min(1.0));
 
@@ -3003,7 +3015,8 @@ impl Controller {
                 let me = Walker { speed: full, ..self.walker() };
                 if let Some(g) = &mut self.gait {
                     // Short strides where another Reaper leaves it little room, and to turn away from one
-                    g.room = if self.traffic.turning_short(self.world_yaw) { 0.0 } else { traffic::room_ahead(&me, &self.walkers) };
+                    // (nor does it leave the place where it fights)
+                    g.room = if stance.is_some() || self.traffic.turning_short(self.world_yaw) { 0.0 } else { traffic::room_ahead(&me, &self.walkers) };
                     step = g.advance(dt, speed_scale * self.walk_blend / bank.walk_duration_s(), halt).travel;
                     self.walk_t = g.phase * bank.walk_duration_s();
                 }
@@ -3026,7 +3039,11 @@ impl Controller {
                     (g.target != [0, 0] || wrap_angle(yaw - self.world_yaw).abs() > MOVING_SHOT_SLACK_RAD).then_some(yaw)
                 });
                 let mut want: Option<(f32, f32)> = None;
-                if let Some(yaw) = aim_yaw {
+                if let Some(stance) = stance {
+                    if let Stance::Face(yaw) = stance {
+                        want = Some((yaw, turn_fast));
+                    }
+                } else if let Some(yaw) = aim_yaw {
                     want = Some((yaw, turn_fast));
                 } else if self.hunt_active {
                     // Engage: close to ~240 m (inside both projector ranges), then hold an arc that keeps
@@ -3064,7 +3081,7 @@ impl Controller {
                 let way = self.traffic.choose(dt, &me, &self.walkers, goal, &see);
                 match way {
                     Way::Turn { yaw, .. } => want = Some((yaw, turn_fast * 2.0)),
-                    Way::Free | Way::Wait => want = detour.map(|d| (d, turn_fast * 2.0)).or(want),
+                    Way::Free | Way::Wait => want = detour.filter(|_| stance.is_none()).map(|d| (d, turn_fast * 2.0)).or(want),
                 }
                 self.want_yaw = want.map_or(self.world_yaw, |w| w.0);
                 self.way_log_t -= dt;
@@ -3344,8 +3361,10 @@ impl Controller {
             let _span = perf::span("legs");
             self.smash_buildings(dt, ped_pos, &cfg);
         }
-        if self.hurt.lying() {
-            self.open_core_light(muzzles[0]);
+        if self.hurt.hangs_open() {
+            for &m in muzzles.iter().take(self.guns.len()) {
+                self.open_core_light(m);
+            }
         }
         let span = perf::span("hits");
         self.take_hits(dt, &muzzles, ped, ped_pos, &cfg);
@@ -3423,6 +3442,7 @@ impl Controller {
             beam_label,
             hunt_label,
             health: self.hurt.health.share(),
+            in_fight: self.hurt.in_fight(),
             fx,
         };
     }
@@ -3760,6 +3780,9 @@ pub unsafe extern "C" fn on_tick(_user: *mut std::ffi::c_void, dt_seconds: f64) 
     direct(&mut guard, (dt_seconds as f32).clamp(0.001, 0.1));
     publish(&guard);
     if let Some(c) = guard.first() {
+        let wanted = config::current().fight && guard.iter().any(|c| !matches!(c.phase, Phase::Inactive | Phase::TakeOff | Phase::Wreck));
+        let player = natives::player_ped_id(c.host).and_then(|p| natives::get_entity_coords(c.host, p)).unwrap_or([f32::NAN; 3]);
+        crate::rockets::tick(c.host, wanted, player);
         crate::weather::tick(c.host, dt_seconds as f32);
         // Keep the cloud layer above the tallest Reaper out (0 when none is)
         let tallest = guard.iter().filter(|c| c.phase != Phase::Inactive).map(|c| c.class.model.height_m).fold(0.0f32, f32::max);

@@ -10,8 +10,8 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::natives;
 use crate::vise_abi::HostPtr;
+use crate::natives;
 
 type V3 = [f32; 3];
 

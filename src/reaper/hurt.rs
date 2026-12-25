@@ -2,6 +2,8 @@
 //! blasts and keeps its health). A Destroyer flinches, staggers, goes down with its firing chamber hanging open,
 //! gets up again, and dies, all with ME3's own animations from the end of Rannoch. ME3 has none for the big two:
 //! they lose their shot, and leave once they have had enough.
+//!
+//! Shot at from nearby, any of them stays where it is and fights (`Engaged`), until the player leaves its zone.
 
 use super::*;
 use crate::anim::{PartTransform, Reel};
@@ -51,11 +53,32 @@ const DUST_SIZE: f32 = 3.2;
 const DUST_S: f32 = 3.0;
 
 /// A hit capital ship's port holds its fire this long (s), and all of them do after a heavy blow.
-const PORT_OUT_S: f32 = 12.0;
+const PORT_OUT_S: f32 = 8.0;
+/// Its ports hang open meanwhile: after a hit into one, and after a heavy blow (s).
+const DAZED_S: [f32; 2] = [5.0, 14.0];
 /// A blast this close to its shape (m) hit it.
 const TOUCH_M: f32 = 5.0;
-/// Once hit, a Reaper goes after whoever did it for this long (s).
+/// Hit from further off than its zone, a Reaper goes after whoever did it for this long (s).
 const GRUDGE_S: f32 = 25.0;
+
+/// Fighting, it lets the player get this far (rad) off where it wants them before it turns, and turns until they are
+/// this near to it.
+const FACE_FROM: f32 = 0.22;
+const FACE_TO: f32 = 0.05;
+/// With the player this close to its middle (m at 320 m), right under it, it stands still.
+const UNDER_320: f32 = 40.0;
+/// The player is gone once this much further off than its zone reaches, for so long (s).
+const ZONE_SLACK: f32 = 1.1;
+const GONE_S: f32 = 5.0;
+/// Nobody has shot at it for this long (s): the fight is over.
+const QUIET_S: f32 = 120.0;
+/// A rocket that goes off in the air this near to it (share of its height) was meant for it.
+const NEAR_MISS: f32 = 0.6;
+/// In a fight it waits this share of its usual time between shots, the big two charge this many times as long (a
+/// rocket takes its time up to their ports), and it fires at what is this near (m at 320 m).
+const HASTE: f32 = 0.45;
+const SLOW_CHARGE: f32 = 2.0;
+const FIGHT_NEAR_320: f32 = 65.0;
 
 /// It is playing a hurt clip, or lying dead at the end of one.
 pub(super) struct Reeling {
@@ -74,11 +97,53 @@ pub(super) struct Reeling {
     rises: bool,
 }
 
+/// It is being fought: where that began, and for how long the player has been out of the zone and has left it
+/// alone (s).
+pub(super) struct Engaged {
+    at: [f32; 2],
+    gone_t: f32,
+    quiet_t: f32,
+    turning: bool,
+}
+
+impl Engaged {
+    /// What it does next, with the player at `ped` and itself at `me`, heading `yaw`: it wants the player `offset`
+    /// off its bow. Or why the fight is over. `zone`: how far that reaches (m).
+    fn next(&mut self, dt: f32, ped: [f32; 2], me: [f32; 2], yaw: f32, offset: f32, zone: f32, s: f32) -> Result<Stance, &'static str> {
+        self.quiet_t += dt;
+        let from_there = (ped[0] - self.at[0]).hypot(ped[1] - self.at[1]);
+        self.gone_t = if from_there > ZONE_SLACK * zone { self.gone_t + dt } else { 0.0 };
+        if self.gone_t > GONE_S {
+            return Err("the player left its zone");
+        }
+        if self.quiet_t > QUIET_S {
+            return Err("nobody has shot at it for a while");
+        }
+        let (x, y) = (ped[0] - me[0], ped[1] - me[1]);
+        let heading = wrap_angle((-x).atan2(y) + offset);
+        let off = wrap_angle(heading - yaw).abs();
+        self.turning = x.hypot(y) > UNDER_320 * s && off > if self.turning { FACE_TO } else { FACE_FROM };
+        Ok(if self.turning { Stance::Face(heading) } else { Stance::Hold })
+    }
+}
+
+/// What it does with its feet in a fight.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Stance {
+    /// Stands.
+    Hold,
+    /// Turns to this heading on short strides.
+    Face(f32),
+}
+
 /// What it has taken, and what is left of it.
 pub(super) struct Hurt {
     pub health: Health,
     watch: Watch,
     pub reel: Option<Reeling>,
+    pub engaged: Option<Engaged>,
+    /// The big two: how much longer their ports hang open (s).
+    dazed_t: f32,
     /// Since it died (s).
     dead_t: f32,
     /// How many of `DEATH_BLASTS` have gone off.
@@ -98,6 +163,8 @@ impl Hurt {
             health: Health::new(health),
             watch: Watch::default(),
             reel: None,
+            engaged: None,
+            dazed_t: 0.0,
             dead_t: 0.0,
             blasts: 0,
             dust: [0; 4],
@@ -115,11 +182,22 @@ impl Hurt {
             natives::stop_ptfx(host, std::mem::take(h));
         }
         self.reel = None;
+        self.engaged = None;
+        self.dazed_t = 0.0;
     }
 
     /// Down, with its chamber hanging open.
     pub fn lying(&self) -> bool {
         self.reel.as_ref().is_some_and(|r| r.what == Reel::Down && (DOWN_OPEN_S..DOWN_UP_S).contains(&r.t))
+    }
+
+    /// What it fires with can be hit though it isn't firing.
+    pub fn hangs_open(&self) -> bool {
+        self.lying() || self.dazed_t > 0.0
+    }
+
+    pub fn in_fight(&self) -> bool {
+        self.engaged.is_some()
     }
 
     /// What the banner says of it ("" when nothing).
@@ -128,6 +206,8 @@ impl Hurt {
             _ if self.health.dead() => "",
             Some(r) if r.what == Reel::Down => if self.lying() { "Down, its core is open" } else { "Staggering" },
             Some(_) => "Staggering",
+            None if self.dazed_t > 0.0 => "Hurt, its ports are open",
+            None if self.engaged.is_some() => "Fighting You",
             None => "",
         }
     }
@@ -154,8 +234,65 @@ impl Controller {
         match g.state {
             GunState::Charging => g.t > 0.5,
             GunState::Firing => true,
-            GunState::Ready => self.hurt.lying(),
+            GunState::Ready => self.hurt.hangs_open(),
         }
+    }
+
+    /// Shot at: if the player is in its zone, it stays here and fights them.
+    fn engage(&mut self, ped_pos: V3) {
+        if let Some(e) = &mut self.hurt.engaged {
+            e.quiet_t = 0.0;
+            return;
+        }
+        let at = [self.world_pos[0], self.world_pos[1]];
+        let d = Self::horiz_dist(self.world_pos, ped_pos);
+        if self.leave_soon || self.hurt.health.dead() || d > self.class.zone_320 * self.s {
+            return;
+        }
+        self.hurt.engaged = Some(Engaged { at, gone_t: 0.0, quiet_t: 0.0, turning: false });
+        // Its answer comes soon, one projector after another
+        for i in 0..self.guns.len() {
+            let soon = 2.0 + 3.5 * i as f32 + 2.0 * self.next_rand();
+            self.guns[i].cooldown_t = self.guns[i].cooldown_t.min(soon);
+        }
+        log::info(&format!("fight: {} fights the player, {d:.0} m off, and stays round ({:.0},{:.0})", self.tag, at[0], at[1]));
+    }
+
+    /// It is being fought, and by somebody it shoots at.
+    pub(super) fn fights_player(&self, cfg: &Config) -> bool {
+        self.hurt.engaged.is_some() && cfg.target_player
+    }
+
+    /// What it does with its feet in a fight; `None` when there is none (any more).
+    pub(super) fn stance(&mut self, dt: f32, ped_pos: V3, cfg: &Config) -> Option<Stance> {
+        let (s, offset) = (self.s, self.patrol_orbit_sign * self.class.hunt_offset);
+        let (me, yaw) = ([self.world_pos[0], self.world_pos[1]], self.world_yaw);
+        let next = self.hurt.engaged.as_mut()?.next(dt, [ped_pos[0], ped_pos[1]], me, yaw, offset, self.class.zone_320 * s, s);
+        let over = match next {
+            _ if self.leave_soon || !cfg.fight => "it has to go",
+            Ok(stance) => return Some(stance),
+            Err(why) => why,
+        };
+        self.hurt.engaged = None;
+        // Back to what it does otherwise, after somebody new
+        self.hunt_active = false;
+        self.hunt_retry_t = 0.0;
+        log::info(&format!("fight: {} goes back to its patrol with {:.0}% left: {over}", self.tag, self.hurt.health.share() * 100.0));
+        None
+    }
+
+    /// The charge, the wait between two shots and the shortest shot are other ones in a fight.
+    pub(super) fn fight_charge(&self) -> f32 {
+        if self.hurt.engaged.is_some() && !self.can_reel() { SLOW_CHARGE } else { 1.0 }
+    }
+
+    pub(super) fn fight_haste(&self) -> f32 {
+        if self.hurt.engaged.is_some() { HASTE } else { 1.0 }
+    }
+
+    pub(super) fn shortest_shot(&self) -> f32 {
+        let usual = self.class.range_min_320;
+        self.s * if self.hurt.engaged.is_some() { usual.min(FIGHT_NEAR_320) } else { usual }
     }
 
     /// The blast's place is on or right beside its real shape.
@@ -187,6 +324,7 @@ impl Controller {
     /// Looks for blasts and bullets that hit it this frame, and lets it feel them.
     pub(super) fn take_hits(&mut self, dt: f32, muzzles: &[V3; MAX_GUNS], ped: Entity, ped_pos: V3, cfg: &Config) {
         self.hurt.health.rest(dt);
+        self.hurt.dazed_t = (self.hurt.dazed_t - dt).max(0.0);
         if !cfg.fight || self.hurt.health.dead() || !matches!(self.phase, Phase::LandedBrace | Phase::Patrol | Phase::Reeling) {
             return;
         }
@@ -196,13 +334,19 @@ impl Controller {
         let blasts = self.hurt.watch.look(self.host, dt, [x - wide, y - wide, z - deep], [x + wide, y + wide, z + 1.15 * tall]);
         let weak_r = self.class.weak_r_320 * self.s;
         let nearest = |at: V3| (0..self.guns.len()).map(|i| (i, dist3(muzzles[i], at))).min_by(|a, b| a.1.total_cmp(&b.1));
-        let mut hits: Vec<(V3, f32, Spot, usize, i32)> = Vec::new();
+        let (mut hits, mut near_miss): (Vec<(V3, f32, Spot, usize, i32)>, _) = (Vec::new(), false);
         for b in blasts {
             let Some((idx, d)) = nearest(b.at) else { continue };
             let weak = d <= weak_r;
             if !(weak && d <= 0.5 * weak_r) && !self.touched_at(b.at) {
-                if perf::enabled() {
-                    log::info(&format!("fight: a blast of kind {} at ({:.0},{:.0},{:.0}) missed {}", b.tag, b.at[0], b.at[1], b.at[2], self.tag));
+                let middle = self.on_body([0.0; 3]);
+                let near = dist3(middle, b.at) < NEAR_MISS * tall && b.at[2] > z + 0.05 * tall;
+                near_miss |= near;
+                if near || perf::enabled() {
+                    log::info(&format!(
+                        "fight: a blast of kind {} at ({:.0},{:.0},{:.0}) missed {}, {:.0} m from its middle and {:.0} m from the player",
+                        b.tag, b.at[0], b.at[1], b.at[2], self.tag, dist3(middle, b.at), dist3(ped_pos, b.at)
+                    ));
                 }
                 continue;
             }
@@ -219,15 +363,19 @@ impl Controller {
                 hits.push((muzzle, fight::BULLET, Spot::Open, idx, -1));
             }
         }
+        if near_miss {
+            self.engage(ped_pos);
+        }
         for (at, force, spot, idx, tag) in hits {
             let lying = self.hurt.lying();
             let blow = self.hurt.health.take(force, spot, lying);
             if tag >= 0 || blow != Blow::Nothing {
                 log::info(&format!(
-                    "fight: {} hit at ({:.0},{:.0},{:.0}) by a blast of kind {tag}, {spot:?}{}: {:.0}% left, {blow:?}",
-                    self.tag, at[0], at[1], at[2], if lying { ", lying" } else { "" }, self.hurt.health.share() * 100.0
+                    "fight: {} hit at ({:.0},{:.0},{:.0}) by a blast of kind {tag}, {spot:?}{}: {:.0}% left, {blow:?}, {:.0} m from the player",
+                    self.tag, at[0], at[1], at[2], if lying { ", lying" } else { "" }, self.hurt.health.share() * 100.0, dist3(ped_pos, at)
                 ));
             }
+            self.engage(ped_pos);
             if tag >= 0 {
                 self.hold_a_grudge(ped, ped_pos, cfg);
                 // (What its end takes, loaded by then)
@@ -281,9 +429,10 @@ impl Controller {
         for i in 0..self.guns.len() {
             if i == idx || heavy {
                 self.end_burst(i, cfg);
-                self.guns[i].cooldown_t = PORT_OUT_S + 4.0 * self.next_rand();
+                self.guns[i].cooldown_t = if heavy { DAZED_S[1] } else { PORT_OUT_S } + 4.0 * self.next_rand();
             }
         }
+        self.hurt.dazed_t = self.hurt.dazed_t.max(DAZED_S[heavy as usize]);
         self.stomp_recoil = if heavy { -7.0 } else { -4.0 } * self.s.min(4.0);
         self.stomp_roll_kick = if self.next_rand() < 0.5 { 1.0 } else { -1.0 } * if heavy { 0.05 } else { 0.03 };
         if blow == Blow::Dead {
@@ -502,9 +651,9 @@ impl Controller {
         self.hurt.dead_t = self.hurt.dead_t.max(WRECK_S);
     }
 
-    /// How brightly its core glows, by fits and starts, while it lies there with it hanging open.
+    /// How brightly its core glows, by fits and starts, while it hangs open.
     pub(super) fn open_core_glow(&self) -> f32 {
-        if !self.hurt.lying() || self.hurt.health.dead() {
+        if !self.hurt.hangs_open() || self.hurt.health.dead() {
             return 0.0;
         }
         0.6 + 0.3 * (self.clock_t * 17.0).sin() * (self.clock_t * 5.3).sin()
@@ -513,5 +662,50 @@ impl Controller {
     /// ... and the red light it throws.
     pub(super) fn open_core_light(&self, at: V3) {
         natives::draw_light(self.host, at, 255, 28, 36, 160.0, 1300.0 * self.open_core_glow());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn begun() -> Engaged {
+        Engaged { at: [0.0; 2], gone_t: 0.0, quiet_t: 0.0, turning: false }
+    }
+
+    /// One at the origin that heads north (yaw 0), its zone 1500 m, 2 km tall.
+    fn next(e: &mut Engaged, dt: f32, ped: [f32; 2], yaw: f32) -> Result<Stance, &'static str> {
+        e.next(dt, ped, [0.0; 2], yaw, 0.0, 1500.0, 6.25)
+    }
+
+    #[test]
+    fn it_stands_and_turns_to_face_the_player() {
+        let mut e = begun();
+        assert_eq!(next(&mut e, 0.1, [0.0, 800.0], 0.0), Ok(Stance::Hold));
+        assert_eq!(next(&mut e, 0.1, [120.0, 800.0], 0.0), Ok(Stance::Hold), "a few steps aside don't move it");
+        // To its left (west) is a positive heading; it turns until it nearly faces them
+        let Ok(Stance::Face(to)) = next(&mut e, 0.1, [-800.0, 0.0], 0.0) else { panic!("it doesn't turn") };
+        assert!((to - std::f32::consts::FRAC_PI_2).abs() < 1e-3, "{to}");
+        assert!(matches!(next(&mut e, 0.1, [-800.0, 0.0], to - 0.1), Ok(Stance::Face(_))));
+        assert_eq!(next(&mut e, 0.1, [-800.0, 0.0], to - 0.01), Ok(Stance::Hold));
+        assert_eq!(next(&mut e, 0.1, [-800.0, 0.0], to - 0.2), Ok(Stance::Hold));
+        // Right under it, it doesn't spin after them
+        assert_eq!(next(&mut e, 0.1, [-200.0, 0.0], 0.0), Ok(Stance::Hold));
+    }
+
+    #[test]
+    fn the_fight_ends_outside_the_zone_or_when_it_goes_quiet() {
+        let mut e = begun();
+        for _ in 0..200 {
+            assert!(next(&mut e, 0.1, [0.0, 1600.0], 0.0).is_ok(), "just past the edge it goes on");
+        }
+        // Out for a moment and back in again
+        assert!(next(&mut e, 4.0, [0.0, 1700.0], 0.0).is_ok());
+        assert!(next(&mut e, 0.1, [0.0, 1400.0], 0.0).is_ok());
+        assert!(next(&mut e, 4.0, [0.0, 1700.0], 0.0).is_ok());
+        assert_eq!(next(&mut e, 4.0, [0.0, 1700.0], 0.0), Err("the player left its zone"));
+        let mut e = begun();
+        assert!(next(&mut e, QUIET_S - 1.0, [0.0, 800.0], 0.0).is_ok());
+        assert_eq!(next(&mut e, 2.0, [0.0, 800.0], 0.0), Err("nobody has shot at it for a while"));
     }
 }

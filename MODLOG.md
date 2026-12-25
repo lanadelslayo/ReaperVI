@@ -2434,3 +2434,44 @@ The zip has 50 files: the tracked ones without this log, the plugin and the app.
 2. Next idea offered for the fights: calling in an orbital strike as the finisher, as on Rannoch, and an end of their own for Sovereign and Harbinger.
 3. Offers: ME3's cutscene model for Sovereign, `SOV_Land` for its landing, a warning in game when the Reapers would be black.
 4. A hind leg may brush past a front one when stepping straight off a sheer 33 m wall.
+
+## 2026-12-25 — They stay to fight, and rockets reach them
+
+**The user after a first fight by hand (08:16–08:34, 0.9.1 `e8533f6d…`):** "They are incredibly difficult to drive away. I lost count of how many rockets I fired, and I think a fair number of them auto detonate before actually reaching the reaper because of how tall it is. They're constantly moving, and because they're so massive they're out of range almost as soon as they're in range". The Destroyer is "great to fight", but "it's always moving". Then: "having H and S at the very least stay within it's area when "engaged" in battle by the player might be a good idea, and if the player leaves the engagement zone they just resume their patrols".
+
+**Backup:** `backup\engage-20261225\` (sources, tools, scripts, documents, and the installed `ReaperVI.asi` and `ReaperVI.ini`).
+
+### What the log of that session says
+- Sovereign took 10 rockets and had 88% left. Harbinger took 114 over 7.5 minutes before it left: 105 on the armour (20 each) and 9 on a shut port. **Not one of the 124 hit an open port.** The Destroyer took 20 in 77 s, 4 of them into its open core.
+- They were never still. `Phase::Patrol` only stood for a charged shot. With the player nearer than `swing_aside_320` (1,062 m for Sovereign, 500 m for Harbinger) they turned aside and walked on past, so their ports looked away. The hits on Harbinger wander over 5.7 km.
+
+### Causes and changes
+- **Rockets that burst on the way.** The first attempt was wrong: it raised the launcher's range (`PED::_SET_PROJECTILE_RANGE_FOR_PED`), which has nothing to do with it. What ends a rocket is a countdown of 5 seconds. See "The user's second fight" below.
+- **The zone** (`hurt::Engaged`, `ReaperClass::zone_320`): 1,500 m round where a big one stood when it was first shot at, 400 m for the Destroyer. A hit starts it, and so does a blast in the air within 0.6 of its height from its middle. While it lasts the Reaper stands; once the player is 0.22 rad off where it wants them it turns on its shortest strides until 0.05 rad, and right under it (250 m, 20 m) it stands still. It ends 5 s after the player is 10% outside, or after 120 s without a shot. Its health stays as it is.
+- **In a fight** it waits 0.45 of the usual time between shots, and its first answer comes within 2 to 11 s. The big two charge for 5.6 s instead of 2.8, so a rocket has time to get up there, and fire at what is 406 m off or more (Sovereign: 812 before).
+- **Fewer rockets for the big two:** Sovereign 500 (was 1,800), Harbinger 700 (was 2,400): 25 and 35 rockets on the armour, 5 and 7 into open ports. The weak point reaches 75 m round a port (was 50). After a hit into one the ports hang open and glow for 5 s, after a heavy blow for 14. The Destroyer's health is unchanged.
+- **The log** gives how far from the player each rocket went off, and lists near misses without `perf_log`.
+
+**Build:** `ReaperVI.asi` 834,048 B, SHA-256 `2385915e9bca5dd3bdef9777f42c8de1bcfeb1b4332f19ab65932b4c0557c521`, 0 warnings, 58 tests passed (13 ignored), two of them new. Installed in LarpMoreBetter; the user's `ReaperVI.ini` is unchanged.
+
+### The user's second fight (10:20–10:32, build `2385915e…`)
+"S isn't moving so I think it's in engagement mode but no health bar has appeared despite me firing a lot of rockets at it." From the log and the running game (read only, apart from one native call, below):
+
+- **The zone works.** Sovereign stood from the first near miss, turned its ports to the player, went back to its patrol with its damage when they left the zone (10:30:48, 17% left), and stood again when they fired from 1,248 m (10:31:50).
+- **Every rocket went off 640 to 656 m from the player**, 85 m short of the nearest port. When the player went closer, five in a row went into the open port and it left, 3.5 s after the first (no-reload was on).
+- **The range had no effect.** The launcher's range is 225 m (`+0x1A4` of its data) and its rockets fly 645 m regardless. The native also wants the weapon's type (`0x81F9D8A3`), and the plugin gave it `0x1FEF3CBD`, which `GET_SELECTED_PED_WEAPON` returns. Set by hand with the right one through the DevBridge, the next rockets still went off at 654 to 656 m.
+- **The real limit** was found by recording five rockets from the game's list of projectiles (pointer at RVA `0x99AAF70`, 256 items of 784 bytes, in use when the low 17 bits of their word at `+0x28` are all set). In an item: weapon `+0x16C`, place `+0x250`, **time left `+0x2B4`**, age `+0x2B8`, time in flight `+0x2BC`, start `+0x2E0`. Time left and time in flight add up to 5.000 in all readings. The code at `0x3B01976` takes each frame's time off it and blows the rocket up at zero. A rocket does 85 m/s on average over its first 1.3 s and 114 over 3.2 s.
+- **The health bar** was only drawn once a Reaper had lost health. The bar seen was the beam's charge.
+
+**Changes:**
+- `src/rockets.rs` (new) replaces `fight::Reach`. While a Reaper is out, a rocket of the player's gets 14 s in all, once, 1.2 s after the shot. It must have been fired from a launcher (`WEAPON::_IS_WEAPON_LAUNCHER`), within 100 m of where the player is, and have done 70 m/s on average, which leaves grenades out. Only that rocket's own countdown is written; none of the game's code or data for later ones is. The code at `0x25688A3` (7 bytes) and `0x3B01976` (16 bytes) must be as it was read, and the list's item size 784, or nothing is done and the log says so.
+- The health bar shows from the moment a fight starts (`HudSnapshot::in_fight`).
+
+**Build:** `ReaperVI.asi` 833,024 B, SHA-256 `21bab7bdf060eebe93e7b2dcaec8447dba675a7f80e82984c7a4ce1f2337136a`, 0 warnings, 59 tests passed (13 ignored). Installed in LarpMoreBetter once the user had closed the game; the build before it (`2385915e…`) and the unchanged `ReaperVI.ini` are in `backup\rockets-20261225\`.
+
+**Not yet checked in game:** rockets past 656 m, whether they still hit the hull that far out, and the health bar.
+
+### Pending
+1. Check the build above in game: `fight:` lines more than 660 m from the player. The user on five rockets into an open port, with no-reload on: "Might be too quick for just a normal rocket launcher but it's fine for now". So the big two's health stays as it is until they say otherwise.
+2. News helicopters circling the Reapers (the user's idea; recommended as the next thing). Military helicopters in invasions, drawing fire and doing little damage: the user isn't sure, and neither am I.
+3. The orbital strike as a finisher, and the rest of the list in the section above.
