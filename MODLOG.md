@@ -2475,3 +2475,54 @@ The zip has 50 files: the tracked ones without this log, the plugin and the app.
 1. Check the build above in game: `fight:` lines more than 660 m from the player. The user on five rockets into an open port, with no-reload on: "Might be too quick for just a normal rocket launcher but it's fine for now". So the big two's health stays as it is until they say otherwise.
 2. News helicopters circling the Reapers (the user's idea; recommended as the next thing). Military helicopters in invasions, drawing fire and doing little damage: the user isn't sure, and neither am I.
 3. The orbital strike as a finisher, and the rest of the list in the section above.
+
+## 2026-12-25 — v0.10.0: crushing, ME3's take-off, full-size textures and the fights, as a release
+
+**Asked for:** "Update the GitHub and anything related if you could please", then, offered a release after a test of the two newest fixes: "Full update and release please. I'll test the fixes for myself later on".
+
+- Everything in the four sections above, the three faults below, and the version: 0.10.0 in `Cargo.toml`, `Cargo.lock`, `app/ReaperVISetup.cs` and `app/app.manifest`. "Unreleased" in `CHANGELOG.md` became v0.10.0.
+- **Backup:** `backup\release-0.10.0-20261225\` (the files before, the 0.9.1 app, and the plugin that was installed, `21bab7bd…`).
+
+### Three faults found while filming for the user's post
+The user, watching the camera work: "Think there may be something up with the textures there", "There seem to be beam objects spawning above the reapers in the sky", "And their beam just goes through other reapers", "Perhaps the code should check for other reapers in the proposed firing line". The release was held for them.
+
+**1. Black from far off (`src/sheets.rs`, new).**
+- **Seen:** on a fresh start Harbinger came down flat black. `vise.log` showed the legs' sheets read 29 s after the call and the hull's after about 48 s. Moving the camera nearer in steps (fov 60): legs at 1,700 m, hull at 1,400 m.
+- **Cause:** a texture's record counts its three largest sizes apart (`b & 7` = 3; of the game's 352,461 textures none has more). The game reads a sheet when one of those three would show, and takes the smaller ones as loaded with the model. For added sheets nothing loads them. `vise-textures` means to, but `vise.log` says "texture-set entry points differ; cannot request added base mips": it compares 8 bytes at four functions (RVA `0x4F66960`, `0x2EAEB0`, `0x4E3EE00`, `0x4E3AF50`), and in the running game the first has the launcher's `E8 96 96 08 FB 0F 1F 40 00` where the file has `65 48 8B 04 25 58 00 00 00` (`mov rax, gs:[58h]`). The function does the same. The same line is in VODKA's log.
+- v0.10.0's 4096 sheets made it worse: with 2048 sheets the three sizes reach down to 512 instead of 1024, so they were read from twice as far.
+- **Fix:** the plugin makes the request itself, as `vise-textures` would: the keys of the installed `.dgtex` files, looked up (`0x4F66960`), asked for as one set (`0x2EAEB0`), and watched until loaded (`0x4E3EE00`). Only if those functions are as expected (either form of the changed instruction) and the game's lists (`0x98CC208`, `0x98CC210`, `0x98D26A0`) have room. About 1 MB.
+- **In game:** "sheets: the small sizes of 16 are loaded" at the start of every session. Harbinger textured from its first picture in the sky, 3.5 km off, to the ground; Sovereign and Harbinger textured at 2 to 3 km.
+- **Tried and dropped:** keeping the waiting parts near the player (the game reads only for what is in view), and records with 4 or 7 sizes counted apart. Both of those crashed the game (`crashes.log`, processes 125832 and 126608). The sheets are as they were.
+
+**2. Loose pieces of beam in the sky (`src/rig.rs`).**
+- Cores and rods not in use were hidden and moved up, rods 1,200 m over the projector, and the game goes on drawing some that were told to hide.
+- Sent to 600 m under the ground instead, they lay about Sovereign's hull, 490 to 556 m up. **The game brings back at once what is put 200 m down or more, to 20 m above whatever stands there** (13 depths tried, frame by frame: -180 stays, -200 doesn't). Body parts waiting for the rest had that too (they were sent to 2,200 m down).
+- **Fix:** all of them wait at -180 m (`STOWED_Z`). In game with all three out: all 117 cores and rods there.
+
+**3. Beams through other Reapers (`src/shape.rs`, `src/reaper.rs`).**
+- The game's ray leaves out every Reaper's parts, so only a Reaper's own legs were tested.
+- **Fix:** `shape::first_other` finds where a line first meets the real mesh of any other Reaper, to within a metre. A target behind one isn't taken, a charged shot stands down, and a beam that one walks into ends on its hull (after 1.2 s the burst ends).
+- **In game:** "harbinger doesn't fire at what is behind another Reaper". A beam ending on a hull wasn't seen (it is covered by a unit test).
+
+**Backup:** `backup\beams-20261225\` (sources, the plugin before, `a4583481…`, and the 16 installed `.dgtex`).
+
+**Also seen:**
+- One crash as a save was loading, at 12:05:01: `vise-textures.asi` `+0x285A9`, `0xC0000409` (it aborted). It had logged nothing since "loaded plugin" 100 s earlier, and ReaperVI had only loaded. The next start with the same files was fine, and Windows' event log has no other like it in the last six days.
+- In LarpMoreBetter `F3` also opens and closes the game's achievements window. The README says how to keep them apart.
+- With HDR on in the launcher, captures are grey.
+
+**The pictures:** the camera script and helpers are in the scratch folder. For them HDR, the frame counter, the banner, the blip and aiming at the player were off for a while (`lmb.toml`, `ReaperVI.ini`; backup `backup\photos-20261225\`, saves in `backup\saves-20261225-photos\`). Both files are back as they were, byte for byte. The best are in `captures\post-20261225\` (not in git).
+
+**Checks:**
+- 0 warnings; `cargo test --release --offline`: 61 passed, 13 ignored.
+- **In normal play,** with the user's own settings back: Sovereign called with `F8`, textured, firing from its port, 719 m away.
+- The released `ReaperVI.asi` is the file tested in game (849,408 B, `4a03db07…`). A later build, after a comment was reworded, differs from it only in the build time and the debug id.
+- **Full setup check** (`python setup_reaper.py` from the release folder, into a made-up launcher holding only `vise_core.dll` and three of VISE's plugins, `st13` in the scratch folder): exit 0 in 7 min 32 s. It built 605 assets, 16 textures and 100 sounds, and every one matches what is installed, as do the generated files in `src`, `reaper_vi_audio.luau` and `ReaperVI.asi`. It made the data link itself. The two test links were removed afterwards without touching what they pointed at.
+- **Not checked in game:** whether rockets now get past 656 m and still hit the hull that far out, and the health bar from the start of a fight. The release notes say so. (The log does say "fly for up to 14 s", and rockets set off by a script did last 14 s, but all of them hit a building or stopped within 120 m.)
+
+@PUBLISHED@
+
+### Pending
+1. The user's test of the two fixes. In the log: `fight: rockets from launcher … fly for up to 14 s`, then hits or blasts more than 660 m from the player.
+2. News helicopters circling the Reapers (recommended as the next thing). Military helicopters in invasions: undecided.
+3. The orbital strike as a finisher, and the rest of the list in "Fighting back" above.

@@ -136,6 +136,33 @@ pub fn blocks(from: V3, to: V3, margin: f32) -> bool {
     PLACED.lock().is_ok_and(|all| all.iter().any(|p| p.blocks(from, to, margin)))
 }
 
+/// Where a line from `from` to `to` first meets a Reaper other than `id`, to within a metre.
+pub fn first_other(id: usize, from: V3, to: V3) -> Option<V3> {
+    PLACED.lock().ok().and_then(|all| first_of(all.iter().filter(|p| p.id != id), from, to))
+}
+
+fn first_of<'a>(all: impl Iterator<Item = &'a Placed>, from: V3, to: V3) -> Option<V3> {
+    let mut end = to;
+    let mut met = false;
+    for p in all.filter(|p| p.shape.0.iter().any(|q| q.radius > 0.0)) {
+        if !p.blocks(from, end, 0.0) {
+            continue;
+        }
+        met = true;
+        // Halved down to where it is just met: clear up to `near`, met by `end`
+        let mut near = from;
+        while dot(sub(end, near), sub(end, near)) > 1.0 {
+            let mid: V3 = std::array::from_fn(|k| (near[k] + end[k]) / 2.0);
+            if p.blocks(from, mid, 0.0) {
+                end = mid;
+            } else {
+                near = mid;
+            }
+        }
+    }
+    met.then_some(end)
+}
+
 /// Reaper `id`, as last placed, meets any of `lines`.
 pub fn touches(id: usize, lines: &[[V3; 2]]) -> bool {
     PLACED.lock().is_ok_and(|all| all.iter().find(|p| p.id == id).is_some_and(|p| lines.iter().any(|[a, b]| p.blocks(*a, *b, 0.0))))
@@ -473,6 +500,11 @@ mod tests {
         // It faces +Y now. The Reaper stands at (100, 0) and is turned a quarter too, so it faces -X
         let p = Placed { id: 0, shape, pos: [100.0, 0.0, 0.0], inv: conj(anim::quat_from_zxy(0.0, 0.0, std::f32::consts::FRAC_PI_2)), pose };
         assert!(p.blocks([0.0, 1.0, 5.0], [200.0, 1.0, 5.0], 0.0));
+        // A beam along the same line stops on it, and one over it doesn't
+        let at = first_of([&p].into_iter(), [0.0, 1.0, 5.0], [200.0, 1.0, 5.0]).unwrap();
+        assert!((100.0..101.1).contains(&at[0]) && (at[1] - 1.0).abs() < 0.01, "{at:?}");
+        assert_eq!(first_of([&p].into_iter(), [0.0, 1.0, 15.0], [200.0, 1.0, 15.0]), None);
+        assert_eq!(first_of([&p].into_iter(), [0.0, 1.0, 5.0], [90.0, 1.0, 5.0]), None);
         assert!(!p.blocks([0.0, 1.0, 12.0], [200.0, 1.0, 12.0], 0.0)); // over it
         assert!(!p.blocks([100.5, -50.0, 5.0], [100.5, 50.0, 5.0], 0.0)); // past its face
         assert!(!p.blocks([0.0, 1.0, 5.0], [99.0, 1.0, 5.0], 0.0)); // in front of it

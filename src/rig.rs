@@ -228,7 +228,7 @@ impl ReaperRig {
                     self.slots[i].timer += dt;
                     if natives::has_model_loaded(host, spec.model_hash) || self.slots[i].timer > 1.5 {
                         if !queued_this_tick {
-                            let stage = [anchor[0], anchor[1], self.parked_z()];
+                            let stage = [anchor[0], anchor[1], STOWED_Z];
                             if let Some(tid) = object_spawn::submit_create_object(host, spec.model_hash, stage, false) {
                                 self.slots[i].task_idx = Some(tid);
                                 self.slots[i].state = SlotState::SpawnQueued;
@@ -336,13 +336,6 @@ impl ReaperRig {
             }
             self.fade_next = (self.fade_next + 1) % n;
         }
-    }
-
-    /// Until all of its parts are there they wait this deep, out of sight: the game goes on drawing some that
-    /// were told to hide (a leg and a joint of the Destroyer's hung in the sky as it came together, user
-    /// 2026-12-24).
-    fn parked_z(&self) -> f32 {
-        -self.model.height_m - 200.0
     }
 
     /// Shows every body part at once, and any that spawn later as they come.
@@ -511,7 +504,7 @@ impl ReaperRig {
         let world_q = anim::quat_from_zxy(world_pitch_roll[0], world_pitch_roll[1], world_yaw);
 
         let reach = &self.reach;
-        let parked = (!self.revealed).then(|| self.parked_z());
+        let parked = (!self.revealed).then_some(STOWED_Z);
         // Puts a part where its bone is; false if it was left where it is
         let place = |slot: &mut PartSlot, i: usize, local_pos: [f32; 3], local_quat: [f32; 4]| -> bool {
             if slot.state != SlotState::Ready {
@@ -579,7 +572,7 @@ impl ReaperRig {
                 natives::set_entity_coords_no_offset(host, h, pos);
                 natives::set_entity_rotation_rad(host, h, [world_pitch_roll[0], clock_t * 6.5 * spin_dir, world_yaw]);
             } else if self.show(host, slot_i, false) {
-                natives::set_entity_coords_no_offset(host, h, [pos[0], pos[1], pos[2] + 30.0 * self.scale]);
+                natives::set_entity_coords_no_offset(host, h, [pos[0], pos[1], STOWED_Z]);
             }
         }
     }
@@ -617,7 +610,7 @@ impl ReaperRig {
                 let idx = base_slot + k;
                 if self.slots[idx].state == SlotState::Ready && self.show(host, idx, false) {
                     let h = self.slots[idx].handle;
-                    natives::set_entity_coords_no_offset(host, h, [from[0], from[1], from[2] + 1200.0]);
+                    natives::set_entity_coords_no_offset(host, h, [from[0], from[1], STOWED_Z]);
                 }
             }
             return;
@@ -658,7 +651,7 @@ impl ReaperRig {
                 natives::set_entity_coords_no_offset(host, h, pos);
                 natives::set_entity_rotation_rad(host, h, [pitch, roll, yaw]);
             } else if self.show(host, idx, false) {
-                natives::set_entity_coords_no_offset(host, h, [from[0], from[1], from[2] + 1200.0]);
+                natives::set_entity_coords_no_offset(host, h, [from[0], from[1], STOWED_Z]);
             }
         }
     }
@@ -691,6 +684,12 @@ impl ReaperRig {
         }
     }
 }
+
+/// How deep what isn't in use waits, out of sight: cores, rods, and body parts until all of them are there.
+/// The game goes on drawing some that were told to hide. And no deeper: what is put 200 m down or more it
+/// brings back at once, to 20 m above whatever stands there, which may be the Reaper itself. Spare rods lay
+/// about its hull like that (user, 2026-12-25: "beam objects spawning above the reapers in the sky").
+const STOWED_Z: f32 = -180.0;
 
 /// Parts that never collide.
 fn is_glow(name: &str) -> bool {

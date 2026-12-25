@@ -409,6 +409,8 @@ struct Controller {
     legs_valid: bool,
     /// Shots refused or cut short because a leg was in the way (logged every 10th).
     leg_blocks: u32,
+    /// Shots not taken because another Reaper stood in the way.
+    other_blocks: u32,
     leg_skip_logged: bool,
 
     blip: i32,
@@ -585,6 +587,7 @@ fn new_controller(host: HostPtr, class: &'static ReaperClass, index: usize) -> C
         buildings: Buildings::new(class.model.leg_capsules.len()),
         legs_valid: false,
         leg_blocks: 0,
+        other_blocks: 0,
         leg_skip_logged: false,
         blip: 0,
         snapshot: HudSnapshot::default(),
@@ -1519,6 +1522,21 @@ impl Controller {
         self.legs_valid = true;
     }
 
+    /// True if a beam from `origin` to `target` would pass through one of its own legs or meet another Reaper.
+    fn shot_blocked(&mut self, origin: [f32; 3], target: [f32; 3]) -> bool {
+        if self.beam_blocked(origin, target) {
+            return true;
+        }
+        let other = crate::shape::first_other(self.shape_id, origin, target).is_some();
+        if other {
+            self.other_blocks += 1;
+            if matches!(self.other_blocks, 1 | 10 | 100 | 1000) {
+                log::info(&format!("reaper: {} doesn't fire at what is behind another Reaper ({} so far)", self.tag, self.other_blocks));
+            }
+        }
+        other
+    }
+
     /// True if a beam from `origin` to `target` would pass through one of Sovereign's legs.
     /// A leg whose capsule already contains the projector is skipped (logged once), so a wrong
     /// radius can't stop the projectors from ever firing.
@@ -1576,7 +1594,7 @@ impl Controller {
     /// Sweep half-length that keeps a shot at `pos` clear of the legs: the full sweep, a short one,
     /// none, or `None` if even the centre line is blocked.
     fn sweep_clearance(&mut self, idx: usize, origin: [f32; 3], pos: [f32; 3]) -> Option<f32> {
-        if self.beam_blocked(origin, pos) {
+        if self.shot_blocked(origin, pos) {
             return None;
         }
         let dx = pos[0] - origin[0];
@@ -1588,7 +1606,7 @@ impl Controller {
         for half in [full, full * 0.35] {
             let a = [pos[0] + axis[0] * half, pos[1] + axis[1] * half, pos[2]];
             let b = [pos[0] - axis[0] * half, pos[1] - axis[1] * half, pos[2]];
-            if !self.beam_blocked(origin, a) && !self.beam_blocked(origin, b) {
+            if !self.shot_blocked(origin, a) && !self.shot_blocked(origin, b) {
                 return Some(half);
             }
         }
@@ -1597,8 +1615,8 @@ impl Controller {
 
     /// Picks projector `idx`'s target: player in its cone, else closest vehicle, else closest ped,
     /// else a random ground point in its cone. Never the entity another projector is already on,
-    /// and never one Sovereign would have to fire through its own legs to hit. `None` if every
-    /// choice is blocked by a leg. Returns the target and its clear sweep half-length.
+    /// and never one it would have to fire through its own legs or another Reaper to hit. `None` if
+    /// every choice is blocked. Returns the target and its clear sweep half-length.
     fn pick_target(&mut self, idx: usize, origin: [f32; 3], ped: Entity, ped_pos: [f32; 3], cfg: &Config) -> Option<(TargetKind, Entity, [f32; 3], f32)> {
         let taken: Vec<Entity> = self
             .guns
@@ -1827,7 +1845,7 @@ impl Controller {
     fn note_leg_block(&mut self, what: &str) {
         self.leg_blocks += 1;
         if self.leg_blocks == 1 || self.leg_blocks % 10 == 0 {
-            log::info(&format!("reaper: {what}: a leg is in the line of fire ({} so far)", self.leg_blocks));
+            log::info(&format!("reaper: {what}: a leg or another Reaper is in the line of fire ({} so far)", self.leg_blocks));
         }
     }
 
@@ -2219,8 +2237,9 @@ impl Controller {
                     }
                     // A charged shot waits until it has planted its feet and drawn back
                     let ready = g.t >= g.charge_s && (!g.charged || self.lunge_t >= LUNGE_BACK_S);
-                    if ready && self.beam_blocked(origin, g.aim_center) {
-                        // The target moved behind a leg while charging: stand down instead of firing through it
+                    if ready && self.shot_blocked(origin, g.aim_center) {
+                        // The target moved behind a leg or another Reaper while charging: stand down instead of
+                        // firing through it
                         let name = g.name;
                         let gm = &mut self.guns[idx];
                         gm.state = GunState::Ready;
@@ -2295,10 +2314,14 @@ impl Controller {
                         origin[2] + (aim[2] - origin[2]) * 1.18,
                     ];
                     let hit = natives::probe_los(self.host, origin, far_pt, self.rig.hull_handle()).unwrap_or(aim);
-                    let hit = if self.beam_blocked(origin, hit) {
+                    // Another Reaper walked into the beam: it ends on its hull
+                    let other = crate::shape::first_other(self.shape_id, origin, hit);
+                    let leg = self.beam_blocked(origin, hit);
+                    let hit = if leg || other.is_some() {
                         // The sweep or the target crossed behind a leg: hold the beam at the last clear
                         // point (the leg's edge) instead of firing through it. Only if the line stays
-                        // blocked for over 1.2 s (target walked behind the leg) does the burst end.
+                        // blocked for over 1.2 s (target walked behind the leg, or another Reaper stands in
+                        // the way) does the burst end.
                         let blocked_t = self.guns[idx].blocked_t + dt;
                         self.guns[idx].blocked_t = blocked_t;
                         if blocked_t > 1.2 {
@@ -2310,10 +2333,10 @@ impl Controller {
                             gm.afterburn = 1.0;
                             gm.cooldown_t = interval * 0.4;
                             gm.target = [0, 0];
-                            self.note_leg_block(&format!("{name} projector ends its burst (target behind a leg)"));
+                            self.note_leg_block(&format!("{name} projector ends its burst (target behind {})", if leg { "a leg" } else { "another Reaper" }));
                             continue;
                         }
-                        self.guns[idx].last_clear_hit
+                        other.filter(|_| !leg).unwrap_or(self.guns[idx].last_clear_hit)
                     } else {
                         let gm = &mut self.guns[idx];
                         gm.blocked_t = 0.0;
@@ -3783,6 +3806,9 @@ pub unsafe extern "C" fn on_tick(_user: *mut std::ffi::c_void, dt_seconds: f64) 
         let wanted = config::current().fight && guard.iter().any(|c| !matches!(c.phase, Phase::Inactive | Phase::TakeOff | Phase::Wreck));
         let player = natives::player_ped_id(c.host).and_then(|p| natives::get_entity_coords(c.host, p)).unwrap_or([f32::NAN; 3]);
         crate::rockets::tick(c.host, wanted, player);
+        if player[0].is_finite() {
+            crate::sheets::tick(dt_seconds as f32);
+        }
         crate::weather::tick(c.host, dt_seconds as f32);
         // Keep the cloud layer above the tallest Reaper out (0 when none is)
         let tallest = guard.iter().filter(|c| c.phase != Phase::Inactive).map(|c| c.class.model.height_m).fold(0.0f32, f32::max);

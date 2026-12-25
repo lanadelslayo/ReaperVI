@@ -1,8 +1,8 @@
 # Changelog
 
-Every version of ReaperVI, newest first. v0.8.0, v0.9.0 and v0.9.1 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
+Every version of ReaperVI, newest first. v0.8.0, v0.9.0, v0.9.1 and v0.10.0 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
 
-## Unreleased
+## v0.10.0 (2026-12-25)
 
 Run the setup again for this one: the textures, two animation banks and eight sounds are new.
 
@@ -21,6 +21,11 @@ Run the setup again for this one: the textures, two animation banks and eight so
 ### Changed
 - **Sharper textures for Sovereign and Harbinger.** The builder used to shrink Mass Effect 3's 4096×4096 sheets to 2048 (colour) and 1024 (surface detail). They are now used at full size.
 - **The hotkeys send a Reaper away properly.** Pressed again, it takes off instead of vanishing. Press once more and it is gone at once.
+
+### Fixed
+- **Reapers are no longer black from far off** (`src/sheets.rs`). The game only loaded their textures within about 1.5 to 3 km, so one coming down was a flat black shape until it had landed. Now the small sizes of every texture are loaded from the start. VISE means to do this for added textures, but takes a change the launchers make for a different game version, and leaves it.
+- **Beams don't go through other Reapers.** One picks another target if a Reaper stands in the way, and if one walks into a beam, the beam ends on its hull.
+- **No more loose pieces of beam in the sky.** The spare ones were kept above the Reaper, and the game draws some of them though they are hidden. They are kept under the ground now.
 
 ## v0.9.1 (2026-12-24)
 
