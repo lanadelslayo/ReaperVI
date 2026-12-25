@@ -57,6 +57,8 @@ pub struct Config {
     pub fight: bool,
     /// Multiplies what they can take. Counts from the next one that comes.
     pub reaper_toughness: f32,
+    /// How many news helicopters come to film them (`news.rs`); 0 for none.
+    pub news_helicopters: f32,
     /// Parts that ride the same bone are attached to one of them, so far fewer are moved each frame.
     /// Read when it spawns.
     pub attach_parts: bool,
@@ -103,6 +105,7 @@ impl Default for Config {
             crush: true,
             fight: true,
             reaper_toughness: 1.0,
+            news_helicopters: 2.0,
             attach_parts: true,
             invasions: true,
             invasion_gap_min: 20.0,
@@ -177,6 +180,7 @@ pub fn load_or_create(dir: &Path) -> Config {
                 "crush" => cfg.crush = v.eq_ignore_ascii_case("true") || v == "1",
                 "fight" => cfg.fight = v.eq_ignore_ascii_case("true") || v == "1",
                 "reaper_toughness" => if let Ok(n) = v.parse::<f32>() { cfg.reaper_toughness = n.clamp(0.1, 10.0); },
+                "news_helicopters" => if let Ok(n) = v.parse::<f32>() { cfg.news_helicopters = n.clamp(0.0, crate::news::MOST as f32).round(); },
                 "attach_parts" => cfg.attach_parts = v.eq_ignore_ascii_case("true") || v == "1",
                 "invasions" => cfg.invasions = v.eq_ignore_ascii_case("true") || v == "1",
                 "invasion_gap_min" => if let Ok(n) = v.parse::<f32>() { cfg.invasion_gap_min = n.clamp(1.0, 600.0); },
@@ -267,6 +271,7 @@ buildings = {}\n\
 crush = {}\n\
 fight = {}\n\
 reaper_toughness = {:.2}\n\
+news_helicopters = {:.0}\n\
 attach_parts = {}\n\
 invasions = {}\n\
 invasion_gap_min = {:.0}\n\
@@ -302,6 +307,7 @@ perf_log = {}\n",
         c.crush,
         c.fight,
         c.reaper_toughness,
+        c.news_helicopters,
         c.attach_parts,
         c.invasions,
         c.invasion_gap_min,

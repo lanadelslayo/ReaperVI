@@ -648,6 +648,7 @@ pub fn shutdown() {
             g[i].despawn_now();
         }
         if let Some(c) = g.first() {
+            crate::news::shutdown(c.host);
             crate::weather::shutdown(c.host);
         }
         g.clear();
@@ -3781,6 +3782,18 @@ fn direct(all: &mut Vec<Controller>, dt: f32) {
     }
 }
 
+/// The news helicopters' share of a tick: what there is to film, and whether they may.
+fn film(host: HostPtr, all: &[Controller], dt: f32, player: [f32; 3]) {
+    let landed: Vec<_> = all
+        .iter()
+        .filter(|c| matches!(c.phase, Phase::Patrol | Phase::Reeling | Phase::Wreck) && !c.leave_soon)
+        .map(|c| crate::news::Landed { id: c.shape_id, tag: c.tag, sub: crate::flight::Subject { at: c.world_pos, s: c.s } })
+        .collect();
+    let on = |b: Option<bool>| b == Some(true);
+    let away = DIRECTOR.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|d| on(d.scene.mission) || on(d.scene.cutscene) || on(d.scene.faded_out));
+    crate::news::tick(host, dt, &landed, player, config::current().news_helicopters as usize, away);
+}
+
 pub unsafe extern "C" fn on_tick(_user: *mut std::ffi::c_void, dt_seconds: f64) {
     let Ok(mut guard) = slot().try_lock() else { return };
     let began = std::time::Instant::now();
@@ -3808,6 +3821,7 @@ pub unsafe extern "C" fn on_tick(_user: *mut std::ffi::c_void, dt_seconds: f64) 
         crate::rockets::tick(c.host, wanted, player);
         if player[0].is_finite() {
             crate::sheets::tick(dt_seconds as f32);
+            film(c.host, &guard, (dt_seconds as f32).clamp(0.001, 0.1), player);
         }
         crate::weather::tick(c.host, dt_seconds as f32);
         // Keep the cloud layer above the tallest Reaper out (0 when none is)

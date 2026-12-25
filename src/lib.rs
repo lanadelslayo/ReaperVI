@@ -2,9 +2,11 @@
 
 mod anim;
 mod buildings;
+mod clear;
 mod config;
 mod crush;
 mod fight;
+mod flight;
 mod gait;
 mod glide;
 mod invasion;
@@ -13,6 +15,7 @@ mod maptypes;
 mod perf;
 mod model;
 mod natives;
+mod news;
 mod pads;
 mod pause_page;
 mod object_spawn;
