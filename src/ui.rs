@@ -150,6 +150,10 @@ pub unsafe extern "C" fn on_ui(_user: *mut c_void) {
         if unsafe { sf(ctx, cstr("Toughness (next Reaper)").as_ptr(), &mut cfg.reaper_toughness, 0.25, 4.0) } != 0 {
             changed = true;
         }
+        if unsafe { sf(ctx, cstr("News Helicopters").as_ptr(), &mut cfg.news_helicopters, 0.0, 3.0) } != 0 {
+            cfg.news_helicopters = cfg.news_helicopters.round();
+            changed = true;
+        }
         if unsafe { sf(ctx, cstr("Audio Volume").as_ptr(), &mut cfg.audio_volume, 0.0, 2.0) } != 0 {
             changed = true;
         }

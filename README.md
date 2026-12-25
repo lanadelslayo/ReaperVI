@@ -54,6 +54,7 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - Your rockets fly for up to 14 seconds while a Reaper is out. The game blows them up after 5, about 645 m away, which is short of a port 400 m up. Once the Reaper is gone they are as the game has them.
   - A bar in the banner shows what is left of it.
   - `reaper_toughness` sets how much they can take, and `fight` turns it off.
+- **News helicopters** (`src/news.rs`). Half a minute after a Reaper has landed one comes to film it, and a second a little later. They circle on your side of it, nose towards it, keep clear of every Reaper and fly over towers in their way. They can be shot down; then another comes after a minute and a half. They leave when the Reapers do. `news_helicopters` sets how many there may be, 0 for none.
 - **Taking off.**
   - Sovereign and Harbinger leave as Sovereign does in ME3's invasion of Earth (`SOV_TakeOff`): it crouches, springs off its feet, folds its legs behind it and climbs away.
   - What goes with it is from Sovereign leaving Eden Prime in Mass Effect 1 (`src/takeoff.rs`): dust boiling up round its feet, lightning striking its hull, vapour from its flanks, and that scene's roar if Mass Effect 1 Legendary Edition is installed beside ME3.
@@ -200,6 +201,7 @@ Other flags:
 | `crush` | Vehicles and people under their feet are crushed (on) |
 | `fight` | They can be hurt: a Destroyer destroyed, the other two driven off (on) |
 | `reaper_toughness` | How much they can take (1; 0.5 is half as much, 2 twice). Counts from the next one that comes |
+| `news_helicopters` | How many news helicopters come to film them (2; 0 for none, 3 at most) |
 | `storm_weather` | Storm and lightning as it arrives |
 | `storm_rain_fog_keep`, `storm_aerosol_max`, `storm_fog_density` | How much rain fog is kept (0.15), the most far haze (1.0) and the most fog (0.0006) while the storm is in |
 | `storm_clear_s` | How long the storm takes to clear once they have landed (120 s; 0 for at once) |

@@ -2507,7 +2507,7 @@ The user, watching the camera work: "Think there may be something up with the te
 **Backup:** `backup\beams-20261225\` (sources, the plugin before, `a4583481…`, and the 16 installed `.dgtex`).
 
 **Also seen:**
-- One crash as a save was loading, at 12:05:01: `vise-textures.asi` `+0x285A9`, `0xC0000409` (it aborted). It had logged nothing since "loaded plugin" 100 s earlier, and ReaperVI had only loaded. The next start with the same files was fine, and Windows' event log has no other like it in the last six days.
+- **Not a crash:** at 12:05:01 the game went away as it was starting, and Windows recorded `vise-textures.asi` `+0x285A9`, `0xC0000409`. It did it again at 13:12:03. The dump of the first (`%LOCALAPPDATA%\CrashDumps\larp.exe.19996.dmp`) shows a thread that began at `kernel32!ExitProcess`: my test script had been started under a time limit (`timeout 110`, `timeout 200`), and when that ran out it ended the script and everything started by it, the game included, both times to the second. `vise-textures.asi` only aborts on the way out, as its own thread is still running. Start the game without such a limit.
 - In LarpMoreBetter `F3` also opens and closes the game's achievements window. The README says how to keep them apart.
 - With HDR on in the launcher, captures are grey.
 
@@ -2535,3 +2535,66 @@ The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.10.0-insta
 2. News helicopters circling the Reapers (recommended as the next thing). Military helicopters in invasions: undecided.
 3. The orbital strike as a finisher, and the rest of the list in "Fighting back" above.
 4. `F3` opens LarpMoreBetter's achievements window too: ask whether Harbinger's default key should move.
+
+---
+
+## 2026-12-25 — News helicopters
+
+Asked for by the user ("go ahead with the news helicopters"). Military helicopters stay undecided, so there are none.
+
+**Backup:** `backup\news-20261225\` (all sources and documents as of v0.10.0). Nothing outside the project was changed except the installed `ReaperVI.asi`; the one before is v0.10.0's (`4a03db07…`, in the release zip).
+
+**What was tried in the running game first** (scripts in the scratch folder, `hv*.py`):
+- The six civilian helicopters side by side: `maverick` `0x7261F9EAA39B720E` comes in stripes of two or three colours, chosen by the game each time, and looks most like a TV station's. `supervolito` `0x1B71D2901009EB57` is the rival's. None has a searchlight (`_DOES_VEHICLE_HAVE_A_SEARCHLIGHT`), and `GET_VEHICLE_LIVERY_COUNT` isn't known to VISE.
+- `VISE::_CREATE_VEHICLE` and `VISE::_CREATE_PED` make them at 900 and 1,500 m from the player too, in 2.5 to 5 s with the model still to load. The pilot is `s_m_x_aa_airplanepilot_00` `0x4C7734F50820B5A9`.
+- **The game puts what is far away to sleep:** near the player one with a pilot hovers by itself, at 900 m it ignored `SET_ENTITY_VELOCITY` for good. Held still (`FREEZE_ENTITY_POSITION`) and put somewhere each frame, it goes anywhere, its rotors turn, and a rocket's blast still wrecks it (health 1000 to 0). It is drawn at 1,500 m with `SET_ENTITY_LOD_DIST` 4000.
+
+**How it works:**
+- `src/flight.rs` has the sums, with no calls to the game: the spot each one films from (on the player's side of the big two, 700 to 1,050 m from the middle and 250 m up, to and fro over an arc; round and round a Destroyer at 140 m, 125 m up), speeding up, braking and leaning, the way round other Reapers, and the height over what stands ahead (the map's height table, 14 s ahead). `Fall` is one that was shot down.
+- `src/news.rs` has the helicopters: the first sets off 30 s after a landing, from 1,100 m off its spot, the second 20 s later. One that is shot down spins to the ground and burns there, and the next comes 90 s later. They leave when no Reaper is left on the ground. A mission, a cutscene or a black screen takes them away at once.
+- `news_helicopters` in `ReaperVI.ini` (2, from 0 to 3), the pause menu page and the VISE menu. The page's rows went from 35 to 33 high to make room.
+
+**Taking them away again (`src/clear.rs`).** The first build left an empty helicopter in the sky for good, 1,501 m from the player.
+- `DELETE_VEHICLE` (`+0x4AB70F0`) goes on to `+0x1D291E0`, which only deletes what belongs to the script that is running, and clears the handle either way. VISE's vehicles come from the game's own create queue with no script behind them. They have population type 8, which `SET_ENTITY_AS_MISSION_ENTITY` skips (`+0x1852C9A` takes types 0, 2 to 5 and 7), so they can't be claimed.
+- Also tried, with no effect: `DELETE_ENTITY`, `_DELETE_ENTITY_DEFERRED`, `SET_ENTITY_AS_NO_LONGER_NEEDED`, `SET_VEHICLE_AS_NO_LONGER_NEEDED`, `CLEAR_AREA` with every flag. An ordinary car made the same way stays too, so this isn't about helicopters. `DELETE_PED` does work on the pilot.
+- **Fix:** what `+0x1D291E0` does once it has seen to the owner: `+0xB82DB0(vehicle)`, then `+0x9EA7E0(vehicle, 0)`, which puts it in the game's queue of vehicles to delete, under the lock every native holds (`+0xAAD44E0`). The code at six places is compared first; if any differs, no helicopters come at all.
+- Wrecks are the plugin's to clear as well: after 40 s, once the player is 150 m away.
+
+**Two gaps found on reading it through, both closed:**
+- One that was given up on while the game was still making it (a mission starts, or the Reaper leaves, within about half a second) turned up afterwards with nobody to take it away. It is now remembered (`Late`), looked for near its starting point for up to 12 s, and taken away.
+- A helicopter was found again by its model within 60 m of its starting point. The game flies Super Volitos of its own, so one of those could have been taken for ours and deleted later. Only those of population type 8 count now (`natives::made_to_order`). In the running game: our pilot and helicopter 8, 13 cars in the street 6.
+
+**Build:** `ReaperVI.asi` 878,080 B, SHA-256 `3401ec5e3d62dedf97b32726e9948e0121af2108369b24f138eaa5ce77ec9e82`, 0 warnings. Tests: 68 passed, 0 failed, 13 ignored (new: six on the flying, one on which Reaper each films). Installed in `G:\Games\Larp More Better\bin\plugins`, and replaced by v0.11.0's build the same day (next section).
+
+**Checked in game** (LarpMoreBetter 0.8.1, VISE 0.9.10, three runs between 13:30 and 14:18; the first two with earlier builds of the same day):
+- **Sovereign:** the first set off 30 s after the landing from 1,127 m, the second 20 s later from 1,603 m. Both circled at 250 to 300 m up, clear of the legs, noses on it. The frame rate stayed where it was (about 37 to 43 real frames a second).
+- **Destroyer:** set off from 1,387 m, was there in 25 s, and circled it from above.
+- **Sovereign and a Destroyer at once:** one helicopter each.
+- **Shot down** (explosion of kind 38 at it, not a rocket fired by hand): spun down burning for 7 to 8 s, went up on the ground, and the wreck burned in the street with the traffic stopping for it. The next one set off 96 s later.
+- **Taken away again:** six that left and two wrecks were all gone from the game's own list of vehicles afterwards, with their pilots.
+- **Given up on while being made** (the Destroyer sent away 0.17 and 0.23 s after "sets off"): both turned up and were taken away within 0.3 s. Three Super Volitos of the game's own (type 6) flew about all the while and were left alone.
+- **Sound:** the game plays the rotor by itself. With one held 43 m away the sound at the player was 14 dB up on the quiet street in all three bands measured.
+- **Pause menu:** all 20 lines fit. News helicopters at "None" was saved on leaving the page, and both left at once. The user's `ReaperVI.ini` was put back afterwards (`backup\news-20261225\ReaperVI.ini.installed`, `6ffce1e8…`).
+- No warnings or errors in `ReaperVI.log`, and no "perf hitch" of ours in `vise.log`.
+
+**Not checked:** a real mission or cutscene starting while they are about (the same clear-out code ran, but set off by other things), and shooting one down by hand.
+
+**Known:** a rocket's blast at a helicopter close to a Reaper counts as a near miss on the Reaper, and starts the fight.
+
+Pictures and two clips: `captures\news-20261225\` (not in the repository).
+
+---
+
+## 2026-12-25 — v0.11.0: the news helicopters, as a release
+
+**Asked for:** offered a push to GitHub and a release now, or after a try-out: "Do it now please".
+
+- The section above, and the version: 0.11.0 in `Cargo.toml`, `Cargo.lock`, `app/ReaperVISetup.cs` and `app/app.manifest`. "Unreleased" in `CHANGELOG.md` became v0.11.0. The setup script, the builders and the assets are as in v0.10.0, so anyone on that version only needs the new `ReaperVI.asi`.
+- **Backup:** `backup\release-0.11.0-20261225\` (the files before, the 0.10.0 app, and the plugin that was installed, `3401ec5e…`).
+
+**Checks:**
+- 0 warnings; `cargo test --release --offline`: 68 passed, 13 ignored.
+- **The released `ReaperVI.asi` in game** (878,080 B, `2c15014d…`, "ReaperVI v0.11.0 loaded"): the Destroyer called with `F1`, two helicopters came and circled it, it was sent away, both left, and the first was out of the game's list 26 s later. No warnings or errors in the log.
+- **Full setup check** (`python setup_reaper.py` from the release folder, into a made-up launcher holding only `vise_core.dll` and three of VISE's plugins, `st14` in the scratch folder): exit 0 in 9 min 31 s, with the game running beside it for part of that. It built 605 assets, 16 textures and 100 sounds, and every one matches what is installed, as do the generated files in `src`, `reaper_vi_audio.luau` and `ReaperVI.asi`. It made the data link itself; that test link was removed afterwards without touching what it pointed at.
+- **Not checked in game:** see "Not checked" in the section above. The release notes say so.
+

@@ -44,7 +44,7 @@ fn minutes(v: f32) -> String {
     format!("{v:.0} min")
 }
 
-const LINES: [Line; 19] = [
+const LINES: [Line; 20] = [
     Line { head: "REAPERS", label: "Sovereign", about: "", row: Row::Reaper(0) },
     Line { head: "", label: "Harbinger", about: "", row: Row::Reaper(1) },
     Line { head: "", label: "Destroyer", about: "", row: Row::Reaper(2) },
@@ -90,6 +90,12 @@ const LINES: [Line; 19] = [
         label: "Toughness",
         about: "How much they can take. Counts from the next Reaper that comes.",
         row: Row::Slider { key: "reaper_toughness", of: |c| &mut c.reaper_toughness, range: [0.25, 4.0], step: 0.25, say: |v| format!("{:.0}%", v * 100.0) },
+    },
+    Line {
+        head: "",
+        label: "News helicopters",
+        about: "They come to film a Reaper once it has landed. They can be shot down.",
+        row: Row::Slider { key: "news_helicopters", of: |c| &mut c.news_helicopters, range: [0.0, 3.0], step: 1.0, say: |v| if v < 0.5 { "None".into() } else { format!("{v:.0}") } },
     },
     switch("", "Solid bodies", "solid_body", |c| &mut c.solid_body, "You can crash into them. Counts from the next Reaper that comes."),
     switch("", "Status banner", "show_hud", |c| &mut c.show_hud, "The line at the top of the screen for each Reaper that is out."),
@@ -267,7 +273,7 @@ fn invaded(shown: &Shown) -> bool {
 const W: f32 = 516.0;
 const LEFT: f32 = 31.0;
 const TOP: f32 = 112.0;
-const ROW_H: f32 = 35.0;
+const ROW_H: f32 = 33.0;
 const HEAD_H: f32 = 32.0;
 const ABOUT_Y: f32 = 886.0;
 const FOOT_Y: f32 = 958.0;
@@ -359,7 +365,7 @@ fn paint(d: &ViseDrawApiV1, page: &Page, cfg: &mut Config, shown: &Shown) {
             b.fade(LEFT + split, y, right - LEFT - split, ROW_H - 1.0, ([hi; 3], 1.0), ([0.62, 0.62, 0.66], 1.0));
         }
         let (ink, value_ink) = if on { (dark, dark) } else { (white, grey) };
-        b.text(LEFT + 10.0, y + 8.0, line.label, 21.0, SEMIBOLD, ink, VISE_TEXT_ALIGN_LEFT);
+        b.text(LEFT + 10.0, y + 7.0, line.label, 21.0, SEMIBOLD, ink, VISE_TEXT_ALIGN_LEFT);
         // What can be stepped through shows it on the line you are at
         let steps = |text: String| if on { format!("<  {text}  >") } else { text };
         let value = match line.row {
@@ -384,7 +390,7 @@ fn paint(d: &ViseDrawApiV1, page: &Page, cfg: &mut Config, shown: &Shown) {
                 }
             }
         };
-        b.text(right - 10.0, y + 9.0, &value, 19.0, SEMIBOLD, value_ink, VISE_TEXT_ALIGN_RIGHT);
+        b.text(right - 10.0, y + 8.0, &value, 19.0, SEMIBOLD, value_ink, VISE_TEXT_ALIGN_RIGHT);
     }
     for (i, text) in wrap(&page.about(shown), right - LEFT - 12.0, |t| b.width(t, 17.0)).iter().take(2).enumerate() {
         b.text(LEFT + 6.0, ABOUT_Y + 23.0 * i as f32, text, 17.0, REGULAR, [0.84, 0.84, 0.89], VISE_TEXT_ALIGN_LEFT);

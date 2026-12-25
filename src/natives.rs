@@ -36,6 +36,7 @@ pub mod hash {
     pub const GET_ENTITY_COORDS: u64 = 0x6C66_0BB2_5792_A0F9;
     pub const GET_ENTITY_HEADING: u64 = 0x91D0_AAF8_3DCF_226A;
     pub const GET_ENTITY_MODEL: u64 = 0x6DEF_2C9A_2589_560C;
+    pub const GET_ENTITY_POPULATION_TYPE: u64 = 0x4928_47A4_521D_779D;
     pub const SET_ENTITY_COORDS_NO_OFFSET: u64 = 0x53E2_5C7A_DC65_CCAE;
     pub const SET_ENTITY_ROTATION: u64 = 0x0121_BBE1_6337_CEB2;
     pub const SET_ENTITY_COLLISION: u64 = 0xF6BA_C473_0990_7DF6;
@@ -75,6 +76,16 @@ pub mod hash {
     pub const APPLY_DAMAGE_TO_PED: u64 = 0x29C0_E72B_968E_A831;
 
     pub const DELETE_OBJECT: u64 = 0x78DD_3D9C_6CE6_EBD9;
+    pub const DELETE_PED: u64 = 0x066C_9A3A_33F1_0EBF;
+    pub const SET_MODEL_AS_NO_LONGER_NEEDED: u64 = 0xD742_B065_B526_9106;
+    /// VISE's own: they make one near a spot and say 1, or 0 while they are busy.
+    pub const VISE_CREATE_VEHICLE: u64 = 0x5649_5345_4352_5631;
+    pub const VISE_CREATE_PED: u64 = 0x5649_5345_5045_4431;
+    pub const SET_PED_INTO_VEHICLE: u64 = 0x61E3_F9C2_08A4_F29D;
+    pub const SET_BLOCKING_OF_NON_TEMPORARY_EVENTS: u64 = 0x9268_240B_6075_56B2;
+    pub const SET_VEHICLE_ENGINE_ON: u64 = 0x3465_D187_49B3_05EB;
+    pub const SET_HELI_BLADES_FULL_SPEED: u64 = 0xEF04_CB32_67A6_0B06;
+    pub const IS_VEHICLE_DRIVEABLE: u64 = 0xF09D_8C86_4792_D64E;
     pub const GET_CLOSEST_OBJECT_OF_TYPE: u64 = 0xB6C9_BC96_1EBC_05DD;
 
     pub const IS_MODEL_VALID: u64 = 0xF848_F103_C6D3_7271;
@@ -134,6 +145,7 @@ pub fn name_of(h: u64) -> &'static str {
         hash::GET_ENTITY_COORDS => "GET_ENTITY_COORDS",
         hash::GET_ENTITY_HEADING => "GET_ENTITY_HEADING",
         hash::GET_ENTITY_MODEL => "GET_ENTITY_MODEL",
+        hash::GET_ENTITY_POPULATION_TYPE => "GET_ENTITY_POPULATION_TYPE",
         hash::SET_ENTITY_COORDS_NO_OFFSET => "SET_ENTITY_COORDS_NO_OFFSET",
         hash::SET_ENTITY_ROTATION => "SET_ENTITY_ROTATION",
         hash::SET_ENTITY_COLLISION => "SET_ENTITY_COLLISION",
@@ -150,6 +162,15 @@ pub fn name_of(h: u64) -> &'static str {
         hash::GET_PED_NEARBY_VEHICLES => "GET_PED_NEARBY_VEHICLES",
         hash::GET_PED_NEARBY_PEDS => "GET_PED_NEARBY_PEDS",
         hash::DELETE_OBJECT => "DELETE_OBJECT",
+        hash::DELETE_PED => "DELETE_PED",
+        hash::SET_MODEL_AS_NO_LONGER_NEEDED => "SET_MODEL_AS_NO_LONGER_NEEDED",
+        hash::VISE_CREATE_VEHICLE => "VISE_CREATE_VEHICLE",
+        hash::VISE_CREATE_PED => "VISE_CREATE_PED",
+        hash::SET_PED_INTO_VEHICLE => "SET_PED_INTO_VEHICLE",
+        hash::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS => "SET_BLOCKING_OF_NON_TEMPORARY_EVENTS",
+        hash::SET_VEHICLE_ENGINE_ON => "SET_VEHICLE_ENGINE_ON",
+        hash::SET_HELI_BLADES_FULL_SPEED => "SET_HELI_BLADES_FULL_SPEED",
+        hash::IS_VEHICLE_DRIVEABLE => "IS_VEHICLE_DRIVEABLE",
         hash::GET_CLOSEST_OBJECT_OF_TYPE => "GET_CLOSEST_OBJECT_OF_TYPE",
         hash::IS_MODEL_VALID => "IS_MODEL_VALID",
         hash::REQUEST_MODEL => "REQUEST_MODEL",
@@ -294,6 +315,13 @@ pub fn get_entity_model(host: HostPtr, e: Entity) -> u64 {
     let mut c = ViseNativeCtxV1::new();
     c.push_handle(e);
     if host.call_native(hash::GET_ENTITY_MODEL, &mut c) { c.returns[0] } else { 0 }
+}
+
+/// Whether it was made for a mod. What the game puts in the streets by itself is of type 6 (seen 2026-12-25).
+pub fn made_to_order(host: HostPtr, e: Entity) -> bool {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    host.call_native(hash::GET_ENTITY_POPULATION_TYPE, &mut c) && c.ret_i32() == 8
 }
 
 pub fn is_model_valid(host: HostPtr, model: u64) -> bool {
@@ -483,11 +511,78 @@ pub fn kill_ped(host: HostPtr, e: Entity) {
 }
 
 pub fn delete_object(host: HostPtr, e: Entity) {
+    by_reference(host, hash::DELETE_OBJECT, e);
+}
+
+/// The natives that take away what a handle stands for want its address, and clear it.
+fn by_reference(host: HostPtr, h: u64, e: Entity) {
     if !handle_valid(e) { return; }
     let mut aligned = AlignedHandle { lo: e[0], hi: e[1] };
     let mut c = ViseNativeCtxV1::new();
     c.push_u64((&mut aligned as *mut AlignedHandle) as usize as u64);
-    let _ = host.call_native(hash::DELETE_OBJECT, &mut c);
+    let _ = host.call_native(h, &mut c);
+}
+
+pub fn delete_ped(host: HostPtr, e: Entity) {
+    by_reference(host, hash::DELETE_PED, e);
+}
+
+pub fn done_with_model(host: HostPtr, model: u64) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u64(model);
+    let _ = host.call_native(hash::SET_MODEL_AS_NO_LONGER_NEEDED, &mut c);
+}
+
+/// Asks VISE for a vehicle or a person. True once it has taken that on; the new one is then to be looked for at
+/// `pos`.
+pub fn vise_create(host: HostPtr, person: bool, model: u64, pos: [f32; 3], heading: f32) -> bool {
+    if !finite3(pos, "vise_create") { return false; }
+    let mut c = ViseNativeCtxV1::new();
+    c.push_u64(model);
+    c.push_vec3(pos);
+    c.push_f32(heading);
+    host.call_native(if person { hash::VISE_CREATE_PED } else { hash::VISE_CREATE_VEHICLE }, &mut c) && c.ret_i32() == 1
+}
+
+/// Puts `ped` at the controls of `heli`, to stay there whatever goes on, and starts it.
+pub fn seat_pilot(host: HostPtr, ped: Entity, heli: Entity) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(ped);
+    c.push_handle(heli);
+    c.push_i32(-1);
+    let _ = host.call_native(hash::SET_PED_INTO_VEHICLE, &mut c);
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(ped);
+    c.push_bool(true);
+    let _ = host.call_native(hash::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, &mut c);
+    rotors_on(host, heli);
+}
+
+/// A helicopter's engine running and its rotors at full speed.
+pub fn rotors_on(host: HostPtr, heli: Entity) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(heli);
+    c.push_bool(true);
+    c.push_bool(true);
+    c.push_bool(false);
+    let _ = host.call_native(hash::SET_VEHICLE_ENGINE_ON, &mut c);
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(heli);
+    let _ = host.call_native(hash::SET_HELI_BLADES_FULL_SPEED, &mut c);
+}
+
+pub fn is_entity_dead(host: HostPtr, e: Entity) -> bool {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    host.call_native(hash::IS_ENTITY_DEAD, &mut c) && c.ret_bool()
+}
+
+pub fn is_vehicle_driveable(host: HostPtr, e: Entity) -> bool {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    c.push_bool(false);
+    c.push_bool(false);
+    !host.call_native(hash::IS_VEHICLE_DRIVEABLE, &mut c) || c.ret_bool()
 }
 
 /// Non-finite numbers are never handed to the game: a NaN position or rotation on an entity can crash

@@ -1,6 +1,13 @@
 # Changelog
 
-Every version of ReaperVI, newest first. v0.8.0, v0.9.0, v0.9.1 and v0.10.0 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
+Every version of ReaperVI, newest first. v0.8.0, v0.9.0, v0.9.1, v0.10.0 and v0.11.0 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
+
+## v0.11.0 (2026-12-25)
+
+Only the plugin changed. If you have v0.10.0, replacing `ReaperVI.asi` is enough.
+
+### Added
+- **News helicopters** (`src/news.rs`, `src/flight.rs`). Half a minute after a Reaper has landed a helicopter comes in from over a kilometre away and films it from a safe distance, on your side of it, and a rival channel's follows. They keep clear of every Reaper and fly over what stands in their way. They can be shot down, and after a minute and a half another one comes. When the Reapers go, so do they. `news_helicopters` in `ReaperVI.ini`, and both menus, set how many there may be (2; 0 for none, 3 at most).
 
 ## v0.10.0 (2026-12-25)
 
