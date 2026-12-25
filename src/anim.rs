@@ -182,7 +182,27 @@ pub struct AnimBank {
     pub feet: Vec<FootRig>,
     /// ME3's take-off (Sovereign's bank; empty in the Destroyer's and in banks from before 2026-12-25).
     off: TakeOffClip,
+    /// Rannoch's hits, knock-down and death, by `Reel` (Destroyer; empty otherwise, and in banks from
+    /// before 2026-12-25).
+    reels: [Vec<Pose>; REELS],
 }
+
+/// What a Destroyer does when it is hurt badly enough: ME3's own animations from the end of Rannoch.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reel {
+    /// A flinch: its feet stay where they are.
+    Flinch,
+    /// It staggers a few steps.
+    Stagger,
+    /// It goes down, lies there with its firing chamber in reach, and gets up again.
+    Down,
+    /// It rears up, keels over and stays down.
+    Death,
+}
+
+const REELS: usize = 4;
+/// Their tags in the bank, in `Reel`'s order.
+const REEL_TAGS: [&[u8; 4]; REELS] = [b"HIT1", b"HIT2", b"DOWN", b"DEAD"];
 
 /// ME3's take-off, split into the way the body goes and what it does on the way.
 #[derive(Default)]
@@ -250,7 +270,7 @@ pub fn destroyer() -> &'static AnimBank {
 /// Reads an RVI2 bank (baked at `scale`, Sovereign's chains), an RVI3 bank (its height, leg
 /// chains and `CB_Fire` in the file), an RVI4 bank (RVI3 plus the head's child slots, the plate
 /// slots and the open-plates clip), an RVI5 bank (RVI4 plus the unfold clip) or an RVI6 bank (RVI5
-/// plus the feet).
+/// plus the feet). Rannoch's hits and death follow the clips of the last (`FGHT`).
 fn parse(b: &[u8], scale: f32) -> AnimBank {
     let v6 = b.len() >= 28 && &b[0..4] == b"RVI6";
     let v5 = v6 || (b.len() >= 28 && &b[0..4] == b"RVI5");
@@ -316,7 +336,20 @@ fn parse(b: &[u8], scale: f32) -> AnimBank {
     let open: Vec<Pose> = (0..open_n).map(|_| read_pose(b, &mut o, n)).collect();
     let unfold: Vec<Pose> = (0..unfold_n).map(|_| read_pose(b, &mut o, n)).collect();
     let off = if !v3 && b.len() >= o + 12 && &b[o..o + 4] == b"TOFF" { read_take_off(b, o + 4, n, &chains, scale) } else { TakeOffClip::default() };
+    let mut reels: [Vec<Pose>; REELS] = Default::default();
     if v3 {
+        if b.len() >= o + 8 && &b[o..o + 4] == b"FGHT" {
+            o += 4;
+            for _ in 0..read_u32(b, &mut o) {
+                let tag = [b[o], b[o + 1], b[o + 2], b[o + 3]];
+                o += 4;
+                let frames = read_u32(b, &mut o) as usize;
+                let poses: Vec<Pose> = (0..frames).map(|_| read_pose(b, &mut o, n)).collect();
+                if let Some(i) = REEL_TAGS.iter().position(|t| **t == tag) {
+                    reels[i] = poses;
+                }
+            }
+        }
         assert_eq!(o, b.len(), "reaper_des_anims.bin has trailing bytes");
     }
     let base_walk_320 = if v3 {
@@ -324,7 +357,7 @@ fn parse(b: &[u8], scale: f32) -> AnimBank {
     } else {
         BIOWARE_BASE_WALK_SPEED_320
     };
-    AnimBank { fps, scale, base_walk_320, chains, landing, idle, walk_vel, walk, fire, open, head_kids, plates, unfold, feet, off }
+    AnimBank { fps, scale, base_walk_320, chains, landing, idle, walk_vel, walk, fire, open, head_kids, plates, unfold, feet, off, reels }
 }
 
 /// The take-off at the end of Sovereign's bank: frame count, frames/s, poses.
@@ -593,6 +626,21 @@ impl AnimBank {
     /// When leg `k`'s foot leaves the ground in the take-off (s).
     pub fn take_off_lift_s(&self, k: usize) -> f32 {
         self.off.lift_s[k]
+    }
+
+    /// Length of a hurt clip (0 if the bank has none).
+    pub fn reel_s(&self, reel: Reel) -> f32 {
+        self.reels[reel as usize].len().saturating_sub(1) as f32 / self.fps
+    }
+
+    /// Samples a hurt clip at `time_s` (held at its last frame), or `None` if the bank has none.
+    pub fn sample_reel(&self, reel: Reel, time_s: f32, s: f32) -> Option<Pose> {
+        let clip = &self.reels[reel as usize];
+        if clip.is_empty() {
+            return None;
+        }
+        let (i0, i1, frac) = self.frame_at(time_s, clip.len(), false);
+        Some(self.rescaled(blend_pose(&clip[i0], &clip[i1], frac), s))
     }
 
     /// Samples the open-plates clip at `u` (0 closed, 1 open), or `None` if the bank has none.
@@ -986,6 +1034,35 @@ mod tests {
         let b = parse(&test_bank(SOV_BANK_FILE), 2.0);
         assert!(b.head_kids.is_empty() && b.plates.is_empty() && b.open.is_empty() && b.fire.is_empty());
         assert!(b.idle.iter().all(|p| p[26..].iter().all(|t| t.quat == [0.0, 0.0, 0.0, 1.0])));
+    }
+
+    #[test]
+    fn hurt_clips_start_and_end_standing() {
+        let (b, s) = (test_destroyer(), 0.5);
+        let stand = b.foot_tips_local(&b.sample_idle(0.0, s), s);
+        for (reel, about) in [(Reel::Flinch, 2.8), (Reel::Stagger, 7.3), (Reel::Down, 20.3), (Reel::Death, 8.4)] {
+            let len = b.reel_s(reel);
+            assert!((len - about).abs() < 0.2, "{reel:?} is {len} s");
+            let up = |t: f32| b.sample_reel(reel, t, s).unwrap()[0].pos[2];
+            let off = |t: f32| {
+                let tips = b.foot_tips_local(&b.sample_reel(reel, t, s).unwrap(), s);
+                (1..5).map(|k| dist(tips[k], stand[k])).fold(0.0, f32::max)
+            };
+            println!("{reel:?}: {len:.1} s, body {:.0} m up at first, {:.0} at the end; feet {:.1} and {:.1} m off the idle stance", up(0.0), up(len), off(0.0), off(len));
+            assert!(up(0.0) > 40.0);
+            // All but the last end on their feet as it stands
+            assert_eq!(up(len) > 40.0, reel != Reel::Death);
+            if reel != Reel::Death {
+                assert!(off(len) < 3.0, "{reel:?}: {}", off(len));
+            }
+        }
+        // It lies there between these (`reaper/hurt.rs`)
+        for t in [8.6, 10.0, 12.6] {
+            assert!(b.sample_reel(Reel::Down, t, s).unwrap()[0].pos[2] < 25.0);
+        }
+        assert!(b.sample_reel(Reel::Death, 4.9, s).unwrap()[0].pos[2] < 25.0);
+        // The big two have none
+        assert!(test_big_one(1.0).sample_reel(Reel::Flinch, 0.0, 1.0).is_none());
     }
 
     #[test]

@@ -53,6 +53,10 @@ pub struct Config {
     pub buildings: bool,
     /// What their feet come down on or run into is crushed (`crush.rs`).
     pub crush: bool,
+    /// They can be hurt: a Destroyer destroyed, the big two driven off (`fight.rs`).
+    pub fight: bool,
+    /// Multiplies what they can take. Counts from the next one that comes.
+    pub reaper_toughness: f32,
     /// Parts that ride the same bone are attached to one of them, so far fewer are moved each frame.
     /// Read when it spawns.
     pub attach_parts: bool,
@@ -97,6 +101,8 @@ impl Default for Config {
             solid_body: true,
             buildings: true,
             crush: true,
+            fight: true,
+            reaper_toughness: 1.0,
             attach_parts: true,
             invasions: true,
             invasion_gap_min: 20.0,
@@ -169,6 +175,8 @@ pub fn load_or_create(dir: &Path) -> Config {
                 "solid_body" => cfg.solid_body = v.eq_ignore_ascii_case("true") || v == "1",
                 "buildings" => cfg.buildings = v.eq_ignore_ascii_case("true") || v == "1",
                 "crush" => cfg.crush = v.eq_ignore_ascii_case("true") || v == "1",
+                "fight" => cfg.fight = v.eq_ignore_ascii_case("true") || v == "1",
+                "reaper_toughness" => if let Ok(n) = v.parse::<f32>() { cfg.reaper_toughness = n.clamp(0.1, 10.0); },
                 "attach_parts" => cfg.attach_parts = v.eq_ignore_ascii_case("true") || v == "1",
                 "invasions" => cfg.invasions = v.eq_ignore_ascii_case("true") || v == "1",
                 "invasion_gap_min" => if let Ok(n) = v.parse::<f32>() { cfg.invasion_gap_min = n.clamp(1.0, 600.0); },
@@ -257,6 +265,8 @@ beam_2d_glow = {}\n\
 solid_body = {}\n\
 buildings = {}\n\
 crush = {}\n\
+fight = {}\n\
+reaper_toughness = {:.2}\n\
 attach_parts = {}\n\
 invasions = {}\n\
 invasion_gap_min = {:.0}\n\
@@ -290,6 +300,8 @@ perf_log = {}\n",
         c.solid_body,
         c.buildings,
         c.crush,
+        c.fight,
+        c.reaper_toughness,
         c.attach_parts,
         c.invasions,
         c.invasion_gap_min,

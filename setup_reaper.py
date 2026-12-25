@@ -739,14 +739,17 @@ def extract_gta6_donor(openrage_exe: pathlib.Path, gta6_dir: pathlib.Path, donor
 
 def extract_me3_destroyer(umodel_exe: pathlib.Path, me3_dir: pathlib.Path, out_dir: pathlib.Path, force: bool):
     """The Destroyer without its back cannon ("NKDa"): 4 meshes and their textures from
-    BioD_Gth002_999Reaper.pcc, its animation set from BioD_Kro002_875Reaper.pcc, and Rannoch's
-    set from BioD_Gth002_220ReaperAwakes.pcc (`Idle_In_Hole`, whose folded legs are its flight pose)."""
+    BioD_Gth002_999Reaper.pcc, its animation set from BioD_Kro002_875Reaper.pcc, Rannoch's set from
+    BioD_Gth002_220ReaperAwakes.pcc (`Idle_In_Hole`, whose folded legs are its flight pose), and the
+    three sets of Rannoch's end from BioD_Gth002_320ReaperDeath.pcc (hits, knock-down and death)."""
     mesh_dir = out_dir / "BioD_Gth002_999Reaper" / "SkeletalMesh3"
     meshes = ["RPR_BOS_NKDa_MDL", "RPR_BOS_Leg_F_NKDa_MDL", "RPR_BOS_Leg_R_NKDa_MDL", "RPR_BOS_Tubes_NKDa_MDL"]
     tex = out_dir / "BioD_Gth002_999Reaper" / "Texture2D"
     psa = out_dir / "BioD_Kro002_875Reaper" / "AnimSet" / "BioAnimSetData_5.psa"
     fold_psa = out_dir / "BioD_Gth002_220ReaperAwakes" / "AnimSet" / "RPR_BOS_Gth002.psa"
-    expected = [mesh_dir / f"{m}.psk" for m in meshes] + [psa, fold_psa] + [
+    end = out_dir / "BioD_Gth002_320ReaperDeath" / "AnimSet"
+    end_psas = [end / f"{n}.psa" for n in ("BioAnimSetData_5", "RPR_BOS_Gth002", "ReaperBossA1")]
+    expected = [mesh_dir / f"{m}.psk" for m in meshes] + [psa, fold_psa] + end_psas + [
         tex / f"RPR_BOS_{part}_{kind}.png" for part in ("Shell", "Head", "Leg", "Foot") for kind in ("Diff", "Norm", "Spec")
     ]
     if not force and all(p.is_file() for p in expected):
@@ -761,11 +764,10 @@ def extract_me3_destroyer(umodel_exe: pathlib.Path, me3_dir: pathlib.Path, out_d
     for m in meshes:
         run_checked([str(umodel_exe), "-export", game, f"-path={cooked}", f"-out={out_dir}", "-png", "-psk",
                      "BioD_Gth002_999Reaper.pcc", m, "SkeletalMesh"], env=env)
-    # The animation set: a whole-package export without meshes or textures
-    run_checked([str(umodel_exe), "-export", game, f"-path={cooked}", f"-out={out_dir}", "-nomesh", "-notex",
-                 "BioD_Kro002_875Reaper.pcc"], env=env)
-    run_checked([str(umodel_exe), "-export", game, f"-path={cooked}", f"-out={out_dir}", "-nomesh", "-notex",
-                 "BioD_Gth002_220ReaperAwakes.pcc"], env=env)
+    # The animation sets: whole-package exports without meshes or textures
+    for package in ("BioD_Kro002_875Reaper", "BioD_Gth002_220ReaperAwakes", "BioD_Gth002_320ReaperDeath"):
+        run_checked([str(umodel_exe), "-export", game, f"-path={cooked}", f"-out={out_dir}", "-nomesh", "-notex",
+                     f"{package}.pcc"], env=env)
     missing = [str(p) for p in expected if not p.is_file()]
     if missing:
         fail("umodel export finished, but required Destroyer files are missing:\n  " + "\n  ".join(missing))

@@ -288,6 +288,15 @@ REAPER_AUDIO_PACK = [
     # (Loops in ME3: cut to the beam's length)
     ("sov_laser_a.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_laser", 615934204, 5.0),
     ("sov_laser_b.wav", "BioP_ProEar.pcc", "event", "Play_lvlevnt_proear_reaper_walk_laser", 649093146, 5.0),
+    # The Destroyer being fought (2026-12-25): Rannoch's under the fleet's fire, the blast that brings it down,
+    # it getting up again, and London's last Destroyer going up (Rannoch's own death has the music in it)
+    ("des_hit_1.wav", "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_hit_01", 816195777),
+    ("des_hit_2.wav", "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_hit_02", 470683019),
+    ("des_hit_3.wav", "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_hit_03", 553927953),
+    ("des_hit_4.wav", "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_hit_04", 241890910),
+    ("des_boom.wav", "BioP_Gth002.pcc", "event", "Play_env_gth002_reaper_nuked", 899018778),
+    ("des_rise.wav", "BioD_Gth002_310OnFoot.pcc", "stream", "env_gth002_reaper_gets_up_wav", None),
+    ("des_death.wav", "BioP_End001.pcc", "stream", "env_end001_final_fight_reaper_destroyed_wav", None),
 ]
 
 

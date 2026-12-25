@@ -2364,3 +2364,73 @@ The zip has 50 files: the tracked ones without this log, the plugin and the app.
 2. The user's verdict: the take-off, its sound (`big_flyaway.wav`), the crushing.
 3. Offers: ME3's cutscene model for Sovereign, `SOV_Land` for its landing, a warning in game when the Reapers would be black.
 4. A hind leg may brush past a front one when stepping straight off a sheer 33 m wall.
+
+## 2026-12-25 — Fighting back: a Destroyer can be destroyed, the big two driven off
+
+**Asked for (2026-12-24, before going to bed):** "Only after those are done should we continue on with developing a way to fight them in the game." The three steps before it are in the section above. The order was the one offered on 2026-12-24: a weak point, driving one off, killing a Destroyer.
+
+**Backup:** `backup\fights-20261225\` (sources, tools, scripts, setup, documents and the installed `ReaperVI.asi` `399251cc2bf0…`, all from before this).
+
+### How a hit is found (`src/fight.rs`)
+- The game tells nobody that a prop was hit, and no native gives an explosion's position. `FIRE::IS_EXPLOSION_IN_AREA` (`0xEC5DA52C7C6E45BC`, `i32 kind, v3 min, v3 max -> b`, kind -1 for any) says whether there is one in a box. Each Reaper asks about the box it stands in every 0.05 s and, if there is one, halves the box until it is 1 m wide.
+- Checked in game first, with a probe script: it found a rocket's blast to within 0.3 m in 33 questions, and that blast is there for 0.36 s. Rockets go off on the Reapers' own collision boxes.
+- A blast is a hit if it is on or within 5 m of the Reaper's real shape (`shape::touches`), or right at a muzzle. The plugin's own blasts are remembered for 4 s and left out (`fight::ours`, called by `natives::add_explosion`). So are aircraft it crushes. Cars, petrol pumps, fire and gas don't count at all.
+- Bullets: `MISC::HAS_BULLET_IMPACTED_IN_AREA` (`0x30BEE7EB3EAC1A43`, `v3, f32 radius, b, b -> b`), asked only about an open weak point. It saw each of three pistol shots once. `WEAPON::GET_PED_LAST_WEAPON_IMPACT_COORD` never answered. **Don't call `MISC::HAS_BULLET_IMPACTED_IN_BOX`:** a guess at its arguments in the probe script wrote to address 1 and closed the game (01:35, the probe's fault and not the plugin's).
+
+### What it does (`src/reaper/hurt.rs`)
+
+| | Destroyer | Sovereign | Harbinger |
+|---|---|---|---|
+| Health | 900 | 1,800 | 2,400 |
+| Weak point: round each muzzle | 9 m | 50 m | 50 m |
+
+- A rocket is 100, a grenade 45, a sticky bomb or mine 90, a tank shell 120, a plane or helicopter 250, a bullet 3. That counts in full in the open weak point (from half a second into the charge until the beam ends), 0.35 on it while shut and 0.2 anywhere else, and half as much again while a Destroyer lies there.
+- **The Destroyer** plays ME3's own clips from the end of Rannoch (`BioD_Gth002_320ReaperDeath.pcc`):
+
+| Clip | From | When |
+|---|---|---|
+| Flinch, 2.8 s | `CB_HitReact` | A hit of 40 or more in the open weak point, at most every 7 s |
+| Stagger, 7.3 s | `CB_HitReact2` | At two thirds |
+| Down, 20.3 s | `CB_OrbitalHit` | At one third: it staggers, falls at 8.2 s, lies there with its chamber open and glowing until 15 s, and gets up |
+| Death, 8.4 s | `Gth002_QuarBomb_7`, then `_8` | At nothing: it rears up and keels over, down at 4.85 s |
+
+- Its feet stay where they stood until the clip picks them up. Killed while it is down, it stays down. Its body crushes what it falls on (`crush.rs`, five points of the hull).
+- The wreck: seven blasts along the hull (`exp_air_veh_plane` and `exp_grd_petrol_pump` of `exp_core`, 4.5 times their size) and three fires with black smoke (`ent_amb_fire_refinery_stack` of `ent_core_amb`, seen from 900 m). After 75 s it fades out in 5 s. The hotkey, or a mission starting, makes it fade at once; a black screen removes it. An invasion no longer counts it.
+- **Sovereign and Harbinger** have no such clips in ME3. A hit in an open port jolts them and puts that port out for 12 to 16 s, at two thirds and one third all ports go quiet, and at nothing they sound the horn and take off.
+- After a hit it hunts the player for 25 s (the game doesn't say who fired). The first hit on the armour shows a tip about the weak point. The banner has a bar once it is hurt.
+- **Settings:** `fight` (on) and `reaper_toughness` (1.0), in both menus. The pause page has 19 lines now, 35 instead of 39 high.
+
+### Files
+- **The bank** `src/reaper_des_anims.bin` (also in `ReaperVI_assets`): 1,865,452 B, SHA-256 `6ac0a9172ac93afaa1c6ef02b647801990261720c850d877e38b7731c1c42f13`. It is the old one (522,252 B) with a `FGHT` block after it. The lying poses are lifted (up to 7.5 m) so the lowest plate is no more than 7 m in the ground. A plugin from before this refuses the new bank, so the two go together. With an old bank the Destroyer leaves instead of dying.
+- **Sounds,** all from ME3:
+
+| File | From | Size | SHA-256 |
+|---|---|---|---|
+| `des_hit_1.wav` | `Play_env_gth002_reaper_hit_01`, 816195777 | 239,084 B | `9a3938925722…` |
+| `des_hit_2.wav` | `…_hit_02`, 470683019 | 515,780 B | `a04ecc3c5c1d…` |
+| `des_hit_3.wav` | `…_hit_03`, 553927953 | 354,594 B | `345c04db2215…` |
+| `des_hit_4.wav` | `…_hit_04`, 241890910 | 616,580 B | `7649eb3a1990…` |
+| `des_boom.wav` | `Play_env_gth002_reaper_nuked`, 899018778 | 746,924 B | `59b97ea33563…` |
+| `des_rise.wav` | stream `env_gth002_reaper_gets_up_wav` | 727,396 B | `1198c4776244…` |
+| `des_death.wav` | stream `env_end001_final_fight_reaper_destroyed_wav` (`BioP_End001.pcc`) | 2,235,480 B | `8eea9c4abea3…` |
+
+- **Setup** (`setup_reaper.py`): also extracts `BioD_Gth002_320ReaperDeath.pcc`. 99 sounds, 100 with Mass Effect 1's.
+
+### In game (2026-12-25, 01:12–01:52, on LarpMoreBetter; the user asleep)
+- Destroyer: flinch, stagger, knock-down, getting up, killed standing, killed lying; the wreck burning out by itself after 80 s, by hotkey, and on a black screen; another one called after it; sent away in the middle of a stagger (it finishes, then leaves).
+- Sovereign and Harbinger driven off.
+- Two Destroyers in an invasion: one killed, the other fought on.
+- Real rockets (`SHOOT_SINGLE_BULLET_BETWEEN_COORDS`) counted on its leg and hull. The rest of the damage came from script-made rocket blasts, because the mouse doesn't turn the first-person view from a script. **Not tested: a person aiming the launcher by hand,** and so how hard the fight is.
+- Looking for hits costs 0.01 to 0.05 ms a frame. No warnings in the log.
+
+**Whole setup checked:** a full run of `setup_reaper.py` from a copy of the repo, extracting everything from ME3 again, into a made-up launcher in the scratch folder: exit code 0. All it built and installed is identical, byte for byte, to what is installed in LarpMoreBetter and to the repo's generated files: 605 asset files, 16 textures, 100 sounds, `ReaperVI.asi`, the audio script, the three part tables, both animation banks and the three shapes. The test's links were removed afterwards.
+
+**Build:** `ReaperVI.asi` 825,856 B, SHA-256 `e8533f6dc83505cbd059cc4143222b1775cfdabfa9cf40d91e2a454ba486eb3b`, 0 warnings, 56 tests passed (13 ignored), installed in `G:\Games\Larp More Better\bin\plugins\` with the new bank, sounds and audio script. Its version still reads 0.9.1. The user's `ReaperVI.ini` is as it was.
+
+**Pictures and films:** `captures\fights-20261225\`.
+
+### Pending
+1. The user's verdict on the fights: how much they take, the sounds (`des_hit_1` to `4`, `des_boom`, `des_rise`, `des_death`), the wreck's 75 s. And from before: the take-off, `big_flyaway.wav`, the crushing.
+2. Next idea offered for the fights: calling in an orbital strike as the finisher, as on Rannoch, and an end of their own for Sovereign and Harbinger.
+3. Offers: ME3's cutscene model for Sovereign, `SOV_Land` for its landing, a warning in game when the Reapers would be black.
+4. A hind leg may brush past a front one when stepping straight off a sheer 33 m wall.

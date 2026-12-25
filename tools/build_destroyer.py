@@ -68,6 +68,21 @@ def des_fold_psa(root):
             return p
     return None
 
+
+def des_fight_psas(root):
+    """Rannoch's end: its three animation sets with the hits, the knock-down and the death, or None."""
+    d = os.path.join(root or DES_ROOT, "BioD_Gth002_320ReaperDeath", "AnimSet")
+    p = [os.path.join(d, n + ".psa") for n in ("BioAnimSetData_5", "RPR_BOS_Gth002", "ReaperBossA1")]
+    return p if all(os.path.isfile(q) for q in p) else None
+
+
+# The fight clips at the end of the bank: (tag, animation set, sequence). Rannoch's death is two camera
+# shots, each somewhere else in the level: `death_frames` joins them.
+FIGHT_CLIPS = [(b"HIT1", 0, "CB_HitReact"), (b"HIT2", 0, "CB_HitReact2"), (b"DOWN", 1, "CB_OrbitalHit")]
+DEATH_SHOTS = [("Gth002_QuarBomb_7", None), ("Gth002_QuarBomb_8", 160)]
+HULL_DIGS_IN_M = 7.0     # how deep the lowest plate of its hull may lie in the ground (the rest then rests on it)
+DEATH_JOIN = 6          # frames of the bank over which the second shot takes over
+
 DES_MESHES = ["RPR_BOS_NKDa_MDL", "RPR_BOS_Leg_F_NKDa_MDL", "RPR_BOS_Leg_R_NKDa_MDL", "RPR_BOS_Tubes_NKDa_MDL"]
 
 RZ180 = (0.0, 0.0, 1.0, 0.0)
@@ -479,6 +494,84 @@ def build(args, B, profile):
             ov[i] = (qslerp(B, q0, q1, u), tuple(p0[j] + (p1[j] - p0[j]) * u for j in range(3)))
         open_frames.append(pose_of(*skel.fk(psa, f_closed, override=ov)))
 
+    # Rannoch's hits, knock-down and death
+    def death_frames(psa):
+        """The two shots of its death as one, turned to face ahead and stood where CB_Idle stands."""
+        out = []
+        for seq, last in DEATH_SHOTS:
+            info = psa[4][seq]
+            step = max(1, int(round(info["rate"] / ANIM_FPS)))
+            fks = [skel.fk(psa, info["first"] + k) for k in range(0, min(info["frames"], last or 10 ** 9), step)]
+            feet = {k: tuple((a + b) / 2 for a, b in zip(*claw_points(*fks[0], k))) for k in (1, 2, 3, 4)}
+            fwd = [feet[1][j] + feet[2][j] - feet[3][j] - feet[4][j] for j in (0, 1)]
+            back = B.qaxis_angle((0.0, 0.0, 1.0), -math.atan2(fwd[1], fwd[0]))
+            low = min(f[2] for f in feet.values())
+            if out:
+                # It goes on from where the first shot left its body
+                at = B.qrot(back, fks[0][0][skel.idx["Pelvis"]])
+                was = out[-DEATH_JOIN][0][skel.idx["Pelvis"]]
+                by = (was[0] - at[0], was[1] - at[1], ground_z - low)
+            else:
+                mid = B.qrot(back, tuple(sum(f[j] for f in feet.values()) / 4 for j in range(3)))
+                by = (ref_x - mid[0], ref_y - mid[1], ground_z - low)
+            shot = []
+            for wp, wr in fks:
+                moved = [B.qrot(back, p) for p in wp]
+                shot.append(([tuple(p[j] + by[j] for j in range(3)) for p in moved], [B.qnorm(B.qmul(back, q)) for q in wr]))
+            for i in range(DEATH_JOIN if out else 0):
+                (p0, q0), (p1, q1), t = out[i - DEATH_JOIN], shot[i], (i + 1) / (DEATH_JOIN + 1)
+                shot[i] = ([tuple(a[j] + (b[j] - a[j]) * t for j in range(3)) for a, b in zip(p0, p1)],
+                           [qslerp(B, a, b, t) for a, b in zip(q0, q1)])
+            out = (out[:-DEATH_JOIN] if out else []) + shot
+        return [pose_of(wp, wr) for wp, wr in out]
+
+    # ME3's ground isn't flat: knocked down, its hull lay up to 14 m in ours. The outermost points of the hull
+    # and head pieces tell how deep, and the whole pose is raised by that, less a little it may dig in
+    outer = []
+    for si in range(len(SLOTS)):
+        if si in LEG_SLOTS or si >= FOOT_SLOT0:
+            continue            # (the feet are put on the ground in the game)
+        o = skel.rwp[slot_bi[si]]
+        mine = [B.ue3_to_rage_vec(tuple((p[k] - o[k]) * scale for k in range(3))) for p, own in folded if own == si]
+        far = set()
+        for i in range(60):     # evenly spread directions
+            z = 1 - (2 * i + 1) / 60
+            r, a = math.sqrt(1 - z * z), i * 2.399963
+            d = (r * math.cos(a), r * math.sin(a), z)
+            if mine:
+                far.add(max(mine, key=lambda p: p[0] * d[0] + p[1] * d[1] + p[2] * d[2]))
+        outer.append((si, far))
+
+    def raised(poses):
+        lift = []
+        for f in poses:
+            low = 0.0
+            for si, far in outer:
+                (_, _, pz), (x, y, z, w) = f[si]
+                row = (2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y))
+                low = min([low] + [pz + row[0] * p[0] + row[1] * p[1] + row[2] * p[2] for p in far])
+            lift.append(max(0.0, -low - HULL_DIGS_IN_M))
+        n = len(poses)
+        most = [max(lift[max(0, i - 2):i + 3]) for i in range(n)]
+        even = [sum(most[max(0, i - 3):i + 4]) / len(most[max(0, i - 3):i + 4]) for i in range(n)]
+        return [[((p[0], p[1], p[2] + up), q) for p, q in f] for f, up in zip(poses, even)], max(even)
+
+    fights = []
+    fight_paths = des_fight_psas(args.destroyer_dir)
+    if fight_paths:
+        sets = [B.parse_psa(p) for p in fight_paths]
+        for tag, which, seq in FIGHT_CLIPS:
+            info = sets[which][4][seq]
+            step = max(1, int(round(info["rate"] / ANIM_FPS)))
+            fights.append((tag, [pose_of(*skel.fk(sets[which], info["first"] + k)) for k in range(0, info["frames"], step)]))
+        fights.append((b"DEAD", death_frames(sets[2])))
+        for i, (tag, poses) in enumerate(fights):
+            poses, most = raised(poses)
+            fights[i] = (tag, poses)
+            print(f"{tag.decode()}: {len(poses)} frames, raised {most:.1f} m at most to keep its hull out of the ground")
+    else:
+        print("BioD_Gth002_320ReaperDeath not found: no hit, knock-down and death clips")
+
     avg_vel = sum(v for v, _ in walk_frames) / len(walk_frames)
     print(f"Walk: speed {avg_vel:.2f} m/s average; planted foot heights "
           + ", ".join(f"{['', 'FL', 'FR', 'BL', 'BR'][kk]} {plant_z[kk]:.2f} m" for kk in plant_z)
@@ -523,11 +616,17 @@ def build(args, B, profile):
         put(f)
     for f in unfold_frames:
         put(f)
+    if fights:
+        buf += struct.pack("<4sI", b"FGHT", len(fights))
+        for tag, poses in fights:
+            buf += struct.pack("<4sI", tag, len(poses))
+            for f in poses:
+                put(f)
     anims_path = os.path.join(os.path.dirname(args.anims), profile["anims"])
     open(anims_path, "wb").write(buf)
     print(f"Baked Destroyer animations -> {anims_path} ({len(buf):,} B): idle={len(idle_frames)}f, "
           f"walk={len(walk_frames)}f, fire={len(fire_frames)}f, open={len(open_frames)}f, unfold={len(unfold_frames)}f, stomps={len(stomps)}, "
-          f"{len(SLOTS)} slots")
+          + "".join(f"{tag.decode()}={len(poses)}f, " for tag, poses in fights) + f"{len(SLOTS)} slots")
 
     # ---- 5. Parts: each triangle goes to the slot most of its corners belong to ----
     def rage_local(p, si):

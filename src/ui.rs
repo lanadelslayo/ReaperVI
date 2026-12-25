@@ -120,6 +120,10 @@ pub unsafe extern "C" fn on_ui(_user: *mut c_void) {
         if unsafe { cb(ctx, cstr("Smash And Avoid Buildings").as_ptr(), &mut bd) } != 0 {
             cfg.buildings = bd != 0; changed = true;
         }
+        let mut fi = if cfg.fight { 1 } else { 0 };
+        if unsafe { cb(ctx, cstr("They Can Be Hurt").as_ptr(), &mut fi) } != 0 {
+            cfg.fight = fi != 0; changed = true;
+        }
         let mut cr = if cfg.crush { 1 } else { 0 };
         if unsafe { cb(ctx, cstr("Crush What They Step On").as_ptr(), &mut cr) } != 0 {
             cfg.crush = cr != 0; changed = true;
@@ -141,6 +145,9 @@ pub unsafe extern "C" fn on_ui(_user: *mut c_void) {
             changed = true;
         }
         if unsafe { sf(ctx, cstr("Beam Cooldown (s)").as_ptr(), &mut cfg.beam_interval_s, 6.0, 45.0) } != 0 {
+            changed = true;
+        }
+        if unsafe { sf(ctx, cstr("Toughness (next Reaper)").as_ptr(), &mut cfg.reaper_toughness, 0.25, 4.0) } != 0 {
             changed = true;
         }
         if unsafe { sf(ctx, cstr("Audio Volume").as_ptr(), &mut cfg.audio_volume, 0.0, 2.0) } != 0 {
@@ -681,7 +688,10 @@ unsafe fn draw_heading(d: &ViseDrawApiV1, label: &str, y: f32) -> f32 {
 unsafe fn draw_banner(d: &ViseDrawApiV1, snap: &HudSnapshot, y: f32) -> f32 {
     let w = 380.0f32;
     let beam_busy = !snap.beam_label.is_empty();
-    let h = if beam_busy { 52.0 } else { 36.0 };
+    // Once it has been hurt: what is left of it
+    let hurt = snap.health > 0.0 && snap.health < 0.999;
+    let row = if beam_busy { 52.0 } else { 36.0 };
+    let h = if hurt { row + 10.0 } else { row };
     let x = (d.viewport_width - w) * 0.5;
 
     if let Some(rect) = d.draw_rect {
@@ -712,6 +722,11 @@ unsafe fn draw_banner(d: &ViseDrawApiV1, snap: &HudSnapshot, y: f32) -> f32 {
             unsafe { rect(d.ctx, x + 12.0, y + 34.0, w - 24.0, 8.0, 0.20, 0.05, 0.06, 0.85, 2.0) };
             unsafe { rect(d.ctx, x + 12.0, y + 34.0, bw, 8.0, 1.0, 0.28, 0.34, 0.95, 2.0) };
         }
+    }
+    if let Some(rect) = d.draw_rect.filter(|_| hurt) {
+        let bw = (w - 24.0) * snap.health.clamp(0.0, 1.0);
+        unsafe { rect(d.ctx, x + 12.0, y + row - 6.0, w - 24.0, 6.0, 0.16, 0.15, 0.15, 0.9, 2.0) };
+        unsafe { rect(d.ctx, x + 12.0, y + row - 6.0, bw, 6.0, 0.93, 0.72, 0.30, 0.95, 2.0) };
     }
     h
 }
