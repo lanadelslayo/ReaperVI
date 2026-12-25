@@ -87,6 +87,8 @@ pub struct Sounds {
     pub land: &'static str,
     pub touchdown: &'static str,
     pub leave: Option<&'static str>,
+    /// Its flight away, from the moment it gets ready to go until long after it is gone.
+    pub fly_away: Option<&'static str>,
     /// One of these at random per hunting call.
     pub hunt: &'static [&'static str],
     /// A foot coming down as it walks.
@@ -114,6 +116,8 @@ const BIG_SOUNDS: Sounds = Sounds {
     land: "horn_land",
     touchdown: "big_land",
     leave: Some("big_leave"),
+    // Mass Effect 1's, Sovereign leaving Eden Prime (left out if that game isn't there)
+    fly_away: Some("big_flyaway"),
     hunt: &["horn", "sov_vox"],
     step: "big_step",
     servo: "big_servo",
@@ -154,6 +158,9 @@ pub struct ReaperClass {
     pub step_on_320: f32,
     /// How far its feet reach round their middles (m at 320 m), from its meshes (`gait.rs` `print_foot_sizes`).
     pub foot_r_320: f32,
+    /// How far its claws spread round that point near the ground (what they come down on is crushed), at
+    /// 320 m tall (m). Measured with `print_foot_sizes`, 2026-12-24.
+    pub claw_r_320: f32,
     /// Buildings taller than this (m at 320 m) are walked round. Between the two, legs smash in.
     pub tower_z_320: f32,
     /// Walk playback: `None` follows `patrol_speed_mps`; `Some(r)` plays the walk at `r` x its
@@ -224,6 +231,7 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         bow_gun: false,
         step_on_320: 18.0,
         foot_r_320: 10.0,
+        claw_r_320: 13.0,
         tower_z_320: 66.0,
         walk_rate: None,
         turn_rate: 1.0,
@@ -266,6 +274,7 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         bow_gun: false,
         step_on_320: 18.0,
         foot_r_320: 10.0,
+        claw_r_320: 13.0,
         tower_z_320: 66.0,
         walk_rate: None,
         turn_rate: 1.0,
@@ -314,6 +323,7 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         // 11-storey roof; anything taller it walks round
         step_on_320: 70.0,
         foot_r_320: 18.0,
+        claw_r_320: 26.0,
         tower_z_320: 70.0,
         // 0.4 x its canon pace (17.65 m/s at 160 m; the user found it far too quick, 2026-12-22), about
         // 7 m/s, until its stride was cut from 80 to 75 m (2026-12-24): 0.425 kept its speed, with an
@@ -348,6 +358,7 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
             land: "des_land",
             touchdown: "stomp",
             leave: None,
+            fly_away: None,
             hunt: &["des_horn", "des_call"],
             step: "des_step",
             servo: "des_servo",

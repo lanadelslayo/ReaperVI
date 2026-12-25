@@ -71,6 +71,9 @@ pub struct ReaperRig {
     /// Body parts stay hidden until the whole rig is up (`reveal`), so it doesn't appear piece by
     /// piece (very visible at 2 km, 110-150 parts; 2026-12-22).
     revealed: bool,
+    /// How opaque the body is (255: solid), and the next part to be told that again.
+    alpha: i32,
+    fade_next: usize,
     /// The next core or rod to be told again whether it shows (one a frame, in case the game reset it).
     remind: usize,
     /// For each body part, the first one on the same bone (itself if it is that one), which the
@@ -114,6 +117,8 @@ impl ReaperRig {
             logged_missing_models: false,
             logged_models_ready: false,
             revealed: false,
+            alpha: 255,
+            fade_next: 0,
             remind: 0,
             anchor: anchors(model),
             attach: false,
@@ -258,7 +263,8 @@ impl ReaperRig {
                                     natives::set_entity_load_collision(host, h, true);
                                 }
                             }
-                            // Drawn from 8 km, or 5 heights for a Reaper over 1.6 km tall
+                            // Drawn from 8 km, or 5 heights for a Reaper over 1.6 km tall. (More than 10 km
+                            // does nothing: see `FADE_M` in reaper.rs)
                             natives::set_entity_lod_dist(host, h, (5.0 * self.model.height_m).max(8000.0) as i32);
                             let body = i < self.model.body_parts.len();
                             natives::set_entity_visible(host, h, body && self.revealed);
@@ -308,6 +314,28 @@ impl ReaperRig {
         self.logged_missing_models = false;
         self.logged_models_ready = false;
         self.revealed = false;
+        self.alpha = 255;
+    }
+
+    /// Fades the body: `shows` is 1 for solid, 0 for nothing. The game misses some parts now and then, so
+    /// those are told again in turn. (At 0 it goes on drawing some: take it away then.)
+    pub fn fade(&mut self, host: HostPtr, shows: f32) {
+        let a = (shows.clamp(0.0, 1.0) * 255.0) as i32;
+        if a == 255 && self.alpha == 255 {
+            return;
+        }
+        let n = self.model.body_parts.len();
+        let moved = (a - self.alpha).abs() >= 8 || (a == 255 && self.alpha != 255);
+        if moved {
+            self.alpha = a;
+        }
+        for _ in 0..if moved { n } else { 12.min(n) } {
+            let slot = &self.slots[self.fade_next % n];
+            if slot.state == SlotState::Ready {
+                natives::set_entity_alpha(host, slot.handle, self.alpha);
+            }
+            self.fade_next = (self.fade_next + 1) % n;
+        }
     }
 
     /// Until all of its parts are there they wait this deep, out of sight: the game goes on drawing some that

@@ -51,6 +51,8 @@ pub struct Config {
     pub solid_body: bool,
     /// Legs smash into buildings, feet land on low roofs, and it steers round towers.
     pub buildings: bool,
+    /// What their feet come down on or run into is crushed (`crush.rs`).
+    pub crush: bool,
     /// Parts that ride the same bone are attached to one of them, so far fewer are moved each frame.
     /// Read when it spawns.
     pub attach_parts: bool,
@@ -94,6 +96,7 @@ impl Default for Config {
             beam_2d_glow: true,
             solid_body: true,
             buildings: true,
+            crush: true,
             attach_parts: true,
             invasions: true,
             invasion_gap_min: 20.0,
@@ -165,6 +168,7 @@ pub fn load_or_create(dir: &Path) -> Config {
                 "beam_2d_glow" => cfg.beam_2d_glow = v.eq_ignore_ascii_case("true") || v == "1",
                 "solid_body" => cfg.solid_body = v.eq_ignore_ascii_case("true") || v == "1",
                 "buildings" => cfg.buildings = v.eq_ignore_ascii_case("true") || v == "1",
+                "crush" => cfg.crush = v.eq_ignore_ascii_case("true") || v == "1",
                 "attach_parts" => cfg.attach_parts = v.eq_ignore_ascii_case("true") || v == "1",
                 "invasions" => cfg.invasions = v.eq_ignore_ascii_case("true") || v == "1",
                 "invasion_gap_min" => if let Ok(n) = v.parse::<f32>() { cfg.invasion_gap_min = n.clamp(1.0, 600.0); },
@@ -252,6 +256,7 @@ beam_3d = {}\n\
 beam_2d_glow = {}\n\
 solid_body = {}\n\
 buildings = {}\n\
+crush = {}\n\
 attach_parts = {}\n\
 invasions = {}\n\
 invasion_gap_min = {:.0}\n\
@@ -284,6 +289,7 @@ perf_log = {}\n",
         c.beam_2d_glow,
         c.solid_body,
         c.buildings,
+        c.crush,
         c.attach_parts,
         c.invasions,
         c.invasion_gap_min,

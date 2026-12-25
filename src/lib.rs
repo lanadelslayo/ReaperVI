@@ -3,6 +3,7 @@
 mod anim;
 mod buildings;
 mod config;
+mod crush;
 mod gait;
 mod glide;
 mod invasion;
@@ -21,6 +22,7 @@ mod parts_des;
 mod reaper;
 mod rig;
 mod shape;
+mod takeoff;
 mod traffic;
 mod ui;
 mod vise_abi;

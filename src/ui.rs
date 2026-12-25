@@ -78,7 +78,7 @@ pub unsafe extern "C" fn on_ui(_user: *mut c_void) {
                 ("Horn", Command::PlayHorn),
                 ("Fire", Command::TriggerBeam),
                 ("Charged Shot", Command::TriggerCharged),
-                ("Despawn", Command::Despawn),
+                ("Send away", Command::Despawn),
             ]
             .into_iter()
             .filter(|(_, cmd)| c.charged.is_some() || !matches!(cmd, Command::TriggerCharged))
@@ -119,6 +119,10 @@ pub unsafe extern "C" fn on_ui(_user: *mut c_void) {
         let mut bd = if cfg.buildings { 1 } else { 0 };
         if unsafe { cb(ctx, cstr("Smash And Avoid Buildings").as_ptr(), &mut bd) } != 0 {
             cfg.buildings = bd != 0; changed = true;
+        }
+        let mut cr = if cfg.crush { 1 } else { 0 };
+        if unsafe { cb(ctx, cstr("Crush What They Step On").as_ptr(), &mut cr) } != 0 {
+            cfg.crush = cr != 0; changed = true;
         }
         let mut sb = if cfg.solid_body { 1 } else { 0 };
         if unsafe { cb(ctx, cstr("Solid Body (next spawn)").as_ptr(), &mut sb) } != 0 {

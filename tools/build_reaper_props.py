@@ -33,6 +33,7 @@ DEFAULT_VISE_DIR = r"G:\Game Modding\_tools\VISE"
 PSK_PATH = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Cat002_080Reapers\SkeletalMesh3\SovereignA_MDL.psk"
 HARBINGER_PSK_PATH = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_End001_900Facility\SkeletalMesh3\HarbingerA_MDL.psk"
 PSA_PATH = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Cat002_080Reapers\AnimSet\BioAnimSetData_0.psa"
+TAKEOFF_PSA_PATH = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_ProEar_140Invasion\AnimSet\Sov_anims.psa"
 TEX_DIR = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Cat002_080Reapers\Texture2D"
 # ME3's Reaper beam textures (setup_reaper.py extract_me3_beam_textures): body/core noise and the dark smoke
 BEAM_NOISE_PNG = r"G:\Game Modding\_me3_reaper_extract\umodel_out\SFXGame\Texture2D\fx_Fractal_05.png"
@@ -104,6 +105,11 @@ def load_vise_modules(vise_dir: str):
 TPL_DIFF_2K = 0x2B6AB4FAC09191D1  # BC1_UNORM_SRGB 2048x2048 mips=10 mode=0 (64 KiB tiles)
 TPL_DIFF_1K = 0x00484F46C8B0F3E9  # BC1_UNORM_SRGB 1024x1024 mips=9  mode=4 (4 KiB tiles)
 TPL_NORM_1K = 0x000C861D4D339DC5  # BC1_UNORM      1024x1024 mips=9  mode=4 (4 KiB tiles)
+TPL_NORM_2K = 0x2593A82C9DABC1F9  # BC1_UNORM      2048x2048 mips=10 mode=0 (64 KiB tiles)
+# First word of a texture record: 4096x4096 with 11 mips (of which 3 are counted in the second word).
+# This pool has none that big; the game's own (36 in octa_imposters.ttpf) differ from the 2048x2048 ones
+# above in this word only.
+RECORD_SIZE_4K = 0x83FFCFFF
 
 TARGET_HEIGHT_M = 640.0
 CREST_SPLIT_Z_M = 65.0          # local Z above Root where upper spire splits to reaper_sov_crest (at 320 m; scaled with --height)
@@ -114,6 +120,7 @@ CLUSTER_SAFE_M = 118.0
 # Archetype draw and HD-texture distances. They grow with the Reaper (set in main from --height): at
 # 2 km it starts its descent 4-5.6 km from the player, past the old fixed 4,500 m HD distance, and
 # drew untextured (white) until it was low (2026-12-22). 640 m, 960 m and 160 m builds keep 8,000 / 4,500.
+# (More than 10 km does nothing: the game draws no object further off than that. 2026-12-25)
 LOD_DIST_M = 8000.0
 HD_TEX_DIST_M = 4500.0
 _SRC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
@@ -141,6 +148,11 @@ HARBINGER_EYES_CM = [  # (position, BioWare's DrawScale)
 ]
 HARBINGER_EYE_RADIUS_320 = 1.0   # x DrawScale; BioWare's glow sprite is 1500 cm across
 ANIM_BAKE_FPS = 10.0
+# ME3's take-off (`SOV_TakeOff`, 35 s, from the opening invasion of Earth), appended to the bank. It
+# starts on idle frame 0; the first 1.5 s are left out, in which a front foot steps to a new spot (in a
+# city there is no telling what it would land on), and so is what comes once it is out of sight.
+TAKEOFF_CLIP = "SOV_TakeOff"
+TAKEOFF_FROM_S, TAKEOFF_TO_S = 1.5, 19.5
 CREASE_ANGLE_DEG = 32.0
 
 # The animated BioWare bones baked into reaper_anims.bin, one pose slot each: (part, bone that drives
@@ -500,21 +512,22 @@ def build_dgtex_suite(out_dgtex_dir: pathlib.Path, work_png_dir: pathlib.Path, d
     work_png_dir.mkdir(parents=True, exist_ok=True)
 
     print("\nPreparing & encoding genuine Mass Effect 3 + Molten Beam .dgtex textures:")
-    body_diff_png = prepare_me3_diffuse_png("SovereignA_Body", 2048, work_png_dir / "reaper_body_diff.png")
-    body_norm_png = prepare_me3_normal_png("SovereignA_Body", 1024, work_png_dir / "reaper_body_norm.png")
-    legs_diff_png = prepare_me3_diffuse_png("SovereignA_Legs", 2048, work_png_dir / "reaper_legs_diff.png")
-    legs_norm_png = prepare_me3_normal_png("SovereignA_Legs", 1024, work_png_dir / "reaper_legs_norm.png")
+    body_diff_png = prepare_me3_diffuse_png("SovereignA_Body", 4096, work_png_dir / "reaper_body_diff.png")
+    body_norm_png = prepare_me3_normal_png("SovereignA_Body", 4096, work_png_dir / "reaper_body_norm.png")
+    legs_diff_png = prepare_me3_diffuse_png("SovereignA_Legs", 4096, work_png_dir / "reaper_legs_diff.png")
+    legs_norm_png = prepare_me3_normal_png("SovereignA_Legs", 4096, work_png_dir / "reaper_legs_norm.png")
     molten_png = generate_molten_metal_png(1024, work_png_dir / "reaper_molten_diff.png")
     beam_png = generate_beam_red_png(1024, work_png_dir / "reaper_beam_red.png")
     beam_me3_png = generate_beam_me3_png(1024, work_png_dir / "reaper_beam_me3.png")
 
+    # Sovereign's (and Harbinger's) at ME3's full 4096x4096: about 4 texels a metre on 2 km of Reaper
     har_eye_png = generate_harbinger_eye_png(1024, work_png_dir / "reaper_har_eye.png")
 
     specs = [
-        ("body_diff",   "reaper_sov_body_diff",   body_diff_png, TPL_DIFF_2K, False),
-        ("body_norm",   "reaper_sov_body_norm",   body_norm_png, TPL_NORM_1K, True),
-        ("legs_diff",   "reaper_sov_legs_diff",   legs_diff_png, TPL_DIFF_2K, False),
-        ("legs_norm",   "reaper_sov_legs_norm",   legs_norm_png, TPL_NORM_1K, True),
+        ("body_diff",   "reaper_sov_body_diff",   body_diff_png, TPL_DIFF_2K, False, RECORD_SIZE_4K),
+        ("body_norm",   "reaper_sov_body_norm",   body_norm_png, TPL_NORM_2K, True, RECORD_SIZE_4K),
+        ("legs_diff",   "reaper_sov_legs_diff",   legs_diff_png, TPL_DIFF_2K, False, RECORD_SIZE_4K),
+        ("legs_norm",   "reaper_sov_legs_norm",   legs_norm_png, TPL_NORM_2K, True, RECORD_SIZE_4K),
         ("molten_diff", "reaper_sov_molten_diff", molten_png,    TPL_DIFF_1K, False),
         ("beam_red",    "reaper_sov_beam_red",    beam_png,      TPL_DIFF_1K, False),
         ("beam_me3",    "reaper_beam_me3",        beam_me3_png,  TPL_DIFF_1K, False),
@@ -533,8 +546,10 @@ def build_dgtex_suite(out_dgtex_dir: pathlib.Path, work_png_dir: pathlib.Path, d
 
     result = {}
     used_keys = set()
-    for logical, base_name, png_path, tpl_key, is_norm in specs:
+    for logical, base_name, png_path, tpl_key, is_norm, *size_word in specs:
         rec = pool["records"][pool["index_of"][tpl_key]]
+        if size_word:
+            rec = struct.pack("<I", size_word[0]) + rec[4:]
         info = ttpf.descriptor_fields(rec)
         tile = ttpf.tile_for_mode(info["mode"])
         w, h, used_mips, used_fmt, raw, layout = ttpf.encode_png(
@@ -1125,8 +1140,8 @@ def bake_bioware_animations(bones, rwp, rwr, bone_idx, scale: float, height_m: f
     walk_info = seqs["SOV_Walk"]
     h_mult = height_m / 160.0
 
-    def extract_pose(frame_idx, ref_x_cm: float):
-        wp, wr = eval_psa_fk(psa_data, ko, bn_cnt, abone_map, bones, frame_idx)
+    def extract_pose(frame_idx, ref_x_cm: float, clips=(psa_data, ko, bn_cnt, abone_map)):
+        wp, wr = eval_psa_fk(*clips, bones, frame_idx)
         poses = []
         for _, drive_bone, _ in ANIM_BONE_SPECS:
             bi = bone_idx[drive_bone]
@@ -1197,9 +1212,20 @@ def bake_bioware_animations(bones, rwp, rwr, bone_idx, scale: float, height_m: f
     for t_s, part_i, floc in stomp_events:
         buf += struct.pack("<fI3f", t_s, part_i, floc[0], floc[1], floc[2])
 
+    # "TOFF", frames, frames/s, then the poses with the way it flies still in them
+    t_data, t_ko, t_cnt, t_map, t_seqs = parse_psa(TAKEOFF_PSA_PATH)
+    off = t_seqs[TAKEOFF_CLIP]
+    off_step = max(1, int(round(off["rate"] / ANIM_BAKE_FPS)))
+    ks = range(int(TAKEOFF_FROM_S * off["rate"]), min(off["frames"], int(TAKEOFF_TO_S * off["rate"]) + 1), off_step)
+    off_frames = [extract_pose(off["first"] + k, ref_x_cm, (t_data, t_ko, t_cnt, t_map))[0] for k in ks]
+    buf += struct.pack("<4sIf", b"TOFF", len(off_frames), ANIM_BAKE_FPS)
+    for frame_poses in off_frames:
+        for p, q in frame_poses:
+            buf += struct.pack("<7f", p[0], p[1], p[2], q[0], q[1], q[2], q[3])
+
     os.makedirs(os.path.dirname(out_bin_path), exist_ok=True)
     open(out_bin_path, "wb").write(buf)
-    print(f"Baked BioWare animations -> {out_bin_path} ({len(buf):,} B): idle={len(idle_frames)}f, walk={len(walk_frames)}f, avg_vel={avg_vel:.2f} m/s, stomps={len(stomp_events)}")
+    print(f"Baked BioWare animations -> {out_bin_path} ({len(buf):,} B): idle={len(idle_frames)}f, walk={len(walk_frames)}f, take-off={len(off_frames)}f, avg_vel={avg_vel:.2f} m/s, stomps={len(stomp_events)}")
     return wp_idle0, wr_idle0, ref_x_cm, avg_vel
 
 
@@ -1328,7 +1354,7 @@ def write_parts_gen_rs(path: str, cls: str, height_m: float, parts: list, core: 
 
 
 def main():
-    global PSK_PATH, PSA_PATH, TEX_DIR, DONOR_DR, DONOR_TYP, STOCK_POOL_1_3, EMISSIVE_DONOR_DR, LOD_DIST_M, HD_TEX_DIST_M
+    global PSK_PATH, PSA_PATH, TAKEOFF_PSA_PATH, TEX_DIR, DONOR_DR, DONOR_TYP, STOCK_POOL_1_3, EMISSIVE_DONOR_DR, LOD_DIST_M, HD_TEX_DIST_M
 
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ap = argparse.ArgumentParser(description="Build one Reaper class's RAGE9 props, the .dgtex textures, and its Rust part table (Sovereign also writes the shared animations)")
@@ -1336,6 +1362,7 @@ def main():
     ap.add_argument("--vise-dir", default=DEFAULT_VISE_DIR, help="Path to local VISE repo clone")
     ap.add_argument("--psk", default=None, help="Path to extracted SovereignA_MDL.psk or HarbingerA_MDL.psk")
     ap.add_argument("--psa", default=PSA_PATH, help="Path to extracted BioAnimSetData_0.psa")
+    ap.add_argument("--takeoff-psa", default=TAKEOFF_PSA_PATH, help="Path to Sov_anims.psa extracted from BioD_ProEar_140Invasion.pcc")
     ap.add_argument("--tex-dir", default=TEX_DIR, help="Directory with extracted SovereignA_*_{Diff,Norm,Spec}.png")
     ap.add_argument("--donor-dr", default=DONOR_DR, help="Path to extracted Prop_Am_Camera_Action_01a.#dr")
     ap.add_argument("--donor-typ", default=DONOR_TYP, help="Path to extracted am_electronics.#typ")
@@ -1366,6 +1393,7 @@ def main():
         return
     PSK_PATH = args.psk or (HARBINGER_PSK_PATH if harbinger else PSK_PATH)
     PSA_PATH = args.psa
+    TAKEOFF_PSA_PATH = args.takeoff_psa
     TEX_DIR = args.tex_dir
     DONOR_DR = args.donor_dr
     DONOR_TYP = args.donor_typ

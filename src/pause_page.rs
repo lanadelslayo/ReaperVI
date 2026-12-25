@@ -44,7 +44,7 @@ fn minutes(v: f32) -> String {
     format!("{v:.0} min")
 }
 
-const LINES: [Line; 16] = [
+const LINES: [Line; 17] = [
     Line { head: "REAPERS", label: "Sovereign", about: "", row: Row::Reaper(0) },
     Line { head: "", label: "Harbinger", about: "", row: Row::Reaper(1) },
     Line { head: "", label: "Destroyer", about: "", row: Row::Reaper(2) },
@@ -83,6 +83,7 @@ const LINES: [Line; 16] = [
     },
     switch("", "Storm", "storm_weather", |c| &mut c.storm_weather, "The weather turns when they arrive, and clears once they are down."),
     switch("", "Smash and avoid buildings", "buildings", |c| &mut c.buildings, "They steer round tall buildings and smash what their legs hit."),
+    switch("", "Crush what they step on", "crush", |c| &mut c.crush, "Vehicles and people under their feet, you included."),
     switch("", "Solid bodies", "solid_body", |c| &mut c.solid_body, "You can crash into them. Counts from the next Reaper that comes."),
     switch("", "Status banner", "show_hud", |c| &mut c.show_hud, "The line at the top of the screen for each Reaper that is out."),
     Line {
@@ -259,7 +260,7 @@ fn invaded(shown: &Shown) -> bool {
 const W: f32 = 516.0;
 const LEFT: f32 = 31.0;
 const TOP: f32 = 112.0;
-const ROW_H: f32 = 41.0;
+const ROW_H: f32 = 39.0;
 const HEAD_H: f32 = 34.0;
 const ABOUT_Y: f32 = 886.0;
 const FOOT_Y: f32 = 958.0;

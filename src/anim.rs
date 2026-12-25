@@ -6,7 +6,8 @@
 //!
 //! - Sovereign (`reaper_anims.bin`, RVI2): `SOV_Idle` (6.67 s), `SOV_Walk` (47.1 s, 10 exact
 //!   foot-plant stomp events, per-frame zero-slip planted-foot velocity) and the custom
-//!   `LandingDescend` pose. Harbinger plays the same bank enlarged.
+//!   `LandingDescend` pose, then `SOV_TakeOff` from the invasion of Earth (18 s of it: the crouch, the
+//!   spring and the climb away). Harbinger plays the same bank enlarged.
 //! - Destroyer (`reaper_des_anims.bin`, RVI6): `CB_Idle`, `CB_Walk`, `CB_Fire`, a landing pose
 //!   (folded for flight), an open-face-plates clip (from `CB_OpenMouthPose`) and an unfold clip
 //!   (legs from Rannoch's `Idle_In_Hole` to `CB_Idle`), with its own leg chains and feet (their claws,
@@ -78,6 +79,12 @@ impl PartTransform {
             pos: [self.pos[0] + o[0], self.pos[1] + o[1], self.pos[2] + o[2]],
             quat: quat_norm(quat_mul(self.quat, rel.quat)),
         }
+    }
+
+    /// A point given in this one's frame, in the frame this one is in.
+    pub fn point(&self, p: [f32; 3]) -> [f32; 3] {
+        let o = quat_rot(self.quat, p);
+        [self.pos[0] + o[0], self.pos[1] + o[1], self.pos[2] + o[2]]
     }
 
     pub fn lerp(&self, b: &PartTransform, t: f32) -> PartTransform {
@@ -173,6 +180,28 @@ pub struct AnimBank {
     unfold: Vec<Pose>,
     /// One per leg chain (Destroyer RVI6; empty otherwise).
     pub feet: Vec<FootRig>,
+    /// ME3's take-off (Sovereign's bank; empty in the Destroyer's and in banks from before 2026-12-25).
+    off: TakeOffClip,
+}
+
+/// ME3's take-off, split into the way the body goes and what it does on the way.
+#[derive(Default)]
+struct TakeOffClip {
+    fps: f32,
+    /// The poses, moved back to where the clip starts.
+    poses: Vec<Pose>,
+    /// How far the body has gone since then, in each frame (m, `+Y` ahead, `+Z` up).
+    path: Vec<[f32; 3]>,
+    /// When each foot leaves the ground (s).
+    lift_s: [f32; 5],
+}
+
+/// A moment of the take-off.
+pub struct TakeOffAt {
+    /// The pose, moved back to where the body was as the clip started.
+    pub pose: Pose,
+    /// How far the body has gone since then (Reaper-local, m).
+    pub gone: [f32; 3],
 }
 
 static SOV: OnceLock<AnimBank> = OnceLock::new();
@@ -286,6 +315,7 @@ fn parse(b: &[u8], scale: f32) -> AnimBank {
     let fire: Vec<Pose> = (0..fire_n).map(|_| read_pose(b, &mut o, n)).collect();
     let open: Vec<Pose> = (0..open_n).map(|_| read_pose(b, &mut o, n)).collect();
     let unfold: Vec<Pose> = (0..unfold_n).map(|_| read_pose(b, &mut o, n)).collect();
+    let off = if !v3 && b.len() >= o + 12 && &b[o..o + 4] == b"TOFF" { read_take_off(b, o + 4, n, &chains, scale) } else { TakeOffClip::default() };
     if v3 {
         assert_eq!(o, b.len(), "reaper_des_anims.bin has trailing bytes");
     }
@@ -294,7 +324,36 @@ fn parse(b: &[u8], scale: f32) -> AnimBank {
     } else {
         BIOWARE_BASE_WALK_SPEED_320
     };
-    AnimBank { fps, scale, base_walk_320, chains, landing, idle, walk_vel, walk, fire, open, head_kids, plates, unfold, feet }
+    AnimBank { fps, scale, base_walk_320, chains, landing, idle, walk_vel, walk, fire, open, head_kids, plates, unfold, feet, off }
+}
+
+/// The take-off at the end of Sovereign's bank: frame count, frames/s, poses.
+fn read_take_off(b: &[u8], mut o: usize, n: usize, chains: &[LegChain; 5], scale: f32) -> TakeOffClip {
+    let (frames, fps) = (read_u32(b, &mut o) as usize, read_f32(b, &mut o).max(1.0));
+    if frames < 2 || b.len() < o + frames * n * 28 {
+        return TakeOffClip::default();
+    }
+    let mut poses: Vec<Pose> = (0..frames).map(|_| read_pose(b, &mut o, n)).collect();
+    let tip = |p: &Pose, k: usize| {
+        let (_, lo, ankle, off) = chains[k];
+        let foot = p[ankle.unwrap_or(lo)];
+        let r = quat_rot(foot.quat, off.map(|v| v * scale));
+        [foot.pos[0] + r[0], foot.pos[1] + r[1], foot.pos[2] + r[2]]
+    };
+    // A foot has left the ground once it is 2 m (at 320 m) from where it stood
+    let lift_s = std::array::from_fn(|k| {
+        let at = tip(&poses[0], k);
+        let gone = |p: &Pose| (0..3).map(|i| (tip(p, k)[i] - at[i]).powi(2)).sum::<f32>().sqrt() > 2.0 * scale;
+        poses.iter().position(gone).unwrap_or(0) as f32 / fps
+    });
+    let start = poses[0][0].pos;
+    let path: Vec<[f32; 3]> = poses.iter().map(|p| std::array::from_fn(|i| p[0].pos[i] - start[i])).collect();
+    for (p, by) in poses.iter_mut().zip(&path) {
+        for part in &mut p[..n] {
+            part.pos = std::array::from_fn(|i| part.pos[i] - by[i]);
+        }
+    }
+    TakeOffClip { fps, poses, path, lift_s }
 }
 
 #[inline]
@@ -501,6 +560,39 @@ impl AnimBank {
             }
         }
         Some(out)
+    }
+
+    /// Length of the take-off clip (0 if the bank has none).
+    pub fn take_off_s(&self) -> f32 {
+        self.off.poses.len().saturating_sub(1) as f32 / self.off.fps.max(1.0)
+    }
+
+    /// The take-off at `time_s` (held at its end). The way it goes is a smooth curve through the
+    /// frames: straight lines between them would jerk it along at a kilometre a second.
+    pub fn sample_take_off(&self, time_s: f32, s: f32) -> Option<TakeOffAt> {
+        let n = self.off.poses.len();
+        if n < 2 {
+            return None;
+        }
+        let t = (time_s * self.off.fps).clamp(0.0, (n - 1) as f32);
+        let i = (t.floor() as usize).min(n - 2);
+        let f = t - i as f32;
+        let k = s / self.scale;
+        let (b, c) = (self.off.path[i], self.off.path[i + 1]);
+        // (Past either end it goes straight on)
+        let a = if i > 0 { self.off.path[i - 1] } else { std::array::from_fn(|x| 2.0 * b[x] - c[x]) };
+        let d = self.off.path.get(i + 2).copied().unwrap_or(std::array::from_fn(|x| 2.0 * c[x] - b[x]));
+        let gone = std::array::from_fn(|x| {
+            let (m0, m1) = (0.5 * (c[x] - a[x]), 0.5 * (d[x] - b[x]));
+            let (f2, f3) = (f * f, f * f * f);
+            k * ((2.0 * f3 - 3.0 * f2 + 1.0) * b[x] + (f3 - 2.0 * f2 + f) * m0 + (3.0 * f2 - 2.0 * f3) * c[x] + (f3 - f2) * m1)
+        });
+        Some(TakeOffAt { pose: self.rescaled(blend_pose(&self.off.poses[i], &self.off.poses[i + 1], f), s), gone })
+    }
+
+    /// When leg `k`'s foot leaves the ground in the take-off (s).
+    pub fn take_off_lift_s(&self, k: usize) -> f32 {
+        self.off.lift_s[k]
     }
 
     /// Samples the open-plates clip at `u` (0 closed, 1 open), or `None` if the bank has none.
@@ -1007,6 +1099,37 @@ mod tests {
         // ... and in the walk they all move (spire, shoulders and hips the most)
         assert!(turned[14] > 8.0 && turned[16] > 30.0 && turned[17] > 30.0 && turned[19] > 20.0, "{turned:?}");
         assert!(turned[20..].iter().all(|&t| t > 1.0), "{turned:?}");
+    }
+
+    /// Its feet stay where they are while it crouches and the front ones leave the ground together; from
+    /// then on it only goes up and ahead.
+    #[test]
+    fn sovereign_takes_off() {
+        let b = test_big_one(6.25);
+        let s = 1.0;
+        let (stand, idle) = (b.sample_take_off(0.0, s).unwrap(), b.sample_idle(0.0, s));
+        println!("take-off: {:.1} s, feet leave at {:.1?} s", b.take_off_s(), b.off.lift_s);
+        for k in 0..14 {
+            let off = dist(stand.pose[k].pos, idle[k].pos);
+            assert!(off < 30.0 || (4..6).contains(&k), "slot {k} starts {off:.1} m from the idle");
+        }
+        let front = &b.off.lift_s[..3];
+        assert!(front.iter().all(|&t| (2.2..3.4).contains(&t)), "the front feet leave at {front:?} s");
+        let (mut up, mut ahead, mut fast) = (0.0f32, 0.0f32, 0.0f32);
+        for i in 0..=(b.take_off_s() * 60.0) as usize {
+            let t = i as f32 / 60.0;
+            let at = b.sample_take_off(t, s).unwrap();
+            assert!(dist(at.pose[0].pos, stand.pose[0].pos) < 0.05, "the way isn't all taken out at {t} s");
+            if t > 3.0 {
+                let v = (at.gone[2] - up) * 60.0;
+                assert!(at.gone[2] >= up && at.gone[1] >= ahead, "it turns back at {t} s");
+                assert!(t < 3.1 || (v - fast).abs() < 6.0, "it jerks at {t} s: {fast} to {v} m/s");
+                fast = v;
+            }
+            (up, ahead) = (at.gone[2], at.gone[1]);
+        }
+        println!("it ends {ahead:.0} m ahead and {up:.0} m up (at 320 m tall)");
+        assert!(up > 500.0 && ahead > 2000.0, "it only gets {up} m up and {ahead} m ahead");
     }
 
     fn sovereign_has_no_unfold() -> bool {
