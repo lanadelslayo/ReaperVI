@@ -2645,6 +2645,16 @@ The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.11.0-insta
 - **Full setup check** (`python setup_reaper.py` from the release folder, into a made-up launcher, `st15` in the scratch folder): exit 0 in 9 min 53 s, with the game running beside it for part of that. It built 605 assets, 16 textures and 100 sounds, and every one matches what is installed, as do the generated files in `src`, `reaper_vi_audio.luau` and `ReaperVI.asi`. The test's data link was removed afterwards without touching what it pointed at.
 - **Not checked in game:** still what "News helicopters" above lists. The release notes say so.
 
+**Published:** commit `79fbfb05f66fba2155fc4fd8ceac3afe2c0df3a8` on `main`, tag `v0.11.1`, <https://github.com/lanadelslayo/ReaperVI/releases/tag/v0.11.1>. GitHub's digests match the local files.
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `ReaperVI-v0.11.1.zip` (also in `G:\Game Modding\`) | 936,519 B | `f073f74bf5760d2bd977ac0790cb2226e0d9afdc4afa2d0c191b5019b25f6789` |
+| `ReaperVI.asi` (also installed in LarpMoreBetter) | 904,192 B | `6e15916dd109ddb107cfc14a21c02a3325f47682c39f92de1234093d22dd4513` |
+| `ReaperVI-Setup.exe` | 56,320 B | `dc1fd2fa8e079861d74eef9dce54594ead785c125e0aa229c0512883863f75b4` |
+
+The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.11.1-installed.zip`, 784 files, 144,089,489 B, `7d669987217db2260e153efdd29a78f305ce0283296e3ba71f3cb9eb9dc8b1bf`.
+
 ### Pending
 1. The user's own test: the news helicopters (one shot down by hand, and a mission starting while they are about), rockets past 650 m, the health bar from the start of a fight, and beams that end on another Reaper.
 2. Military helicopters in invasions: undecided, not to be built unasked.
