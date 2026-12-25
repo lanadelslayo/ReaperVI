@@ -2520,9 +2520,18 @@ The user, watching the camera work: "Think there may be something up with the te
 - **Full setup check** (`python setup_reaper.py` from the release folder, into a made-up launcher holding only `vise_core.dll` and three of VISE's plugins, `st13` in the scratch folder): exit 0 in 7 min 32 s. It built 605 assets, 16 textures and 100 sounds, and every one matches what is installed, as do the generated files in `src`, `reaper_vi_audio.luau` and `ReaperVI.asi`. It made the data link itself. The two test links were removed afterwards without touching what they pointed at.
 - **Not checked in game:** whether rockets now get past 656 m and still hit the hull that far out, and the health bar from the start of a fight. The release notes say so. (The log does say "fly for up to 14 s", and rockets set off by a script did last 14 s, but all of them hit a building or stopped within 120 m.)
 
-@PUBLISHED@
+**Published:** commit `a0eec9bff8d0ca328a65075c0e9c3188978beb13` on `main`, tag `v0.10.0`, <https://github.com/lanadelslayo/ReaperVI/releases/tag/v0.10.0>. GitHub's digests match the local files.
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `ReaperVI-v0.10.0.zip` (also in `G:\Game Modding\`) | 889,242 B | `ebd2558ceab5bdc3bd8f81b0b26ae0e38dbb29e2f3ee4e04d07cbdad8079bfd8` |
+| `ReaperVI.asi` (also installed in LarpMoreBetter) | 849,408 B | `4a03db07b8c5d2d1393e6542ee9b866d93f9b19d6e380d4fd95c16ce58b1cb49` |
+| `ReaperVI-Setup.exe` | 56,320 B | `b62159ad270a6f13174dcc03d441c995666ad77ae25ad2a669ddf64a71d82f8e` |
+
+The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.10.0-installed.zip`, 780 files, 144,015,533 B, `53ea70c1f00d32fb4977527998126b23e8b3613b27d0d8fd421ebf4f12f04eb1`.
 
 ### Pending
 1. The user's test of the two fixes. In the log: `fight: rockets from launcher … fly for up to 14 s`, then hits or blasts more than 660 m from the player.
 2. News helicopters circling the Reapers (recommended as the next thing). Military helicopters in invasions: undecided.
 3. The orbital strike as a finisher, and the rest of the list in "Fighting back" above.
+4. `F3` opens LarpMoreBetter's achievements window too: ask whether Harbinger's default key should move.
