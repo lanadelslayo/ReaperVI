@@ -229,3 +229,32 @@ extern "system" fn DllMain(module: HINSTANCE, reason: u32, _lpv_reserved: *mut c
     }
     1
 }
+
+#[cfg(test)]
+mod tests {
+    /// The setup runs on other people's PCs. Up to v0.11.1 the Destroyer's build read Sovereign's textures from a
+    /// folder on the PC it was written on, and stopped with an error everywhere else.
+    #[test]
+    fn the_setup_names_no_folder_of_this_pc() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files: Vec<_> = std::fs::read_dir(root.join("tools")).unwrap().map(|f| f.unwrap().path()).collect();
+        files.retain(|f| f.extension().is_some_and(|e| e == "py"));
+        assert!(files.len() >= 5);
+        files.extend(["setup_reaper.py", "setup_reaper.cmd", "app/ReaperVISetup.cs", "app/build_app.cmd", "scripts/reaper_vi_audio.luau"].map(|f| root.join(f)));
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                let code = line.trim_start();
+                let own_drive = code.match_indices(':').any(|(at, _)| {
+                    let path = code[at + 1..].starts_with('\\') || (code[at + 1..].starts_with('/') && !code[at + 1..].starts_with("//"));
+                    let before = &code.as_bytes()[..at];
+                    let letter = before.last().is_some_and(u8::is_ascii_alphabetic);
+                    let alone = before.len() < 2 || !before[at - 2].is_ascii_alphanumeric();
+                    path && letter && alone
+                });
+                // (the usage example at the top of the setup is the one place that may)
+                assert!(!own_drive || code.starts_with("python setup_reaper.py --me3-dir"), "{}:{}: {code}", file.display(), n + 1);
+            }
+        }
+    }
+}

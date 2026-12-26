@@ -2655,7 +2655,40 @@ The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.11.0-insta
 
 The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.11.1-installed.zip`, 784 files, 144,089,489 B, `7d669987217db2260e153efdd29a78f305ce0283296e3ba71f3cb9eb9dc8b1bf`.
 
+---
+
+## 2026-12-26 — v0.11.2: the setup on other people's PCs
+
+**Reported** by a player who used the setup: a 404 when it fetched UModel, then `FileNotFoundError: ... 'G:\\Game Modding\\_me3_reaper_extract\\umodel_out\\BioD_Cat002_080Reapers\\Texture2D\\SovereignA_Body_Diff.png'`. **Asked for:** "Really need to make sure there aren't any hardcoded directories in the scripts that could cause issues on other people's systems".
+
+**Backup:** `backup\setup-paths-20261226\` (setup, tools, app source, documents and the 0.11.1 app).
+
+**Causes and fixes:**
+- **Fixed paths.** `tools/build_reaper_props.py` had 14 constants on `G:`. `main()` took the arguments over into them only after the branch for `--class destroyer`, which had returned by then, so `build_dgtex_suite` read Sovereign's textures from the constant. So it was in every release since v0.8.0. The arguments are now taken over before that branch, the defaults are `.work` and `.tools` in the setup's own folder, and `--stock-pool` has to be given. `build_destroyer.py` (`DES_ROOT`), `extract_me3_audio.py`, `resolve_me3_audio.py` and `preview_destroyer.py` have no fixed paths left either. The unused half of `extract_me3_audio.py` is gone.
+- **Moving targets.** The setup cloned the newest VISE, whose `ttpf.py` already differs from v1.0.1's, and took the newest OpenRAGE. It now downloads VISE's scripts at the commit of v1.0.1 (`7dfdc11b…`, as a zip, so git isn't used any more) and OpenRAGE v0.9.0. vgmstream still comes from its "nightly" release.
+- **UE Viewer.** `gildor.org` answers a request for `umodel_win32.zip` with 404 unless it comes from its own page. The author asks people to link to the page and not to the downloads, and `robots.txt` excludes `/down/`, so the setup doesn't pretend to be that page. `ensure_umodel` finds the zip (or the unpacked folder) in the Downloads folder (from the registry, in case it was moved), beside the script or in `.tools\_downloads`. Otherwise it opens the page and waits. With `--non-interactive` it stops with exit code 3, and the setup app shows what to do and opens the page.
+- **Folder names in other alphabets.** UE Viewer only opens paths that fit Windows' code page (1252 here). With `Моды` as the output folder it exits with 0 and writes nothing. `plain_path` gives it Windows' short name (`CAA4~1`), or stops with a message on drives without short names, such as `G:` here. vgmstream and OpenRAGE have no such trouble. Text that doesn't fit the console's code page is printed with `?` and no longer stops the script (`PYTHONIOENCODING=:replace`).
+- **Windows on another drive.** `find_vcvars64` had `C:\Program Files` in it. It takes `ProgramFiles` and `ProgramFiles(x86)` from the environment.
+- **Setup app:** a whole drive as a folder lost its backslash (`D:`).
+- **Plugin:** `build_dir_candidates` (`src/maptypes.rs`) cut the assets' path at the length of the working folder's, in bytes. Inside a letter such as `ü` that is a panic, which ends the game. Only when the working folder isn't the launcher's. Now `below()`, with a test.
+
+**Kept out from now on:** the test `the_setup_names_no_folder_of_this_pc` (`src/lib.rs`) reads the setup, the tools, the app and the audio script, and fails on any path with a drive letter except the usage example at the top of the setup. It fails on v0.11.1's `build_reaper_props.py`, as it should.
+
+**Build:** `ReaperVI.asi` 904,192 B, SHA-256 `5a38744c406fe063faa90d6cf7593c3af037ffdc4213285a876c9a4ce8d80515`, 0 warnings. `ReaperVI Setup.exe` 57,344 B, `310fac30796bfe9b0ccf3f97dd5dc07ec3f5d2b344d4deb75d825380cdfc05e1`. Tests: 73 passed, 0 failed, 13 ignored.
+
+**Checks:**
+- The earlier full setup checks couldn't show the fault, because those folders exist on this PC. The check now runs with a `sitecustomize.py` that stops Python from opening, listing or starting anything under `G:\Game Modding`. With it, v0.11.1's builder fails on the same file as in the report.
+- **Full setup, `G:\Game Modding` blocked** (`st16` in the scratch folder, with its own tools and UE Viewer from the zip): exit 0 in 8 min 3 s. 605 assets, 16 textures and 100 sounds, all identical to the installed ones, as are the generated files in `src` and `reaper_vi_audio.luau`. Only `ReaperVI.asi` differs, being the new one. No path under `G:\Game Modding` in its log. (This run started before the changes for folder names and the program folders.)
+- **Full setup from a folder called `Моды для GTA` into a launcher under `Мой лаунчер`** (`st17`, same block): exit 0 in 7 min 38 s, the same result.
+- **From scratch, as a new user does it** (the user's idea). `_tools\{VISE,_downloads,donor,openrage,umodel,vgmstream}`, `_me3_reaper_extract` and Python's Pillow 12.1.1 were moved to `_backups\setup-tools-20261226\`, with no git or cargo on the app's PATH. Then `ReaperVI Setup.exe` from the unpacked release zip: it found Mass Effect 3, GTA VI and Vodka Continued by itself. *Uninstall* removed the mod from `G:\Games\Vodka Continued` with nothing left behind. *Install* asked for UE Viewer, and with the zip put in the Downloads folder it downloaded Pillow 13.0.0, VISE's scripts, OpenRAGE and vgmstream and finished in 7 min 21 s: "ReaperVI is installed." Against the backup, 722 files are identical and `ReaperVI.asi` is the new one. None of the 1,222 other files there changed.
+- **In game with that install** (Vodka Continued v1.1.2-beta.2, 19:36 to 19:41): "ReaperVI v0.11.2 loaded", `F1` called the Destroyer and `F8` Sovereign, both with their textures and sounds and firing, and the same keys sent them away. No warnings or errors in `ReaperVI.log`. Harbinger wasn't called.
+- **UE Viewer:** the zip as downloaded, a second copy (`(1)`), an unpacked folder, a zip that is still downloading, the Linux version and nothing at all each do what they should, and so does waiting for Enter. In the setup app, *Install* without it shows the message.
+- **Not checked:** a PC that really is somebody else's (another Windows, another edition of the games). Opening UE Viewer's page from the message was left out (*Cancel* was pressed).
+
+**Left as it was:** the tools and Pillow are back in their places, the user's `ReaperVI.ini` (`b59fd267…`) and save are back, and the link the setup made (`G:\Games\game\data`) is gone, because VISE 1.0.1 finds the game through Vodka's own settings. Vodka Continued now has v0.11.2, LarpMoreBetter still v0.11.1. Backups: `_backups\vodka-continued-reapervi-20261226\` (the mod as it was there) and `_backups\saves-20261226-1937\`.
+
 ### Pending
 1. The user's own test: the news helicopters (one shot down by hand, and a mission starting while they are about), rockets past 650 m, the health bar from the start of a fight, and beams that end on another Reaper.
 2. Military helicopters in invasions: undecided, not to be built unasked.
-3. The orbital strike as a finisher, and the rest of the list in "Fighting back" above.
+3. v0.11.2 is neither pushed nor released yet. The tested files are in `backup\release-0.11.2-20261226\` (`ReaperVI-v0.11.2.zip`, 939,344 B, `f04505403fa9f53f…`).
+4. The orbital strike as a finisher, and the rest of the list in "Fighting back" above.

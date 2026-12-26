@@ -1,6 +1,20 @@
 # Changelog
 
-Every version of ReaperVI, newest first. v0.8.0, v0.9.0, v0.9.1, v0.10.0, v0.11.0 and v0.11.1 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
+Every version of ReaperVI, newest first. v0.8.0, v0.9.0, v0.9.1, v0.10.0, v0.11.0, v0.11.1 and v0.11.2 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
+
+## v0.11.2 (2026-12-26)
+
+This one is about the setup. If ReaperVI is installed and working, you don't need it.
+
+### Fixed
+- **The setup works on PCs other than the one it was written on.** In step 5 the Destroyer's build looked for Sovereign's textures in a folder on the author's own drive (`G:\...\SovereignA_Body_Diff.png`) and stopped with `FileNotFoundError`. It did so in every release since v0.8.0. All the fixed paths are gone from the tools, and a test keeps them out.
+- **UE Viewer (`umodel`) no longer ends in a 404.** Its site only gives the file to visitors of its own page, and its author asks people to link to that page. The setup now opens the page for you, and picks up `umodel_win32.zip` from your Downloads folder.
+- **Folder names in other alphabets.** UE Viewer can't write to a folder such as `Моды` on a Windows set to English, and says nothing about it, so the setup stopped later with files missing. It now uses Windows' short name for such a folder, or tells you to move it on a drive without those. The plugin could also stop the game while loading, in rare cases, when the launcher's path had letters such as `ü`.
+- **The setup uses the versions of VISE's scripts and OpenRAGE it was tested with.** It took whatever was newest on the day, so a change there could have stopped it.
+- **Windows on another drive than `C:`.** The setup asks Windows where its program folders are when it looks for the Visual Studio build tools.
+- In the setup app, a whole drive (`D:\`) can be given as a folder.
+
+Thanks to the player who tracked both down and reported them.
 
 ## v0.11.1 (2026-12-25)
 

@@ -4,7 +4,8 @@
 Rebuilds and installs the whole mod on a clean Windows PC from your own game installs; the
 repository ships no game files:
   1. Ensures Python Pillow (PIL) is installed.
-  2. Downloads & unpacks the open-source tools (VISE, OpenRAGE, UE Viewer/umodel, vgmstream-cli).
+  2. Downloads & unpacks the open-source tools (VISE, OpenRAGE, vgmstream-cli). UE Viewer (umodel) is picked up from
+     your Downloads folder: its author asks people to get it from the author's own page.
   3. Extracts Sovereign's mesh, BioWare animations and 4K textures, Harbinger's mesh, and the
      Destroyer's meshes, textures and animations, from Mass Effect 3 LE.
   4. Extracts & decodes the Reaper audio from Mass Effect 3 LE: the landing horn, 7 hunting
@@ -45,20 +46,27 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import webbrowser
 import zipfile
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent
 USER_AGENT = "ReaperVI-Setup/0.9 (+https://github.com/lanadelslayo/ReaperVI)"
 
-FALLBACK_OPENRAGE_URL = (
+# The version this was tested with
+OPENRAGE_URL = (
     "https://github.com/Two-Play/openRAGE/releases/download/v0.9.0/openrage-v0.9.0-windows-x86_64.zip"
 )
-FALLBACK_UMODEL_URL = "https://www.gildor.org/down/47/umodel/umodel_win32.zip"
+# UE Viewer's author asks people to link to this page and not to its downloads, and the site answers anything that
+# goes straight for the file with "not found". So the user downloads this one, and `find_umodel` picks it up.
+UMODEL_PAGE = "https://www.gildor.org/en/projects/umodel"
+UMODEL_HOWTO = (f"UE Viewer (umodel) has to be downloaded by hand, once. On {UMODEL_PAGE} download the \"Win32 version\" "
+                "(umodel_win32.zip), and leave it in your Downloads folder or put it beside setup_reaper.py.")
+EXIT_NEEDS_UMODEL = 3  # the setup app opens the page when it gets this
 FALLBACK_VGMSTREAM_URL = (
     "https://github.com/vgmstream/vgmstream-releases/releases/download/nightly/vgmstream-win64.zip"
 )
-VISE_REPO_URL = "https://github.com/letilav0/VISE.git"
-VISE_ZIP_URL = "https://github.com/letilav0/VISE/archive/refs/heads/main.zip"
+# The VISE whose scripts the builders were tested with (v1.0.1), not whatever is newest that day
+VISE_ZIP_URL = "https://github.com/letilav0/VISE/archive/7dfdc11b2123dc3cf6a613cf1873e6679faa2f30.zip"
 
 DONOR_DR_RPF_PATH = "levels.rpf/levels/americas/props/electronics/am_electronics.rpf/Prop_Am_Camera_Action_01a.#dr"
 DONOR_TYP_RPF_PATH = "levels.rpf/levels/americas/props/electronics/am_electronics_metadata.rpf/am_electronics.#typ"
@@ -110,7 +118,7 @@ def fail(msg: str) -> None:
 def run_checked(cmd: list[str], env: dict[str, str] | None = None, cwd: str | None = None, quiet: bool = False):
     print(f"  > {' '.join(cmd)}", flush=True)
     if quiet:
-        res = subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True)
+        res = subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True, errors="replace")
         if res.returncode != 0:
             if res.stdout:
                 print(res.stdout)
@@ -122,6 +130,27 @@ def run_checked(cmd: list[str], env: dict[str, str] | None = None, cwd: str | No
     if res.returncode != 0:
         raise RuntimeError(f"Command failed (exit {res.returncode}): {cmd[0]}")
     return res
+
+
+def plain_path(p: pathlib.Path, what: str) -> pathlib.Path:
+    """`p` for UE Viewer, which only opens folders spelled in the alphabet Windows is set to: with others it says that
+    all went well, and there are no files. Windows' short name for the folder (MODS~1) leads there too, on drives
+    that have them."""
+    def fits(path) -> bool:
+        try:
+            str(path).encode("mbcs", "strict")
+            return True
+        except UnicodeEncodeError:
+            return False
+        except LookupError:  # not Windows
+            return True
+    if fits(p):
+        return p
+    buf = ctypes.create_unicode_buffer(1024)
+    if 0 < ctypes.windll.kernel32.GetShortPathNameW(str(p), buf, len(buf)) < len(buf) and fits(buf.value):
+        return pathlib.Path(buf.value)
+    fail(f"UE Viewer can't open {p}: the name has letters that this Windows isn't set to. Move {what} to a folder "
+         "with a plain name and run the setup again.")
 
 
 # ---- Windows game installation auto-detection ----------------------------------------------------
@@ -445,18 +474,6 @@ def resolve_github_asset_url(api_url: str, pattern: str, fallback: str) -> str:
     return fallback
 
 
-def resolve_umodel_url() -> str:
-    try:
-        html = http_get_bytes("https://www.gildor.org/downloads", timeout=20).decode("utf-8", errors="ignore")
-        m = re.search(r'href="([^"]*umodel_win32\.zip)"', html, re.IGNORECASE)
-        if m:
-            href = m.group(1)
-            return href if href.startswith("http") else f"https://www.gildor.org{href}"
-    except Exception as exc:
-        print(f"  Note: gildor.org lookup failed ({exc}); using fallback URL.")
-    return FALLBACK_UMODEL_URL
-
-
 def ensure_pillow():
     try:
         import PIL  # noqa: F401
@@ -478,22 +495,18 @@ def ensure_vise(tools_dir: pathlib.Path, force: bool = False) -> pathlib.Path:
         return vise_dir
 
     if vise_dir.exists():
+        for p in vise_dir.rglob("*"):  # an earlier setup cloned it, and git's own files are read-only
+            os.chmod(p, stat.S_IWRITE)
         shutil.rmtree(vise_dir)
 
-    git_exe = shutil.which("git")
-    if git_exe:
-        print("  Cloning VISE (shallow)...")
-        run_checked([git_exe, "clone", "--depth", "1", VISE_REPO_URL, str(vise_dir)])
-    else:
-        dl = tools_dir / "_downloads" / "vise-main.zip"
-        http_download(VISE_ZIP_URL, dl)
-        tmp_dir = tools_dir / "_vise_extract"
-        if tmp_dir.exists():
-            shutil.rmtree(tmp_dir)
-        extract_zip(dl, tmp_dir)
-        inner = next(tmp_dir.iterdir())
-        inner.rename(vise_dir)
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+    dl = tools_dir / "_downloads" / "vise-scripts.zip"
+    http_download(VISE_ZIP_URL, dl)
+    with zipfile.ZipFile(dl) as zf:  # its scripts are all that is needed
+        for info in zf.infolist():
+            top, _, rest = info.filename.partition("/")
+            if rest.startswith("scripts/") and not info.is_dir():
+                info.filename = rest
+                zf.extract(info, vise_dir)
 
     if not (marker_prop.is_file() and marker_tex.is_file()):
         fail(f"VISE download succeeded but stream-prop/stream-texture scripts are missing under {vise_dir}")
@@ -518,11 +531,7 @@ def ensure_openrage(tools_dir: pathlib.Path, force: bool = False) -> pathlib.Pat
         print(f"  OpenRAGE: ready ({existing})")
         return existing
 
-    url = resolve_github_asset_url(
-        "https://api.github.com/repos/Two-Play/openRAGE/releases/latest",
-        r"windows-x86_64\.zip$",
-        FALLBACK_OPENRAGE_URL,
-    )
+    url = OPENRAGE_URL
     dl = tools_dir / "_downloads" / os.path.basename(url)
     if force or not dl.is_file():
         http_download(url, dl)
@@ -536,25 +545,61 @@ def ensure_openrage(tools_dir: pathlib.Path, force: bool = False) -> pathlib.Pat
     return exe
 
 
-def ensure_umodel(tools_dir: pathlib.Path, force: bool = False) -> pathlib.Path:
-    out_dir = tools_dir / "umodel"
-    existing = None if force else (
-        find_file_recursive(out_dir, "umodel_64.exe") or find_file_recursive(out_dir, "umodel.exe")
-    )
-    if existing:
-        print(f"  UE Viewer (umodel): ready ({existing})")
-        return existing
+def downloads_dir() -> pathlib.Path:
+    """The user's Downloads folder, which may have been moved to another drive."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
+            return pathlib.Path(os.path.expandvars(winreg.QueryValueEx(k, "{374DE290-123F-4565-9164-39C4925E467B}")[0]))
+    except (ImportError, OSError):
+        return pathlib.Path.home() / "Downloads"
 
-    url = resolve_umodel_url()
-    dl = tools_dir / "_downloads" / "umodel_win32.zip"
-    if force or not dl.is_file():
-        http_download(url, dl)
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
-    extract_zip(dl, out_dir)
+
+def find_umodel(tools_dir: pathlib.Path) -> pathlib.Path | None:
+    """umodel_win32.zip as the user downloaded it (or "umodel_win32 (1).zip"), or its umodel_64.exe if they unpacked
+    it. Looks among the setup's own downloads, beside this script and in the Downloads folder."""
+    for d in (tools_dir / "_downloads", REPO_ROOT, downloads_dir()):
+        try:
+            found = sorted(d.glob("umodel*"), key=lambda p: p.stat().st_mtime, reverse=True)
+        except OSError:
+            continue
+        for p in found:
+            if p.is_dir():
+                exe = find_file_recursive(p, "umodel_64.exe")
+                if exe:
+                    return exe
+            elif p.suffix.lower() == ".zip":
+                try:
+                    with zipfile.ZipFile(p) as zf:
+                        if any(n.lower().rsplit("/", 1)[-1] == "umodel_64.exe" for n in zf.namelist()):
+                            return p
+                except (OSError, zipfile.BadZipFile):  # cut short, or still downloading
+                    continue
+    return None
+
+
+def ensure_umodel(tools_dir: pathlib.Path, ask: bool) -> pathlib.Path:
+    """UE Viewer, from what the user downloaded. With `ask`, opens the page and waits for them to do it."""
+    out_dir = tools_dir / "umodel"
     exe = find_file_recursive(out_dir, "umodel_64.exe") or find_file_recursive(out_dir, "umodel.exe")
     if not exe:
-        fail(f"umodel_64.exe not found after extracting {dl}")
+        got = find_umodel(tools_dir)
+        if not got and ask:
+            print(f"  {UMODEL_HOWTO}")
+            webbrowser.open(UMODEL_PAGE)
+            while not got:
+                input("  Press Enter when it has downloaded (Ctrl+C to stop): ")
+                got = find_umodel(tools_dir)
+                if not got:
+                    print(f"  There is no umodel_win32.zip in {downloads_dir()} or {REPO_ROOT} yet.")
+        if not got:
+            print(f"\nERROR: {UMODEL_HOWTO} Then run the setup again.", file=sys.stderr)
+            sys.exit(EXIT_NEEDS_UMODEL)
+        if got.suffix.lower() == ".zip":
+            print(f"  Unpacking {got}")
+            extract_zip(got, out_dir)
+            got = find_file_recursive(out_dir, "umodel_64.exe")
+        exe = got
     print(f"  UE Viewer (umodel): ready ({exe})")
     return exe
 
@@ -870,25 +915,22 @@ def find_cargo() -> pathlib.Path | None:
 
 
 def find_vcvars64() -> pathlib.Path | None:
-    vswhere = pathlib.Path(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe")
-    if vswhere.is_file():
+    # (Windows says where its program folders are: they needn't be on C:)
+    programs = [pathlib.Path(os.environ[v]) for v in ("ProgramFiles", "ProgramFiles(x86)") if os.environ.get(v)]
+    vswhere = next((v for v in (p / "Microsoft Visual Studio" / "Installer" / "vswhere.exe" for p in programs) if v.is_file()), None)
+    if vswhere:
         res = subprocess.run(
-            [str(vswhere), "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"],
+            [str(vswhere), "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath", "-utf8"],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         if res.returncode == 0 and res.stdout.strip():
             cand = pathlib.Path(res.stdout.strip()) / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"
             if cand.is_file():
                 return cand
-    for base in (
-        r"C:\Program Files\Microsoft Visual Studio\2022\Community",
-        r"C:\Program Files\Microsoft Visual Studio\2022\Professional",
-        r"C:\Program Files\Microsoft Visual Studio\2022\Enterprise",
-        r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools",
-        r"C:\Program Files\Microsoft Visual Studio\18\Community",
-        r"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools",
-    ):
+    for base in (p / "Microsoft Visual Studio" / year / edition for p in programs for year in ("2022", "18")
+                 for edition in ("Community", "Professional", "Enterprise", "BuildTools")):
         cand = pathlib.Path(base) / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"
         if cand.is_file():
             return cand
@@ -984,7 +1026,8 @@ def ensure_vise_textures_junction(runner_dir: pathlib.Path, gta6_dir: pathlib.Pa
     print(f"  Linking the game's data folder for vise-textures.asi: {link} -> {stock_data}")
     try:
         link.parent.mkdir(parents=True, exist_ok=True)
-        res = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(stock_data)], capture_output=True, text=True)
+        res = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(stock_data)], capture_output=True, text=True,
+                             errors="replace")  # it answers in another code page than Python expects: a folder called Müller
         why = "" if res.returncode == 0 else (res.stderr.strip() or res.stdout.strip())
     except OSError as e:
         why = e.strerror or str(e)
@@ -1183,6 +1226,13 @@ def main():
     ap.add_argument("--build-from-source", action="store_true", help="Build ReaperVI.asi with Cargo even if a prebuilt ReaperVI.asi is beside this script")
     args = ap.parse_args()
 
+    # A path may have letters that a log file or an old console can't show: print a "?" then, and carry on. The tools
+    # this starts do the same.
+    os.environ.setdefault("PYTHONIOENCODING", ":replace")
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None:
+            stream.reconfigure(errors="replace")
+
     if args.detect:
         games, launchers = scan_folders()
         g = detect_gta6_dir(None, games)
@@ -1274,10 +1324,14 @@ def main():
     total_steps = 7
 
     banner(1, total_steps, "Checking Python dependencies & downloading open-source tools")
+    work_dir.mkdir(parents=True, exist_ok=True)
+    work_dir = plain_path(work_dir, "the ReaperVI folder")
+    me3_dir = plain_path(me3_dir, "Mass Effect 3")
+    # Before the downloads: the user may have to fetch this one
+    umodel_exe = ensure_umodel(tools_dir, ask=not args.non_interactive and sys.stdin is not None and sys.stdin.isatty())
     ensure_pillow()
     vise_dir = ensure_vise(tools_dir, force=args.force)
     openrage_exe = ensure_openrage(tools_dir, force=args.force)
-    umodel_exe = ensure_umodel(tools_dir, force=args.force)
     vgmstream_exe = None if args.skip_audio else ensure_vgmstream(tools_dir, force=args.force)
 
     banner(2, total_steps, "Extracting the Sovereign, Harbinger and Destroyer meshes, animations & textures from Mass Effect 3")

@@ -46,14 +46,9 @@ import os
 import statistics
 import struct
 
-# Extracted ME3 assets (personal copies; never redistributed): umodel's output folder, which
-# --destroyer-dir overrides (setup_reaper.py passes its own)
-DES_ROOT = r"G:\Game Modding\_me3_reaper_extract\umodel_out"
-
 
 def des_paths(root):
-    """(mesh dir, texture dir, animation set) under a umodel output folder."""
-    root = root or DES_ROOT
+    """(mesh dir, texture dir, animation set) under a umodel output folder (--destroyer-dir)."""
     return (os.path.join(root, "BioD_Gth002_999Reaper", "SkeletalMesh3"),
             os.path.join(root, "BioD_Gth002_999Reaper", "Texture2D"),
             os.path.join(root, "BioD_Kro002_875Reaper", "AnimSet", "BioAnimSetData_5.psa"))
@@ -61,7 +56,6 @@ def des_paths(root):
 
 def des_fold_psa(root):
     """Rannoch's Destroyer animation set (for `Idle_In_Hole`), in either umodel output layout, or None."""
-    root = root or DES_ROOT
     for p in (os.path.join(root, "BioD_Gth002_220ReaperAwakes", "AnimSet", "RPR_BOS_Gth002.psa"),
               os.path.join(root, "BioD_Gth002_220ReaperAwakes", "BioD_Gth002_220ReaperAwakes", "AnimSet", "RPR_BOS_Gth002.psa")):
         if os.path.isfile(p):
@@ -71,7 +65,7 @@ def des_fold_psa(root):
 
 def des_fight_psas(root):
     """Rannoch's end: its three animation sets with the hits, the knock-down and the death, or None."""
-    d = os.path.join(root or DES_ROOT, "BioD_Gth002_320ReaperDeath", "AnimSet")
+    d = os.path.join(root, "BioD_Gth002_320ReaperDeath", "AnimSet")
     p = [os.path.join(d, n + ".psa") for n in ("BioAnimSetData_5", "RPR_BOS_Gth002", "ReaperBossA1")]
     return p if all(os.path.isfile(q) for q in p) else None
 

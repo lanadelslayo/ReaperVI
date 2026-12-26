@@ -29,18 +29,20 @@ from PIL import Image, ImageEnhance
 
 import collision_boxes
 
-DEFAULT_VISE_DIR = r"G:\Game Modding\_tools\VISE"
-PSK_PATH = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Cat002_080Reapers\SkeletalMesh3\SovereignA_MDL.psk"
-HARBINGER_PSK_PATH = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_End001_900Facility\SkeletalMesh3\HarbingerA_MDL.psk"
-PSA_PATH = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Cat002_080Reapers\AnimSet\BioAnimSetData_0.psa"
-TAKEOFF_PSA_PATH = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_ProEar_140Invasion\AnimSet\Sov_anims.psa"
-TEX_DIR = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Cat002_080Reapers\Texture2D"
-# ME3's Reaper beam textures (setup_reaper.py extract_me3_beam_textures): body/core noise and the dark smoke
-BEAM_NOISE_PNG = r"G:\Game Modding\_me3_reaper_extract\umodel_out\SFXGame\Texture2D\fx_Fractal_05.png"
-BEAM_SMOKE_PNG = r"G:\Game Modding\_me3_reaper_extract\umodel_out\Startup\Texture2D\Inky_Tile.png"
-DONOR_DR = r"G:\Game Modding\_tools\donor\Prop_Am_Camera_Action_01a.#dr"
-DONOR_TYP = r"G:\Game Modding\_tools\donor\am_electronics.#typ"
-EMISSIVE_DONOR_DR = r"G:\Game Modding\_tools\donor\le_led_diode_02_red.#dr"
+# Where setup_reaper.py puts things in this folder. It passes every path itself, so these are only for running
+# this file by hand after it. No path here may name a drive: they are on somebody else's PC.
+_REPO = pathlib.Path(__file__).resolve().parents[1]
+_UMODEL_OUT = _REPO / ".work" / "umodel_out"
+_DONORS = _REPO / ".work" / "donor"
+DEFAULT_VISE_DIR = str(_REPO / ".tools" / "VISE")
+PSK_PATH = str(_UMODEL_OUT / "BioD_Cat002_080Reapers" / "SkeletalMesh3" / "SovereignA_MDL.psk")
+HARBINGER_PSK_PATH = str(_UMODEL_OUT / "BioD_End001_900Facility" / "SkeletalMesh3" / "HarbingerA_MDL.psk")
+PSA_PATH = str(_UMODEL_OUT / "BioD_Cat002_080Reapers" / "AnimSet" / "BioAnimSetData_0.psa")
+TAKEOFF_PSA_PATH = str(_UMODEL_OUT / "BioD_ProEar_140Invasion" / "AnimSet" / "Sov_anims.psa")
+TEX_DIR = str(_UMODEL_OUT / "BioD_Cat002_080Reapers" / "Texture2D")
+DONOR_DR = str(_DONORS / "Prop_Am_Camera_Action_01a.#dr")
+DONOR_TYP = str(_DONORS / "am_electronics.#typ")
+EMISSIVE_DONOR_DR = str(_DONORS / "le_led_diode_02_red.#dr")
 # 3904 B system + 4784 B graphics. (0xF3B/0x12C1, 3888 + 4800, was wrong: a system pointer leads to
 # 0xF38, and the last index buffer ends at graphics 4784. That split crashed REQUEST_MODEL twice.)
 EMISSIVE_DR_FLAGS = (0x00000F4B, 0x000012B1)  # shader 0xb755d549 (emissive, EmissiveMultiplier 628)
@@ -48,7 +50,7 @@ EMISSIVE_TEX_PARAM = 0x8E0D63EE
 EMISSIVE_MULT_PARAM = 0x5EEBED48  # joaat("EmissiveMultiplier"); the donor's value is 628
 # Self-lit beam: 220 m rods (the drawable writer keeps geometry within +-128 m of the origin)
 BEAM_SEG_LEN_M = 220.0
-STOCK_POOL_1_3 = r"G:\Games\GTA VI\data\ttdb\props\ttdb_props_1_3.ttpf"
+STOCK_POOL_1_3 = ""  # in the GTA VI folder: --stock-pool
 STOCK_POOL_1_3_REL = r"data\ttdb\props\ttdb_props_1_3.ttpf"
 
 # Populated dynamically by load_vise_modules(vise_dir)
@@ -462,8 +464,6 @@ def generate_beam_me3_png(size: int, out_png: pathlib.Path) -> pathlib.Path:
     root = pathlib.Path(TEX_DIR).parents[1]
     noise_png = root / "SFXGame" / "Texture2D" / "fx_Fractal_05.png"
     smoke_png = root / "Startup" / "Texture2D" / "Inky_Tile.png"
-    if not (noise_png.is_file() and smoke_png.is_file()):
-        noise_png, smoke_png = pathlib.Path(BEAM_NOISE_PNG), pathlib.Path(BEAM_SMOKE_PNG)
     if not (noise_png.is_file() and smoke_png.is_file()):
         print(f"  [WARN] ME3 beam textures missing ({noise_png}); beam rods stay flat crimson")
         return generate_beam_red_png(size, out_png)
@@ -1368,13 +1368,13 @@ def main():
     ap.add_argument("--donor-typ", default=DONOR_TYP, help="Path to extracted am_electronics.#typ")
     ap.add_argument("--emissive-donor", default=EMISSIVE_DONOR_DR,
                     help="Path to extracted le_led_diode_02_red.#dr (self-lit shader for the beams and projector cores)")
-    ap.add_argument("--stock-pool", default=STOCK_POOL_1_3, help="Path to GTA VI data/ttdb/props/ttdb_props_1_3.ttpf")
+    ap.add_argument("--stock-pool", required=True, help="Path to GTA VI data/ttdb/props/ttdb_props_1_3.ttpf")
     ap.add_argument("--height", type=float, default=None, help="Height in metres (default: Sovereign 640, Harbinger 960, Destroyer 160)")
-    ap.add_argument("--out", default=r"G:\Game Modding\_me3_reaper_extract\rage9_stream")
-    ap.add_argument("--dgtex-out", default=r"G:\Game Modding\_me3_reaper_extract\dgtex_out")
+    ap.add_argument("--out", default=str(_REPO / ".work" / "rage9_stream"))
+    ap.add_argument("--dgtex-out", default=str(_REPO / ".work" / "dgtex_out"))
     ap.add_argument("--meta", default=None)
     ap.add_argument("--anims", default=os.path.join(repo_root, "src", "reaper_anims.bin"))
-    ap.add_argument("--destroyer-dir", default=None,
+    ap.add_argument("--destroyer-dir", default=str(_UMODEL_OUT),
                     help="Destroyer only: umodel output folder holding BioD_Gth002_999Reaper and BioD_Kro002_875Reaper")
     args = ap.parse_args()
 
@@ -1384,13 +1384,7 @@ def main():
     LOD_DIST_M = max(8000.0, 5.0 * args.height)
     HD_TEX_DIST_M = max(4500.0, 4.5 * args.height)
     args.meta = args.meta or os.path.join(repo_root, profile["meta"])
-    if args.cls == "destroyer":
-        DONOR_DR, DONOR_TYP, EMISSIVE_DONOR_DR = args.donor_dr, args.donor_typ, args.emissive_donor
-        STOCK_POOL_1_3 = args.stock_pool
-        load_vise_modules(args.vise_dir)
-        import build_destroyer
-        build_destroyer.build(args, sys.modules[__name__], profile)
-        return
+    # For every class: the Destroyer's build makes the shared textures as well
     PSK_PATH = args.psk or (HARBINGER_PSK_PATH if harbinger else PSK_PATH)
     PSA_PATH = args.psa
     TAKEOFF_PSA_PATH = args.takeoff_psa
@@ -1400,6 +1394,10 @@ def main():
     EMISSIVE_DONOR_DR = args.emissive_donor
     STOCK_POOL_1_3 = args.stock_pool
     load_vise_modules(args.vise_dir)
+    if args.cls == "destroyer":
+        import build_destroyer
+        build_destroyer.build(args, sys.modules[__name__], profile)
+        return
 
     pts, wedges, faces, bones, rwp, rwr, best_w = parse_psk(PSK_PATH)
     bone_names = [b[0] for b in bones]

@@ -18,8 +18,10 @@ import sys
 
 from PIL import Image, ImageDraw
 
-TEX_DIR = r"G:\Game Modding\_me3_reaper_extract\umodel_out\BioD_Gth002_999Reaper\Texture2D"
 SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+# umodel's output folder: setup_reaper.py's, or the one in REAPER_UMODEL_OUT
+UMODEL_OUT = os.environ.get("REAPER_UMODEL_OUT") or os.path.join(SRC, "..", ".work", "umodel_out")
+TEX_DIR = os.path.join(UMODEL_OUT, "BioD_Gth002_999Reaper", "Texture2D")
 TINT = [(1.0, 1.0, 1.0), (1.0, 1.0, 1.0)] + [(1.15, 0.95, 0.95), (0.95, 1.15, 0.95), (0.95, 0.95, 1.2)] * 4 + [(1.0, 1.0, 1.0)] * 68
 
 

@@ -8,7 +8,7 @@ import sys
 import wave
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from extract_me3_audio import DEFAULT_ME3_ROOT, DEFAULT_OUT_DIR, DEFAULT_VGMSTREAM, decompress_pcc, parse_names  # noqa: E402
+from extract_me3_audio import decompress_pcc, parse_names  # noqa: E402
 
 
 def fnv1_32(s: str) -> int:
@@ -44,7 +44,7 @@ def parse_exports(data: bytes):
     return names, exports
 
 
-def extract_wwise_streams(pcc_name: str, filter_substrs, me3_root: str = DEFAULT_ME3_ROOT):
+def extract_wwise_streams(pcc_name: str, filter_substrs, me3_root: str):
     cooked = os.path.join(me3_root, "BioGame", "CookedPCConsole")
     data = decompress_pcc(os.path.join(cooked, pcc_name), me3_root=me3_root)
     names, exports = parse_exports(data)
@@ -168,7 +168,7 @@ def map_hirc_events(data: bytes, event_names: list[str]):
     return results
 
 
-def decode_to_wav(wem_bytes: bytes, out_wav: str, vgmstream_exe: str = DEFAULT_VGMSTREAM) -> float:
+def decode_to_wav(wem_bytes: bytes, out_wav: str, vgmstream_exe: str) -> float:
     tmp_wem = out_wav + ".wem"
     with open(tmp_wem, "wb") as f:
         f.write(wem_bytes)
@@ -362,7 +362,7 @@ def export_me1_audio(me3_root: str, vgmstream_exe: str, out_final_dir: str) -> l
         out_wav = os.path.join(out_final_dir, wav_name)
         os.makedirs(out_final_dir, exist_ok=True)
         for i in range(1, 100):
-            meta = subprocess.run([vgmstream_exe, "-m", "-s", str(i), isb], capture_output=True, text=True)
+            meta = subprocess.run([vgmstream_exe, "-m", "-s", str(i), isb], capture_output=True, text=True, errors="replace")
             if meta.returncode != 0:
                 raise RuntimeError(f"'{stream}' not found in {isb}")
             if f"stream name: {stream}" in meta.stdout:
@@ -415,9 +415,9 @@ def export_reaper_audio_pack(me3_root: str, vgmstream_exe: str, out_final_dir: s
 
 def main():
     ap = argparse.ArgumentParser(description="Extract ReaperVI spatial WAV audio from Mass Effect 3 LE")
-    ap.add_argument("--me3-dir", default=DEFAULT_ME3_ROOT, help="Path to Mass Effect LE Game/ME3 directory")
-    ap.add_argument("--vgmstream", default=DEFAULT_VGMSTREAM, help="Path to vgmstream-cli.exe")
-    ap.add_argument("--out", default=os.path.join(DEFAULT_OUT_DIR, "final"), help="Output directory for the WAV clips")
+    ap.add_argument("--me3-dir", required=True, help="Path to Mass Effect LE Game/ME3 directory")
+    ap.add_argument("--vgmstream", required=True, help="Path to vgmstream-cli.exe")
+    ap.add_argument("--out", required=True, help="Output directory for the WAV clips")
     ap.add_argument("--me1-only", action="store_true", help="Only the clips from Mass Effect 1 LE (ME1_AUDIO)")
     ap.add_argument("--dump-all", action="store_true", help="Dump all matching Reaper events/streams instead of only the 5 pack WAVs")
     args = ap.parse_args()

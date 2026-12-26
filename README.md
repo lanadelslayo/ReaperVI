@@ -81,7 +81,7 @@ Each [release](https://github.com/lanadelslayo/ReaperVI/releases) has a zip with
 
 1. Close GTA VI. Extract the zip anywhere.
 2. Run `ReaperVI Setup.exe`. It finds Python, Mass Effect 3 LE, GTA VI and your launcher. Any launcher works: it looks for the folder that has VISE in it (`vise_core.dll`), and if there are several, picks the one you played with last. Use *Browse* for any folder it misses.
-3. Press **Install**. The window shows each step and the log. It takes about 7 minutes on the test PC, most of it in step 5.
+3. Press **Install**. The first time, it asks you to download one tool by hand: [UE Viewer](https://www.gildor.org/en/projects/umodel) (`umodel_win32.zip`), which reads Mass Effect 3's files. Its author asks people to get it from that page. Leave the zip in your Downloads folder and press **Install** again. The window shows each step and the log. It takes about 7 minutes on the test PC, most of it in step 5.
 4. Start GTA VI with VISE. Press `F8` for Sovereign, `F3` for Harbinger or `F1` for the Destroyer. Or pause the game and open **VISE Plugins > ReaperVI**.
 
 *Uninstall* in the same window removes every ReaperVI file.
@@ -101,7 +101,7 @@ python setup_reaper.py
 
 It does the whole job, start to finish:
 
-1. Installs Pillow. Downloads the open-source tools: VISE, OpenRAGE, UE Viewer (`umodel`) and `vgmstream-cli`.
+1. Picks up UE Viewer (`umodel`), which you download yourself from [its author's page](https://www.gildor.org/en/projects/umodel): the setup opens the page if it can't find `umodel_win32.zip` in your Downloads folder or beside the script. Installs Pillow. Downloads the other open-source tools: VISE, OpenRAGE and `vgmstream-cli`.
 2. Extracts Sovereign's mesh, animations and 4K textures from ME3 LE (`BioD_Cat002_080Reapers.pcc`), Harbinger's mesh (`BioD_End001_900Facility.pcc`), and the Destroyer's meshes and textures (`BioD_Gth002_999Reaper.pcc`) and animations (`BioD_Kro002_875Reaper.pcc`). The take-off animation comes from `BioD_ProEar_140Invasion.pcc`.
 3. Extracts and decodes the Reaper audio from ME3 LE: the landing horn, 7 hunting horns, beam charge, Harbinger's laser and growls, the Destroyer's own set (24 clips from Rannoch and Tuchanka), and the capital ships' set (46 clips from the Earth prologue, Thessia and London). If Mass Effect 1 LE is installed beside ME3, Sovereign's take-off from Eden Prime comes from there (`snd_PRO_AL.isb`).
 4. Extracts 3 stock GTA VI files with OpenRAGE:
@@ -138,7 +138,7 @@ Other flags:
 | `--skip-install` | Builds everything but doesn't install |
 | `--tools-dir`, `--work-dir` | Where tools and intermediate files go |
 | `--force` | Re-downloads and re-extracts |
-| `--non-interactive` | Fails instead of asking for paths |
+| `--non-interactive` | Fails instead of asking for paths or for UE Viewer (exit code 3 if that is missing) |
 | `--build-from-source` | Compiles `ReaperVI.asi` even when a prebuilt one is beside the script |
 | `--detect` | Prints the detected folders as JSON and exits (the setup app uses it) |
 

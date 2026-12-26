@@ -20,8 +20,8 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("ReaperVI Setup")]
 [assembly: System.Reflection.AssemblyProduct("ReaperVI")]
-[assembly: System.Reflection.AssemblyVersion("0.11.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.1.0")]
+[assembly: System.Reflection.AssemblyVersion("0.11.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.2.0")]
 
 namespace ReaperVISetup
 {
@@ -45,7 +45,9 @@ namespace ReaperVISetup
 
     sealed class SetupForm : Form
     {
-        const string Version = "0.11.1";
+        const string Version = "0.11.2";
+        const int NeedsUmodel = 3; // setup_reaper.py, EXIT_NEEDS_UMODEL
+        const string UmodelPage = "https://www.gildor.org/en/projects/umodel";
         static readonly Color Accent = Color.FromArgb(200, 30, 40);
 
         readonly string baseDir = AppDomain.CurrentDomain.BaseDirectory;
@@ -528,6 +530,14 @@ namespace ReaperVISetup
                     MessageBox.Show(this, DoneMessage(attention), "ReaperVI Setup", MessageBoxButtons.OK,
                         attention.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             }
+            else if (code == NeedsUmodel)
+            {
+                stepLabel.Text = "UE Viewer is needed first.";
+                if (MessageBox.Show(this, "One tool has to be downloaded by hand, once: UE Viewer, which reads Mass Effect 3's files. Its author asks people to get it from the author's own page.\n\n" +
+                        "1. Press OK to open that page.\n2. Under Downloads, get the \"Win32 version\" (umodel_win32.zip) and leave it in your Downloads folder.\n3. Come back here and press Install again.",
+                        "ReaperVI Setup", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK)
+                    OpenUrl(UmodelPage);
+            }
             else
             {
                 stepLabel.Text = what + " failed (exit code " + code + ").";
@@ -570,7 +580,9 @@ namespace ReaperVISetup
 
         static string Quote(string s)
         {
-            return "\"" + s.TrimEnd('\\') + "\"";
+            s = s.TrimEnd('\\');
+            if (s.EndsWith(":")) s += "\\\\"; // a whole drive (doubled, or the backslash would escape the quote)
+            return "\"" + s + "\"";
         }
 
         static string Args(string[] prefix, string rest)

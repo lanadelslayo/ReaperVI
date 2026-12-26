@@ -1,33 +1,16 @@
-"""Extract Reaper Wwise audio (.wem -> .wav) from the user's local ME3 LE install.
+"""Reads LE3 .pcc packages from the user's own ME3 LE install, for resolve_me3_audio.py.
 
-Decompresses Oodle-compressed LE3 .pcc packages using the game's own
-oo2core_8_win64.dll, parses WwiseStream AFC references and embedded WwiseBank
-(BKHD/DIDX/DATA) chunks, and decodes selected clips to PCM WAV with vgmstream-cli.
+Decompresses Oodle-compressed packages using the game's own oo2core_8_win64.dll, and lists their names.
 """
-import argparse
 import ctypes
 import os
-import re
 import struct
-import subprocess
-
-DEFAULT_ME3_ROOT = r"G:\SteamLibrary\steamapps\common\Mass Effect Legendary Edition\Game\ME3"
-DEFAULT_VGMSTREAM = r"G:\Game Modding\_tools\vgmstream\vgmstream-cli.exe"
-DEFAULT_OUT_DIR = r"G:\Game Modding\_me3_reaper_extract\audio"
-
-# Backwards-compatible defaults for callers that import module constants
-ME3_ROOT = DEFAULT_ME3_ROOT
-COOKED = os.path.join(ME3_ROOT, "BioGame", "CookedPCConsole")
-OODLE_DLL = os.path.join(ME3_ROOT, "Binaries", "Win64", "oo2core_8_win64.dll")
-VGMSTREAM = DEFAULT_VGMSTREAM
-OUT_DIR = DEFAULT_OUT_DIR
 
 _OODLE_CACHE = {}
 
 
-def get_oodle(me3_root: str | None = None):
-    root = me3_root or ME3_ROOT
-    dll_path = os.path.join(root, "Binaries", "Win64", "oo2core_8_win64.dll")
+def get_oodle(me3_root: str):
+    dll_path = os.path.join(me3_root, "Binaries", "Win64", "oo2core_8_win64.dll")
     if dll_path not in _OODLE_CACHE:
         if not os.path.isfile(dll_path):
             raise FileNotFoundError(f"oo2core_8_win64.dll not found at {dll_path}")
@@ -46,7 +29,7 @@ def get_oodle(me3_root: str | None = None):
     return _OODLE_CACHE[dll_path]
 
 
-def decompress_pcc(path: str, me3_root: str | None = None) -> bytes:
+def decompress_pcc(path: str, me3_root: str) -> bytes:
     raw = open(path, "rb").read()
     magic = struct.unpack_from("<I", raw, 0)[0]
     assert magic == 0x9E2A83C1, f"bad magic {magic:#x}"
@@ -116,88 +99,3 @@ def parse_names(data: bytes):
             s = raw_s.decode("latin1", "replace").rstrip("\0")
         names.append(s)
     return names, exp_count, exp_off, imp_count, imp_off
-
-
-def decode_wem(wem_path: str, wav_path: str) -> float:
-    r = subprocess.run([VGMSTREAM, "-o", wav_path, wem_path], capture_output=True, text=True)
-    if r.returncode != 0:
-        return -1.0
-    m = re.search(r"stream total samples:\s*(\d+)\s*\(([0-9.]+)\s*seconds", r.stdout)
-    return float(m.group(2)) if m else 0.0
-
-
-def extract_banks_from_pcc(pcc_name: str, tag: str):
-    pcc_path = os.path.join(COOKED, pcc_name)
-    data = decompress_pcc(pcc_path)
-    out_raw = os.path.join(OUT_DIR, "raw", tag)
-    os.makedirs(out_raw, exist_ok=True)
-    # Find all BKHD chunks in decompressed PCC
-    idx = 0
-    bank_idx = 0
-    while True:
-        at = data.find(b"BKHD", idx)
-        if at < 0:
-            break
-        bkhd_sz = struct.unpack_from("<I", data, at + 4)[0]
-        if 8 <= bkhd_sz <= 256:
-            p = at + 8 + bkhd_sz
-            didx = []
-            data_off = None
-            while p + 8 <= len(data):
-                cid = data[p:p + 4]
-                csz = struct.unpack_from("<I", data, p + 4)[0]
-                if not all(32 <= b < 127 for b in cid) or csz > len(data) - p:
-                    break
-                if cid == b"DIDX":
-                    for i in range(0, csz, 12):
-                        wid, woff, wsz = struct.unpack_from("<3I", data, p + 8 + i)
-                        didx.append((wid, woff, wsz))
-                elif cid == b"DATA":
-                    data_off = p + 8
-                p += 8 + csz
-                if cid == b"HIRC":
-                    break
-            if didx and data_off is not None:
-                print(f"[{tag}] Bank #{bank_idx} at {at:#x}: {len(didx)} embedded WEMs")
-                for wid, woff, wsz in didx:
-                    wem_bytes = data[data_off + woff:data_off + woff + wsz]
-                    if wem_bytes[:4] == b"RIFF":
-                        wp = os.path.join(out_raw, f"bank{bank_idx}_{wid}.wem")
-                        vp = os.path.join(out_raw, f"bank{bank_idx}_{wid}.wav")
-                        open(wp, "wb").write(wem_bytes)
-                        dur = decode_wem(wp, vp)
-                        print(f"    WEM {wid} ({wsz} B) -> {dur:.2f}s")
-                bank_idx += 1
-        idx = at + 4
-    return data
-
-
-def dump_afc_streams(afc_name: str, tag: str, min_bytes: int = 8000):
-    afc_path = os.path.join(COOKED, afc_name)
-    data = open(afc_path, "rb").read()
-    out_raw = os.path.join(OUT_DIR, "raw", tag)
-    os.makedirs(out_raw, exist_ok=True)
-    off = 0
-    n = 0
-    while off + 8 <= len(data):
-        at = data.find(b"RIFF", off)
-        if at < 0:
-            break
-        rsz = struct.unpack_from("<I", data, at + 4)[0] + 8
-        if rsz >= min_bytes and at + rsz <= len(data) and data[at + 8:at + 12] == b"WAVE":
-            wp = os.path.join(out_raw, f"{tag}_{n:03d}_at{at:x}.wem")
-            vp = os.path.join(out_raw, f"{tag}_{n:03d}_at{at:x}.wav")
-            open(wp, "wb").write(data[at:at + rsz])
-            dur = decode_wem(wp, vp)
-            print(f"[{tag}] #{n:03d} off={at:#x} {rsz}B -> {dur:.2f}s")
-            n += 1
-            off = at + rsz
-        else:
-            off = at + 4
-
-
-if __name__ == "__main__":
-    os.makedirs(OUT_DIR, exist_ok=True)
-    extract_banks_from_pcc("BioD_Gth002_220ReaperAwakes.pcc", "gth002_awakes")
-    extract_banks_from_pcc("BioD_Cat002_080Reapers.pcc", "cat002_reapers")
-    dump_afc_streams("Wwise_Cat002_NonStreaming.afc", "cat002_nonstream")

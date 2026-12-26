@@ -199,6 +199,12 @@ pub fn game_base() -> usize {
     0
 }
 
+/// What is left of `path` below the folder `root`. Either may have any letters in it, so nothing is cut inside one.
+fn below<'a>(path: &'a str, root: &str) -> Option<&'a str> {
+    let start = path.get(..root.len())?;
+    if start.eq_ignore_ascii_case(root) { path[root.len()..].strip_prefix('\\') } else { None }
+}
+
 /// Builds candidate directory prefixes that bypass `rage::fiDevice::GetDevice`'s hardcoded
 /// `_strnicmp(path, "g:", 2)` Xbox DirectStorage check so `fiDeviceLocal` opens files on `G:\`.
 fn build_dir_candidates(assets_dir: &Path) -> Vec<(&'static str, String)> {
@@ -210,11 +216,7 @@ fn build_dir_candidates(assets_dir: &Path) -> Vec<(&'static str, String)> {
     if let Ok(cwd) = std::env::current_dir() {
         let cwd_s = cwd.to_string_lossy().replace('/', "\\");
         let cwd_t = cwd_s.trim_end_matches('\\');
-        if trimmed.len() > cwd_t.len()
-            && trimmed[..cwd_t.len()].eq_ignore_ascii_case(cwd_t)
-            && trimmed.as_bytes()[cwd_t.len()] == b'\\'
-        {
-            let rel = &trimmed[cwd_t.len() + 1..];
+        if let Some(rel) = below(trimmed, cwd_t) {
             out.push(("cwd-rel", rel.to_string()));
         }
         log::info(&format!("maptypes: process cwd='{}', assets='{}'", cwd_t, trimmed));
@@ -506,5 +508,20 @@ pub fn poll_pending_addons(dt: f32) {
             st.stage = 2;
             log_slot_state("hull +4.0s", st.base, st.mod_ptr as *mut u8, st.base_index, st.pool_id, hull_str);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::below;
+
+    #[test]
+    fn folders_with_other_letters() {
+        assert_eq!(below(r"D:\Spiele\Müller\plugins\ReaperVI_assets", r"d:\spiele\Müller"), Some(r"plugins\ReaperVI_assets"));
+        assert_eq!(below(r"C:\Launcher\plugins", r"C:\Launch"), None);
+        assert_eq!(below(r"C:\Launcher", r"C:\Launcher"), None);
+        // the other folder's length ends inside the ü (this stopped the game)
+        assert_eq!(r"C:\Mü".len(), 6);
+        assert_eq!(below(r"C:\Müller\plugins", r"C:\ab"), None);
     }
 }
