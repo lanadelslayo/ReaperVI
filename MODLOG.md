@@ -2695,7 +2695,7 @@ The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.11.1-insta
 | `ReaperVI.asi` (also installed in Vodka Continued) | 903,680 B | `5a38744c406fe063faa90d6cf7593c3af037ffdc4213285a876c9a4ce8d80515` |
 | `ReaperVI-Setup.exe` | 57,344 B | `310fac30796bfe9b0ccf3f97dd5dc07ec3f5d2b344d4deb75d825380cdfc05e1` |
 
-The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.11.2-installed.zip`, 784 files, 144,092,374 B, `652f57710ab69d99b38862e5de9b4d8255e63de8572cce043b38bee033a508fc`.
+The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.11.2-installed.zip`, 784 files, 144,092,374 B, `04b478adfb7181c3051c1204fb0d9ef9bd62b588742ac1a5134c0888d1a2bd77`.
 
 ### Pending
 1. The user's own test: the news helicopters (one shot down by hand, and a mission starting while they are about), rockets past 650 m, the health bar from the start of a fight, and beams that end on another Reaper.
