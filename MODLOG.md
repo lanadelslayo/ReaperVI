@@ -2674,7 +2674,7 @@ The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.11.1-insta
 
 **Kept out from now on:** the test `the_setup_names_no_folder_of_this_pc` (`src/lib.rs`) reads the setup, the tools, the app and the audio script, and fails on any path with a drive letter except the usage example at the top of the setup. It fails on v0.11.1's `build_reaper_props.py`, as it should.
 
-**Build:** `ReaperVI.asi` 904,192 B, SHA-256 `5a38744c406fe063faa90d6cf7593c3af037ffdc4213285a876c9a4ce8d80515`, 0 warnings. `ReaperVI Setup.exe` 57,344 B, `310fac30796bfe9b0ccf3f97dd5dc07ec3f5d2b344d4deb75d825380cdfc05e1`. Tests: 73 passed, 0 failed, 13 ignored.
+**Build:** `ReaperVI.asi` 903,680 B, SHA-256 `5a38744c406fe063faa90d6cf7593c3af037ffdc4213285a876c9a4ce8d80515`, 0 warnings. `ReaperVI Setup.exe` 57,344 B, `310fac30796bfe9b0ccf3f97dd5dc07ec3f5d2b344d4deb75d825380cdfc05e1`. Tests: 73 passed, 0 failed, 13 ignored.
 
 **Checks:**
 - The earlier full setup checks couldn't show the fault, because those folders exist on this PC. The check now runs with a `sitecustomize.py` that stops Python from opening, listing or starting anything under `G:\Game Modding`. With it, v0.11.1's builder fails on the same file as in the report.
@@ -2687,8 +2687,17 @@ The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.11.1-insta
 
 **Left as it was:** the tools and Pillow are back in their places, the user's `ReaperVI.ini` (`b59fd267…`) and save are back, and the link the setup made (`G:\Games\game\data`) is gone, because VISE 1.0.1 finds the game through Vodka's own settings. Vodka Continued now has v0.11.2, LarpMoreBetter still v0.11.1. Backups: `_backups\vodka-continued-reapervi-20261226\` (the mod as it was there) and `_backups\saves-20261226-1937\`.
 
+**Published** ("yes" to pushing and releasing it): commit `e98ec657635c94f1a69cb556a4af54e80334064e` on `main`, tag `v0.11.2`, <https://github.com/lanadelslayo/ReaperVI/releases/tag/v0.11.2>. GitHub's digests match the local files, which are the ones the checks above used (`backup\release-0.11.2-20261226\`).
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `ReaperVI-v0.11.2.zip` (also in `G:\Game Modding\`) | 939,344 B | `f04505403fa9f53fe1419879933a1ccb057f1f1f11717fd36acaa31519a28fa2` |
+| `ReaperVI.asi` (also installed in Vodka Continued) | 903,680 B | `5a38744c406fe063faa90d6cf7593c3af037ffdc4213285a876c9a4ce8d80515` |
+| `ReaperVI-Setup.exe` | 57,344 B | `310fac30796bfe9b0ccf3f97dd5dc07ec3f5d2b344d4deb75d825380cdfc05e1` |
+
+The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.11.2-installed.zip`, 784 files, 144,092,374 B, `652f57710ab69d99b38862e5de9b4d8255e63de8572cce043b38bee033a508fc`.
+
 ### Pending
 1. The user's own test: the news helicopters (one shot down by hand, and a mission starting while they are about), rockets past 650 m, the health bar from the start of a fight, and beams that end on another Reaper.
 2. Military helicopters in invasions: undecided, not to be built unasked.
-3. v0.11.2 is neither pushed nor released yet. The tested files are in `backup\release-0.11.2-20261226\` (`ReaperVI-v0.11.2.zip`, 939,344 B, `f04505403fa9f53f…`).
-4. The orbital strike as a finisher, and the rest of the list in "Fighting back" above.
+3. The orbital strike as a finisher, and the rest of the list in "Fighting back" above.
