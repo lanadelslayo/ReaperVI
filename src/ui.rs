@@ -234,7 +234,8 @@ unsafe fn draw_gaussian_orb(
 /// and over, as ME3's staggered secondary emitters do (lives 1, 0.7, 0.5 s, growing 1.5x).
 unsafe fn draw_beam_glow_me3(d: &ViseDrawApiV1, ax: f32, ay: f32, bx: f32, by: f32, rod_px: f32, clock_t: f32, seed: f32) {
     let Some(line) = d.draw_line else { return };
-    // Close to the camera the rod is wide on screen: keep the glow from becoming a red slab
+    // Close to the camera the rod is wide on screen: keep the glow from becoming a red slab. It still reaches past
+    // the rod's edges, which would look like a pipe's without it.
     let near = ((rod_px - 10.0) / 40.0).clamp(0.0, 1.0);
     let fade = 1.0 - 0.6 * near;
 
@@ -243,7 +244,7 @@ unsafe fn draw_beam_glow_me3(d: &ViseDrawApiV1, ax: f32, ay: f32, bx: f32, by: f
         let t = ((clock_t + offset + seed * 0.21) / period).fract();
         let grow = 1.0 + 0.5 * t;
         let ramp = t * t * (3.0 - 2.0 * t) * (1.0 - t * t * t * t);
-        let w = (rod_px * 5.0 * grow).clamp(6.0, 260.0);
+        let w = (rod_px * 5.0 * grow).clamp(6.0, 260.0f32.max(rod_px * 3.0));
         for i in 0..3usize {
             let f = (i + 1) as f32 / 3.0;
             unsafe { line(d.ctx, ax, ay, bx, by, 1.0, 0.03, 0.02, 0.022 * ramp * fade, w * f) };
@@ -253,7 +254,7 @@ unsafe fn draw_beam_glow_me3(d: &ViseDrawApiV1, ax: f32, ay: f32, bx: f32, by: f
     const GLOW: usize = 5;
     for i in 0..GLOW {
         let f = i as f32 / (GLOW - 1) as f32; // 0 = widest
-        let w = (rod_px * (1.9 - 0.8 * f)).clamp(3.0, 140.0);
+        let w = (rod_px * (1.9 - 0.8 * f)).max(3.0);
         unsafe { line(d.ctx, ax, ay, bx, by, 1.0, 0.035 + 0.05 * f, 0.02 + 0.03 * f, (0.045 + 0.03 * f) * fade, w) };
     }
 }
@@ -321,7 +322,7 @@ unsafe fn draw_destroyer_beam(
         let inv = inv0 + (inv1 - inv0) * (u0 + u1) * 0.5;
         if rods_3d {
             // The rods draw the body and core (ME3's texture); the overlay adds its glow and aura
-            let rod_px = (2.0 * beam_r_m * s.width * inv * h * 0.95).clamp(1.5, 80.0 * s.width.sqrt());
+            let rod_px = (2.0 * beam_r_m * s.width * inv * h * 0.95).clamp(1.5, 0.28 * h);
             unsafe { draw_beam_glow_me3(d, ax, ay, bx, by, rod_px, clock_t, scale) };
             continue;
         }

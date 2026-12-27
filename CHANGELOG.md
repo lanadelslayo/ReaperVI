@@ -1,6 +1,19 @@
 # Changelog
 
-Every version of ReaperVI, newest first. v0.8.0, v0.9.0, v0.9.1, v0.10.0, v0.11.0, v0.11.1 and v0.11.2 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
+Every version of ReaperVI, newest first. v0.8.0, v0.9.0, v0.9.1, v0.10.0, v0.11.0, v0.11.1, v0.11.2 and v0.12.0 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
+
+## v0.12.0 (2026-12-27)
+
+Run the setup again for this one: the beams' models and their texture are new as well as `ReaperVI.asi`.
+
+### Changed
+- **The beams are Mass Effect 3's in size and speed.** Measured in the race to the Conduit in London: a bright body 1.6 m across, running over the ground at 7.4 to 10.7 m/s. Sovereign's and Harbinger's were 8.75 m wide and swept at 57 m/s. The Destroyer's grows from 1.1 m to 1.6 m, and its charged shot is twice as wide as that, like the beam that brings Shepard down.
+- **They can be dodged** (`src/sweep.rs`). The sweep used to be centred on you in every frame, so it always went through you half way along, whatever you did. Now a beam comes down 9 to 14 m short of you, runs towards where you were going when it fired, passes up to 5 m to one side and is slow to follow a change of speed or direction.
+- **Near misses hurt instead of killing** (`src/harm.rs`), on foot, on a bike or on a scooter. A close one knocks you over. The blasts along a beam, a leg going into a building and a car blowing up under a foot used to kill you many metres away. Now what a beam does to you goes by how near it came. The beam itself and a foot still kill.
+- **Beams look right from close by.** They had dark edges, like a pipe, and threw a shadow. The edges now glow red, the glow keeps up when a beam passes near the camera, and the shadow is gone.
+
+### Added
+- The log says what the player died of.
 
 ## v0.11.2 (2026-12-26)
 

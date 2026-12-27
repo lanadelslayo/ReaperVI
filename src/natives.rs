@@ -40,6 +40,7 @@ pub mod hash {
     pub const SET_ENTITY_COORDS_NO_OFFSET: u64 = 0x53E2_5C7A_DC65_CCAE;
     pub const SET_ENTITY_ROTATION: u64 = 0x0121_BBE1_6337_CEB2;
     pub const SET_ENTITY_COLLISION: u64 = 0xF6BA_C473_0990_7DF6;
+    pub const SET_ENTITY_FLAG_SUPPRESS_SHADOW: u64 = 0x022B_4668_21EE_9130;
     pub const SET_ENTITY_COMPLETELY_DISABLE_COL: u64 = 0xB7EC_78A5_1FA7_F137;
     pub const FREEZE_ENTITY_POSITION: u64 = 0x294E_68AB_8261_0485;
     pub const SET_ENTITY_VISIBLE: u64 = 0x37B2_7ED0_E86B_4B03;
@@ -74,6 +75,16 @@ pub mod hash {
     pub const GET_MODEL_DIMENSIONS: u64 = 0x2FAB_5818_2347_222A;
     pub const EXPLODE_VEHICLE: u64 = 0x13A8_9628_8A23_1261;
     pub const APPLY_DAMAGE_TO_PED: u64 = 0x29C0_E72B_968E_A831;
+    pub const REQUEST_RAGDOLL_FOR_PED: u64 = 0x54B6_2956_7F80_CD9A;
+    pub const IS_PED_IN_ANY_VEHICLE: u64 = 0xE2DA_35F4_6685_4298;
+    pub const GET_VEHICLE_PED_IS_IN: u64 = 0xE5D1_5782_9F6B_52FE;
+    pub const IS_THIS_MODEL_A_BIKE: u64 = 0xDEDA_3388_8CCE_42E0;
+    pub const IS_THIS_MODEL_A_BICYCLE: u64 = 0xD7CA_5AE9_D45F_5198;
+    pub const IS_THIS_MODEL_A_QUADBIKE: u64 = 0xEAFC_EB0E_8164_EABF;
+    pub const GET_ENTITY_HEALTH: u64 = 0x158C_3F08_7DC9_7878;
+    pub const GET_ENTITY_MAX_HEALTH: u64 = 0x92E8_F3C3_EA28_A89F;
+    pub const GET_ENTITY_PROOFS: u64 = 0x05EF_7715_930F_2528;
+    pub const SET_ENTITY_PROOFS: u64 = 0x9076_F447_0511_F663;
 
     pub const DELETE_OBJECT: u64 = 0x78DD_3D9C_6CE6_EBD9;
     pub const DELETE_PED: u64 = 0x066C_9A3A_33F1_0EBF;
@@ -134,6 +145,8 @@ pub mod hash {
     pub const IS_SCREEN_FADED_OUT: u64 = 0x20D0_07B8_0AB8_D37F;
     pub const IS_SCREEN_FADED_IN: u64 = 0x0430_B50D_C806_5BD9;
     pub const IS_ENTITY_DEAD: u64 = 0x18AF_B445_82A4_E077;
+    pub const IS_ENTITY_ON_FIRE: u64 = 0x31DA_83C1_E428_3C8E;
+    pub const GET_PED_CAUSE_OF_DEATH: u64 = 0x4D2D_23A6_E900_1BD5;
     pub const GET_INTERIOR_FROM_ENTITY: u64 = 0xA89B_909E_4BE8_9767;
 }
 
@@ -488,6 +501,7 @@ pub fn explode_vehicle(host: HostPtr, e: Entity) {
     // (A helicopter or plane that goes up under a Reaper's foot isn't an attack on it)
     if let Some(at) = get_entity_coords(host, e) {
         crate::fight::ours_aircraft(at);
+        crate::harm::blast(host, at, "a crushed vehicle blew up");
     }
     let mut c = ViseNativeCtxV1::new();
     c.push_handle(e);
@@ -497,17 +511,106 @@ pub fn explode_vehicle(host: HostPtr, e: Entity) {
     let _ = host.call_native(hash::EXPLODE_VEHICLE, &mut c);
 }
 
-/// Far more damage than anybody has health. It leaves those alone who can't be hurt, such as the player with
-/// a trainer's god mode on.
+/// Far more damage than anybody has health.
 pub fn kill_ped(host: HostPtr, e: Entity) {
+    hurt_ped(host, e, 10_000);
+}
+
+/// Takes this much health. It leaves those alone who can't be hurt, such as the player with a trainer's god
+/// mode on.
+pub fn hurt_ped(host: HostPtr, e: Entity, health: i32) {
     let mut c = ViseNativeCtxV1::new();
     c.push_handle(e);
-    c.push_i32(10_000);
+    c.push_i32(health);
     c.push_i32(0);
     c.push_handle([0, 0]);
     c.push_bool(false);
     c.push_u32(0);
     let _ = host.call_native(hash::APPLY_DAMAGE_TO_PED, &mut c);
+}
+
+/// How somebody is thrown to the ground (the SDK's `RagdollParams`, read from the game's code).
+#[repr(C, align(8))]
+struct RagdollParams {
+    kind: u32,
+    least_ms: i32,
+    most_ms: i32,
+    mode: i32,
+    _a: [u8; 0x40],
+    bone: u32,
+    _b: [u8; 0x1C],
+    source: [u64; 2],
+}
+const _: () = assert!(std::mem::size_of::<RagdollParams>() == 0x80);
+
+/// Knocks somebody off their feet, or off a bike.
+///
+/// "relax" lets the body go limp. ("script" waits for a mission's script to say what the body should do.)
+pub fn knock_over(host: HostPtr, e: Entity) -> bool {
+    if !handle_valid(e) { return false; }
+    let p = RagdollParams { kind: joaat32("relax"), least_ms: 900, most_ms: 2200, mode: 0, _a: [0; 0x40], bone: 0, _b: [0; 0x1C], source: [0; 2] };
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    c.push_u64(&raw const p as u64);
+    host.call_native(hash::REQUEST_RAGDOLL_FOR_PED, &mut c) && c.ret_bool()
+}
+
+fn ask_i32(host: HostPtr, h: u64, e: Entity) -> i32 {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    if host.call_native(h, &mut c) { c.returns[0] as i32 } else { 0 }
+}
+
+pub fn health(host: HostPtr, e: Entity) -> i32 {
+    ask_i32(host, hash::GET_ENTITY_HEALTH, e)
+}
+
+pub fn max_health(host: HostPtr, e: Entity) -> i32 {
+    ask_i32(host, hash::GET_ENTITY_MAX_HEALTH, e)
+}
+
+/// What nobody can hurt somebody with, a bit for each: 1 bullets, 2 fire, 4 explosions, 16 blows.
+pub fn entity_proofs(host: HostPtr, e: Entity) -> u32 {
+    ask_i32(host, hash::GET_ENTITY_PROOFS, e) as u32
+}
+
+pub fn set_entity_proofs(host: HostPtr, e: Entity, proofs: u32) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    c.push_u32(proofs);
+    c.push_bool(false);
+    let _ = host.call_native(hash::SET_ENTITY_PROOFS, &mut c);
+}
+
+pub fn in_vehicle(host: HostPtr, ped: Entity) -> bool {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(ped);
+    c.push_bool(false);
+    c.push_bool(false);
+    c.push_bool(false);
+    host.call_native(hash::IS_PED_IN_ANY_VEHICLE, &mut c) && c.ret_bool()
+}
+
+/// On a motorbike, a bicycle, a quad or an electric scooter: in the open, though the game counts it as in a
+/// vehicle. (Its own IS_PED_ON_ANY_BIKE says no to somebody riding a scooter, seen in game on 2026-12-27, so the
+/// vehicle's model is asked.)
+pub fn on_bike(host: HostPtr, ped: Entity) -> bool {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(ped);
+    c.push_bool(false);
+    if !host.call_native(hash::GET_VEHICLE_PED_IS_IN, &mut c) {
+        return false;
+    }
+    let vehicle = c.ret_handle();
+    if !handle_valid(vehicle) {
+        return false;
+    }
+    let model = get_entity_model(host, vehicle);
+    [hash::IS_THIS_MODEL_A_BIKE, hash::IS_THIS_MODEL_A_BICYCLE, hash::IS_THIS_MODEL_A_QUADBIKE].iter().any(|&h| {
+        let mut c = ViseNativeCtxV1::new();
+        c.push_u64(model);
+        host.call_native(h, &mut c) && c.ret_bool()
+    })
 }
 
 pub fn delete_object(host: HostPtr, e: Entity) {
@@ -575,6 +678,17 @@ pub fn is_entity_dead(host: HostPtr, e: Entity) -> bool {
     let mut c = ViseNativeCtxV1::new();
     c.push_handle(e);
     host.call_native(hash::IS_ENTITY_DEAD, &mut c) && c.ret_bool()
+}
+
+pub fn is_on_fire(host: HostPtr, e: Entity) -> bool {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    host.call_native(hash::IS_ENTITY_ON_FIRE, &mut c) && c.ret_bool()
+}
+
+/// The game's name for what killed somebody, as a hash.
+pub fn cause_of_death(host: HostPtr, ped: Entity) -> u32 {
+    ask_i32(host, hash::GET_PED_CAUSE_OF_DEATH, ped) as u32
 }
 
 pub fn is_vehicle_driveable(host: HostPtr, e: Entity) -> bool {
@@ -680,6 +794,14 @@ pub fn freeze_entity_position(host: HostPtr, e: Entity, frozen: bool) {
     c.push_handle(e);
     c.push_bool(frozen);
     let _ = host.call_native(hash::FREEZE_ENTITY_POSITION, &mut c);
+}
+
+/// Light throws no shadow.
+pub fn cast_no_shadow(host: HostPtr, e: Entity) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    c.push_bool(true);
+    let _ = host.call_native(hash::SET_ENTITY_FLAG_SUPPRESS_SHADOW, &mut c);
 }
 
 pub fn disable_entity_collision(host: HostPtr, e: Entity) {
@@ -1046,6 +1168,11 @@ pub fn clear_of_big_things(host: HostPtr, from: [f32; 3], to: [f32; 3], own_marg
     !hidden_by_far_map(host, from, to) && !crate::shape::blocks(from, to, own_margin_m)
 }
 
+/// No wall and nothing solid between the two: people, cars and plants don't count.
+pub fn no_wall_between(host: HostPtr, from: [f32; 3], to: [f32; 3]) -> bool {
+    probe_mask(host, from, to, 1 | 16, [0, 0]).is_none()
+}
+
 /// The other half: what a ray meets.
 pub fn ray_clear(host: HostPtr, from: [f32; 3], to: [f32; 3], own_margin_m: f32) -> bool {
     if crate::shape::ready() {
@@ -1120,6 +1247,7 @@ fn probe_once(host: HostPtr, from: [f32; 3], to: [f32; 3], mask: i32, ignore: En
 pub fn add_explosion(host: HostPtr, pos: [f32; 3], exp_type: i32, scale: f32, cam_shake: f32) {
     if !finite3(pos, "add_explosion") { return; }
     crate::fight::ours(pos, exp_type);
+    crate::harm::blast(host, pos, "a blast went off");
     let mut c = ViseNativeCtxV1::new();
     c.push_vec3(pos);
     c.push_i32(exp_type);

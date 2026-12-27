@@ -19,7 +19,7 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - **Its feet grip.** The two big claws on each foot stand spread on the ground, each at its own height. They close to a point as the foot lifts, and open again just before it lands, as in ME3. Their hydraulic pistons follow, and so does the dew claw.
   - **One projector**, behind the four armoured face plates. As it charges, the plates swing open as in ME3 and bare the glowing emitter. The beam fires straight ahead from the emitter, so the Destroyer turns to face what it shoots.
     - **Ordinary shots are fired on the move:** a 3 s charge and a 3.4 s burst, without breaking its stride. It breaks off if it walks up to its target or has to turn away from it.
-    - **A charged shot follows every two or three of those.** It stops, plants all four feet and charges for 6 s. Its body draws back, then lunges forward as it fires (ME3's own `CB_Fire` move) while its feet stay where they are. The beam is 2.2× as thick and lasts 5 s, with bigger blasts and a wider sweep. It then straightens up and walks on.
+    - **A charged shot follows every two or three of those.** It stops, plants all four feet and charges for 6 s. Its body draws back, then lunges forward as it fires (ME3's own `CB_Fire` move) while its feet stay where they are. The beam is twice as thick and lasts 5 s, with bigger blasts. It then straightens up and walks on.
   - Its head proper, the pod below the plates, has five three-segment claws that move with ME3's idle, walk and fire animations.
 - **Harbinger (`F3`): 2,000 m, 141 entities, 92 add-on models.**
   - It's built from its own ME3 mesh (`HarbingerA_MDL`), and walks on four legs with Sovereign's animations enlarged.
@@ -37,6 +37,10 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - They fire from the round ports on the two underside projector arms (each beside the barrel with the lit holes, pointing forward and down along it). The left one covers from 2° across the bow to 26° out; the right one from 4° across to 24° out, fitted to where its own legs leave it a clear shot.
   - The beams are **self-lit 3D rods**, on a stock GTA VI emissive shader, so they stay red in any weather or time of day. A soft 2D glow is drawn around them.
   - The rods are hidden behind the Reaper's own legs: the leg collision comes from capsules fitted to the leg meshes (48 for Sovereign, 40 for Harbinger). When a beam hits, you get explosions, fire and camera shake.
+- **Beams you can dodge** (`src/sweep.rs`).
+  - They are as wide as Mass Effect 3's (a bright body 1.6 m across), and run over the ground as fast as those that chase Shepard to the Conduit in London: 7.4 to 10.7 m/s.
+  - A beam comes down 9 to 14 m short of you and runs towards where you were going when it fired. It passes up to 5 m to one side, and is slow to follow if you turn, brake or change your speed. Stand still, and about one in four hits you. Watch which side it goes to and run to the other, and hardly any do.
+- **A hit kills, a near miss hurts** (`src/harm.rs`). On foot, on a bike or on a scooter, a beam that passes within 7 m costs up to half of your health, and a close one knocks you over, but never takes the last of it. What does kill you is the beam itself, or a foot. In a car or an aircraft, the blasts are as dangerous as any. The log (`ReaperVI.log`) says what you died of.
 - **Hunting.** It picks targets near you (you, vehicles, pedestrians), commits to each for 20–35 s, and charges and fires each projector on its own timer.
 - **The Reaper horn.**
   - ME3's iconic horn sounds once as it lands (a London horn).

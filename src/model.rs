@@ -62,6 +62,9 @@ pub struct ReaperModel {
     pub eyes: &'static [[f32; 3]],
 }
 
+/// The radius of every Reaper's beam (m), as the builder makes the rods (`BEAM_R_M`) and as in ME3, where all
+/// have the same beam. The overlay's glow and aura are sized from it.
+pub const BEAM_R_M: f32 = 0.8;
 /// Most projectors any class has.
 pub const MAX_GUNS: usize = 3;
 /// Most eyes any class has.
@@ -75,9 +78,8 @@ pub struct ChargedShot {
     pub after: [u32; 2],
     pub charge_s: f32,
     pub fire_s: f32,
-    /// Its blasts and how far it sweeps, against an ordinary shot's.
+    /// Its blasts, against an ordinary shot's.
     pub blast: f32,
-    pub sweep: f32,
 }
 
 /// A class's audio clips, by their names in `scripts/reaper_vi_audio.luau` (a name there is one WAV or
@@ -206,9 +208,6 @@ pub struct ReaperClass {
     /// While a muzzle fires, the overlay draws ME3's orange bloom and lens streak over it instead of
     /// the small crimson glare (Harbinger: the flash where its beams start in ME3's finale).
     pub muzzle_flare: bool,
-    /// Radius of its beam rods (m at 320 m), as the builder makes them; the overlay's glow and aura
-    /// are sized from it.
-    pub beam_r_320: f32,
     /// What it takes to destroy it, or to drive off one of the big two (a rocket into the open core is 100).
     pub health: f32,
     /// How far round a muzzle its weak point reaches (m at 320 m).
@@ -276,7 +275,6 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         spine_lights: true,
         glide_landing: false,
         muzzle_flare: false,
-        beam_r_320: 0.7,
         // 1800 and 8 at first, with ports that hardly ever faced the player: Harbinger took 114 rockets, none of
         // them into an open port (user, 2026-12-25)
         health: 500.0,
@@ -317,7 +315,6 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         spine_lights: true,
         glide_landing: false,
         muzzle_flare: true,
-        beam_r_320: 0.7,
         health: 700.0,
         weak_r_320: 12.0,
         zone_320: 240.0,
@@ -368,7 +365,7 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         fire_s: 3.4,
         // It fires on the move, and plants itself only for this one (user, 2026-12-23; from 2026-12-22 it
         // stopped for every shot)
-        charged: Some(ChargedShot { after: [2, 3], charge_s: 6.0, fire_s: 5.0, blast: 1.8, sweep: 1.5 }),
+        charged: Some(ChargedShot { after: [2, 3], charge_s: 6.0, fire_s: 5.0, blast: 1.8 }),
         gun_names: &["M"],
         cone_bias: &[0.0],
         hunt_offset: 0.0,
@@ -379,7 +376,6 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
         spine_lights: false,
         glide_landing: true,
         muzzle_flare: false,
-        beam_r_320: 1.12,
         health: 900.0,
         weak_r_320: 18.0,
         zone_320: 800.0,

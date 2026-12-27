@@ -50,6 +50,9 @@ EMISSIVE_TEX_PARAM = 0x8E0D63EE
 EMISSIVE_MULT_PARAM = 0x5EEBED48  # joaat("EmissiveMultiplier"); the donor's value is 628
 # Self-lit beam: 220 m rods (the drawable writer keeps geometry within +-128 m of the origin)
 BEAM_SEG_LEN_M = 220.0
+# Its radius: ME3's beam (Reaper_Beam_Attack, the same for every Reaper, whose bright body is 160 units, 1.6 m,
+# across). `BEAM_R_M` in src/model.rs is the same number.
+BEAM_R_M = 0.8
 STOCK_POOL_1_3 = ""  # in the GTA VI folder: --stock-pool
 STOCK_POOL_1_3_REL = r"data\ttdb\props\ttdb_props_1_3.ttpf"
 
@@ -486,11 +489,13 @@ def generate_beam_me3_png(size: int, out_png: pathlib.Path) -> pathlib.Path:
     px = img.load()
     for i in range(size):
         x = xs[i]
-        p_body = 0.25 + 0.75 * prof(x, 1.0, 1.4)   # the rod is the body's width: keep its rim lit
+        # The rod is the body's width. In ME3 the body fades out there into a red glow; a solid rod can't, so its
+        # rim keeps the glow's own red. (At a quarter of the middle it looked like the edge of a dark pipe up close.)
+        p_body = 0.6 + 0.4 * prof(x, 1.0, 1.4)
         p_core = prof(x, 0.625, 2.2)
         p_dark = prof(x, 0.75, 1.2)
         for j in range(size):
-            n = nd[i, j] / 255.0
+            n = max(nd[i, j] / 255.0, 0.35 * x)   # nor does the rim go black where the noise is dark
             c = cd[i, j] / 255.0
             # HDR sum of ME3's body and core layers (gains as in the study's rebuild)
             r = 10.0 * 0.35 * n * p_body + 5.0 * 2.0 * c * p_core
@@ -1777,7 +1782,7 @@ def main():
         emissive_tex=dgtex_map["molten_diff"],
     )
 
-    beam_mesh = make_molten_beam_mesh(length=BEAM_SEG_LEN_M, radius=0.7 * (args.height / 320.0))
+    beam_mesh = make_molten_beam_mesh(length=BEAM_SEG_LEN_M, radius=BEAM_R_M)
     meta["parts"][beam_name] = export_emissive_mesh_to_rage(
         beam_mesh, beam_name, args.out, emissive_dr, donor_typ,
         emissive_tex=dgtex_map["beam_me3"],

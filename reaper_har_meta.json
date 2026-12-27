@@ -11,25 +11,25 @@
     "body_diff": {
       "name": "reaper_sov_body_diff_29153",
       "key": "0xFFFC1ADE0E505095",
-      "size": "2048x2048",
+      "size": "4096x4096",
       "format": "BC1_UNORM_SRGB"
     },
     "body_norm": {
       "name": "reaper_sov_body_norm_16440",
       "key": "0xFFFD6593345358C1",
-      "size": "1024x1024",
+      "size": "4096x4096",
       "format": "BC1_UNORM"
     },
     "legs_diff": {
       "name": "reaper_sov_legs_diff_13934",
       "key": "0xFFFDD862D38C9AA9",
-      "size": "2048x2048",
+      "size": "4096x4096",
       "format": "BC1_UNORM_SRGB"
     },
     "legs_norm": {
       "name": "reaper_sov_legs_norm_43999",
       "key": "0xFFFAD05469F9BD2D",
-      "size": "1024x1024",
+      "size": "4096x4096",
       "format": "BC1_UNORM"
     },
     "molten_diff": {
@@ -2236,14 +2236,14 @@
       "verts": 85,
       "tris": 128,
       "lo": [
-        -4.38,
+        -0.8,
         -110.0,
-        -4.38
+        -0.8
       ],
       "hi": [
-        4.38,
+        0.8,
         110.0,
-        4.38
+        0.8
       ],
       "sym_extent": 181.5,
       "emissive": true

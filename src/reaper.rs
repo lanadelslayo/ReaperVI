@@ -12,6 +12,7 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::gait::{Gait, Stand};
 use crate::glide::{self, Glide};
+use crate::harm::{self, Pass};
 use crate::buildings::{self, Buildings};
 use crate::anim::{self, AnimBank, Pose};
 use crate::config::{self, Config};
@@ -21,6 +22,7 @@ use crate::natives::{self, Entity};
 use crate::invasion::{Invasion, Order, Out, Rules, Seen, Stage, WARNING_S};
 use crate::model::{CLASS_COUNT, CLASSES, MAX_EYES, MAX_GUNS, ReaperClass};
 use crate::rig::{Aim, ReaperRig};
+use crate::sweep::{self, Pace, Sweep};
 use crate::traffic::{self, Traffic, Walker, Way};
 use crate::vise_abi::{self, HostPtr};
 
@@ -648,6 +650,7 @@ pub fn shutdown() {
             g[i].despawn_now();
         }
         if let Some(c) = g.first() {
+            crate::harm::shutdown(c.host);
             crate::news::shutdown(c.host);
             crate::weather::shutdown(c.host);
         }
@@ -865,8 +868,6 @@ fn hash_unit(x: u32) -> f32 {
 // --- Independent twin projectors -------------------------------------------------------------
 /// Half-width of each projector's cone (its centre is the class's `cone_bias`).
 const CONE_HALF_RAD: f32 = 0.24; // +-14 deg
-/// Lateral distance the beam sweeps across its target (each side of it).
-const SWEEP_HALF_320: f32 = 22.0;
 /// How much further than the highest roof it steps onto a foot may be lifted: the body's own ground lies
 /// between its feet's.
 const LIFT_SPARE_320: f32 = 4.5;
@@ -910,6 +911,11 @@ const CHARGED_RING_320: f32 = 26.0;
 /// Seconds between one projector's impact explosions.
 const EXPLOSION_STEP_S: f32 = 0.11;
 
+/// Beyond what a beam is aimed at, where it meets the ground at the latest.
+fn past(from: [f32; 3], aim: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| from[i] + (aim[i] - from[i]) * 1.18)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum GunState {
     Ready,
@@ -944,10 +950,19 @@ struct Projector {
     target: Entity,
     /// Last known target position (or fixed ground point).
     aim_center: [f32; 3],
-    /// Horizontal unit vector across the line of fire; the beam sweeps along it through the target.
+    /// How fast its target moves.
+    pace: Pace,
+    /// Which way the beam runs over the ground: this far off the line of fire (rad), and that as a unit vector.
+    sweep_turn: f32,
     sweep_axis: [f32; 2],
-    /// Half-length of this shot's sweep (m). Shortened when a full sweep would cross a leg.
+    /// This shot's speed over the ground (m/s), and how far short of the target it comes down (m).
+    sweep_speed: f32,
+    sweep_short: f32,
+    /// How far from its target it may run (m). Shortened when it would cross a leg.
     sweep_half: f32,
+    /// Its path, while it fires, and what the burst did to the player.
+    sweep: Option<Sweep>,
+    pass: Pass,
     /// Seconds the line of fire has been blocked by a leg during this burst.
     blocked_t: f32,
     /// Last hit point with a clear line from the projector; the beam holds here while blocked.
@@ -980,8 +995,14 @@ impl Projector {
             kind: TargetKind::Ground,
             target: [0, 0],
             aim_center: [0.0; 3],
+            pace: Pace::default(),
+            sweep_turn: 0.0,
             sweep_axis: [1.0, 0.0],
-            sweep_half: SWEEP_HALF_320 * s,
+            sweep_speed: sweep::SPEED[0],
+            sweep_short: sweep::SHORT_M[0],
+            sweep_half: 0.0,
+            sweep: None,
+            pass: Pass::default(),
             blocked_t: 0.0,
             last_clear_hit: [0.0; 3],
             hit: [0.0; 3],
@@ -990,6 +1011,17 @@ impl Projector {
             explosion_seq: 0,
             clip_again: 0,
         }
+    }
+
+    /// Where the beam would come down if it fired now.
+    fn comes_down(&self) -> [f32; 3] {
+        let short = self.sweep_short.min(self.sweep_half);
+        [self.aim_center[0] - self.sweep_axis[0] * short, self.aim_center[1] - self.sweep_axis[1] * short, self.aim_center[2]]
+    }
+
+    /// The furthest from its target this shot runs (m).
+    fn sweep_reach(&self) -> f32 {
+        (self.sweep_speed * self.fire_s - self.sweep_short).max(self.sweep_short)
     }
 
     /// 0..1 glow of this projector's orb.
@@ -1598,12 +1630,8 @@ impl Controller {
         if self.shot_blocked(origin, pos) {
             return None;
         }
-        let dx = pos[0] - origin[0];
-        let dy = pos[1] - origin[1];
-        let dl = (dx * dx + dy * dy).sqrt().max(1.0);
-        let axis = [-dy / dl, dx / dl];
-        let wider = self.class.charged.as_ref().filter(|_| self.guns[idx].charged).map_or(1.0, |c| c.sweep);
-        let full = SWEEP_HALF_320 * self.s * wider;
+        let axis = sweep::axis(origin, pos, self.guns[idx].sweep_turn);
+        let full = self.guns[idx].sweep_reach();
         for half in [full, full * 0.35] {
             let a = [pos[0] + axis[0] * half, pos[1] + axis[1] * half, pos[2]];
             let b = [pos[0] - axis[0] * half, pos[1] - axis[1] * half, pos[2]];
@@ -1856,7 +1884,11 @@ impl Controller {
         let c = class.charged.as_ref().filter(|_| charged);
         // (In a fight it stands, so it needn't mind walking up to what it fires at)
         let (slow, nearest, fights) = (self.fight_charge(), self.shortest_shot(), self.hurt.engaged.is_some());
+        let speed = lerp(sweep::SPEED[0], sweep::SPEED[1], self.next_rand());
+        let short = lerp(sweep::SHORT_M[0], sweep::SHORT_M[1], self.next_rand());
+        let turn = sweep::TURN_RAD * (self.next_rand() * 2.0 - 1.0);
         let g = &mut self.guns[idx];
+        (g.sweep_speed, g.sweep_short, g.sweep_turn) = (speed, short, turn);
         g.charged = c.is_some();
         (g.charge_s, g.fire_s) = c.map_or((class.charge_s * slow, class.fire_s), |c| (c.charge_s, c.fire_s));
         g.near = if fights {
@@ -1891,7 +1923,6 @@ impl Controller {
             self.note_leg_block(&format!("{name} projector holds fire"));
             return;
         };
-        let sweep_sign = if self.next_rand() < 0.5 { 1.0 } else { -1.0 };
         let g = &mut self.guns[idx];
         g.state = GunState::Charging;
         g.t = 0.0;
@@ -1899,15 +1930,13 @@ impl Controller {
         g.target = target;
         g.aim_center = pos;
         g.sweep_half = sweep_half;
+        g.pace = Pace::default();
+        g.sweep = None;
         let dx = pos[0] - origin[0];
         let dy = pos[1] - origin[1];
         let dl = (dx * dx + dy * dy).sqrt().max(1.0);
-        g.sweep_axis = [-dy / dl * sweep_sign, dx / dl * sweep_sign];
-        g.hit = [
-            pos[0] - g.sweep_axis[0] * sweep_half,
-            pos[1] - g.sweep_axis[1] * sweep_half,
-            pos[2],
-        ];
+        g.sweep_axis = sweep::axis(origin, pos, g.sweep_turn);
+        g.hit = g.comes_down();
         let (name, charged) = (g.name, g.charged);
         let (rel, dist) = self.in_cone(origin, idx, pos).unwrap_or((0.0, dl));
         let (clips, gain) = if charged { (self.class.sounds.charged_charge, CHARGED_GAIN) } else { (self.class.sounds.charge, 1.0) };
@@ -1921,17 +1950,37 @@ impl Controller {
         ));
     }
 
-    /// Updates one projector's tracking point: follows a live target while it stays in the cone.
-    fn track_target(&mut self, idx: usize, origin: [f32; 3]) {
+    /// Updates where one projector's target is and how fast it moves, while it stays in the cone. The shot is
+    /// aimed there until it fires; from then on the beam runs its own way (`Sweep`).
+    fn track_target(&mut self, dt: f32, idx: usize, origin: [f32; 3]) {
         let g = self.guns[idx];
         if g.kind == TargetKind::Ground || !natives::does_entity_exist(self.host, g.target) {
             return;
         }
         if let Some(p) = natives::get_entity_coords(self.host, g.target) {
+            self.guns[idx].pace.see(dt, [p[0], p[1]]);
             if self.in_cone(origin, idx, p).is_some() {
                 self.guns[idx].aim_center = p;
             }
         }
+    }
+
+    /// Lets projector `idx`'s beam go: past its target, by as much as it misses.
+    fn start_sweep(&mut self, idx: usize, origin: [f32; 3]) {
+        let most = match self.guns[idx].kind {
+            TargetKind::Player => sweep::MISS_M,
+            TargetKind::Vehicle | TargetKind::Ped => sweep::MISS_OTHERS_M,
+            TargetKind::Ground => 0.0,
+        };
+        let miss = sweep::miss(self.guns[idx].sweep_turn, most, self.next_rand());
+        let seed = self.next_rand();
+        let g = &mut self.guns[idx];
+        let sweep = Sweep::new([g.aim_center[0], g.aim_center[1]], g.pace.vel, g.sweep_axis, g.sweep_speed, g.sweep_short, g.sweep_half, miss, seed);
+        g.sweep = Some(sweep);
+        g.pass = Pass::default();
+        let [x, y] = sweep.point();
+        let aim = [x, y, g.aim_center[2]];
+        g.hit = natives::probe_los(self.host, origin, past(origin, aim), self.rig.hull_handle()).unwrap_or(aim);
     }
 
     fn horiz_dist(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -2217,7 +2266,8 @@ impl Controller {
                     }
                 }
                 GunState::Charging => {
-                    self.track_target(idx, origin);
+                    self.track_target(dt, idx, origin);
+                    self.guns[idx].hit = self.guns[idx].comes_down();
                     let g = self.guns[idx];
                     let progress = (g.t / g.charge_s).clamp(0.0, 1.0);
                     let pulse = 0.85 + 0.15 * (g.t * 24.0).sin();
@@ -2250,6 +2300,7 @@ impl Controller {
                         gm.target = [0, 0];
                         self.note_leg_block(&format!("{name} projector stands down"));
                     } else if ready {
+                        self.start_sweep(idx, origin);
                         let gm = &mut self.guns[idx];
                         gm.state = GunState::Firing;
                         gm.t = 0.0;
@@ -2257,7 +2308,7 @@ impl Controller {
                         gm.explosion_seq = 0;
                         gm.clip_again = 0;
                         gm.blocked_t = 0.0;
-                        gm.last_clear_hit = gm.aim_center;
+                        gm.last_clear_hit = gm.hit;
                         let first = gm.hit;
                         let name = gm.name;
                         self.shots_left = if g.charged { self.shots_until_charged() } else { self.shots_left - 1 };
@@ -2286,7 +2337,7 @@ impl Controller {
                     }
                 }
                 GunState::Firing => {
-                    self.track_target(idx, origin);
+                    self.track_target(dt, idx, origin);
                     let g = self.guns[idx];
                     // Fired on the move, it can walk past its target or turn away from it round a tower
                     if self.class.bow_gun && !g.charged {
@@ -2302,19 +2353,12 @@ impl Controller {
                             continue;
                         }
                     }
-                    let progress = (g.t / g.fire_s).clamp(0.0, 1.0);
-                    let off = lerp(-g.sweep_half, g.sweep_half, progress);
-                    let aim = [
-                        g.aim_center[0] + g.sweep_axis[0] * off,
-                        g.aim_center[1] + g.sweep_axis[1] * off,
-                        g.aim_center[2],
-                    ];
-                    let far_pt = [
-                        origin[0] + (aim[0] - origin[0]) * 1.18,
-                        origin[1] + (aim[1] - origin[1]) * 1.18,
-                        origin[2] + (aim[2] - origin[2]) * 1.18,
-                    ];
-                    let hit = natives::probe_los(self.host, origin, far_pt, self.rig.hull_handle()).unwrap_or(aim);
+                    let [x, y] = match &mut self.guns[idx].sweep {
+                        Some(s) => s.step(dt, g.pace.vel),
+                        None => [g.aim_center[0], g.aim_center[1]],
+                    };
+                    let aim = [x, y, g.aim_center[2]];
+                    let hit = natives::probe_los(self.host, origin, past(origin, aim), self.rig.hull_handle()).unwrap_or(aim);
                     // Another Reaper walked into the beam: it ends on its hull
                     let other = crate::shape::first_other(self.shape_id, origin, hit);
                     let leg = self.beam_blocked(origin, hit);
@@ -2385,7 +2429,10 @@ impl Controller {
                         }
                     }
 
-                    if g.t >= g.fire_s {
+                    let ends = g.t >= g.fire_s;
+                    let width = self.class.model.charged_beam.filter(|_| g.charged).map_or(1.0, |b| b.width);
+                    harm::beam(self.host, &mut self.guns[idx].pass, &self.tag, origin, hit, width, ends);
+                    if ends {
                         self.end_burst(idx, cfg);
                     }
                 }
@@ -2701,7 +2748,7 @@ impl Controller {
             clock_t: self.clock_t,
             scale: self.s,
             muzzle_flare: self.class.muzzle_flare,
-            beam_r_m: self.class.beam_r_320 * self.s,
+            beam_r_m: crate::model::BEAM_R_M,
             ..Default::default()
         };
         let cam = natives::get_gameplay_cam_coord(self.host).unwrap_or(self.world_pos);
@@ -3473,7 +3520,7 @@ impl Controller {
 }
 
 /// Shortest distance between segments `p1-q1` and `p2-q2` (Ericson, Real-Time Collision Detection 5.1.9).
-fn seg_seg_dist(p1: [f32; 3], q1: [f32; 3], p2: [f32; 3], q2: [f32; 3]) -> f32 {
+pub fn seg_seg_dist(p1: [f32; 3], q1: [f32; 3], p2: [f32; 3], q2: [f32; 3]) -> f32 {
     seg_seg_closest(p1, q1, p2, q2).2
 }
 
@@ -3541,7 +3588,7 @@ fn lerp_unclamped(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-fn dist3(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub fn dist3(a: [f32; 3], b: [f32; 3]) -> f32 {
     let dx = a[0] - b[0];
     let dy = a[1] - b[1];
     let dz = a[2] - b[2];
@@ -3803,6 +3850,14 @@ pub unsafe extern "C" fn on_tick(_user: *mut std::ffi::c_void, dt_seconds: f64) 
     // The steering probes are shared, so more Reapers out don't mean more probes a frame
     let walking = guard.iter().filter(|c| c.phase == Phase::Patrol).count().max(1);
     let to_come: Vec<usize> = guard.iter().map(|c| if c.phase == Phase::Inactive { 0 } else { c.rig.parts_to_come() }).collect();
+    // (With none out, only until it has seen to what the last ones left)
+    if let Some(c) = guard.first().filter(|_| harm::busy() || guard.iter().any(|c| c.phase != Phase::Inactive)) {
+        if let Some(ped) = natives::player_ped_id(c.host) {
+            if let Some(at) = natives::get_entity_coords(c.host, ped) {
+                harm::tick(c.host, (dt_seconds as f32).clamp(0.001, 0.1), ped, at);
+            }
+        }
+    }
     for i in 0..guard.len() {
         guard[i].others = others_of(&guard, i);
         guard[i].walkers = walkers_of(&guard, i);

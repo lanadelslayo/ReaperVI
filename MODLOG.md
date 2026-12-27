@@ -2701,3 +2701,88 @@ The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.11.2-insta
 1. The user's own test: the news helicopters (one shot down by hand, and a mission starting while they are about), rockets past 650 m, the health bar from the start of a fight, and beams that end on another Reaper.
 2. Military helicopters in invasions: undecided, not to be built unasked.
 3. The orbital strike as a finisher, and the rest of the list in "Fighting back" above.
+
+## 2026-12-27 — Beams that can be dodged, and near misses that don't kill
+
+**Reported** by a player on Discord: "Beam appearance needs a bit of work" and "Have been killed instantly by the impact shake when on foot or a bike". **Asked for:** near misses that hurt instead of killing ("Yes"), then "If we can dial our beams in to be the same size, and move at the same speed as mass effect 3 relatively I think it'll help, maybe adding in a degree of inaccuracy in their path to give the player a better chance at avoiding them".
+
+**Backup:** `backup\survive-20261227\` (source, documents, the installed `ReaperVI.asi`, `ReaperVI.ini` and log, and in `assets\` the four old beam props and the old `beam_me3.dgtex`). Saves: `_backups\saves-20261227-1020\`.
+
+**What Mass Effect 3 does**, measured in the race to the Conduit in London: a body 1.6 m across with a hot middle of 1.0 m, a red glow 3 m wide and a faint one of 8 to 12 m, running over the ground at 7.4 to 10.7 m/s. Ours: Sovereign's and Harbinger's body was 8.75 m wide and swept at 57 m/s, the Destroyer's 1.1 m wide.
+
+**Why a miss killed.** All of it was left to the game's own blasts. In game, with Jason's 150 to 200 health:
+
+| Blast (`ADD_EXPLOSION` type, scale) | What it takes |
+|---|---|
+| A beam's (0, ×2.8), one | 117 at 4 m, 75 at 9 m and 14 m, nothing at 20 m. It throws him over out to 14 m |
+| A beam's, 1.2 s of them | 243 at 9 m, 150 at 14 m, 75 at 16 m, nothing at 24 m |
+| A leg going into a building (40, ×2.6) | 200 at 8 m, nothing from 14 m |
+| The beam's flames (3, ×1.9) | 17 at 5 m |
+| All of them, proof against fire and explosions (`SET_ENTITY_PROOFS`, 6) | nothing, and he stays on his feet |
+
+On top of that the sweep was centred on the player in every frame, so it went through them half way along, whatever they did.
+
+**Changes:**
+- **`src/sweep.rs` (new), a beam's path.** It comes down 9 to 14 m short of the target, runs away from the Reaper within 0.6 rad of the line of fire at 7.4 to 10.7 m/s, towards where the target was going when it fired, passes up to 5 m to one side of the player (2 m for other targets) and is slow to follow a change of course (2.5 a second). In a simulation of the shots at four distances (test `moving_out_of_the_way_pays`), standing still or running on along its line is hit about 27% of the time, stepping off its line under 1%, running blindly to one side 34 to 41%.
+- **`src/harm.rs` (new), what the player suffers.** The plugin's own blasts and the cars it blows up within 60 m make a player in the open proof against fire and explosions until 1.2 s after the last one. What a beam does goes by how near it came: 1.6 m is a hit and kills, up to 7 m costs 50% down to 8% of full health but always leaves 10%, under 4.5 m also knocks them over. Nothing behind a wall. A foot still kills. In a car or an aircraft it is still the game's doing. The log says what the player died of.
+- **The beams' look.** Every Reaper's beam has the body of 1.6 m (`BEAM_R_M` in `src/model.rs` and in the builder), the Destroyer's charged shot twice that. Close up the rod looked like a pipe: its rim was dark and it threw a shadow. The rim now keeps the glow's red (`generate_beam_me3_png`), the rods throw no shadow (`SET_ENTITY_FLAG_SUPPRESS_SHADOW`), and the glow round a beam grows with it on screen (`src/ui.rs`).
+
+**Faults found on the way:**
+- **The game froze at the first hit** (11:21, its watchdog ended it after 30 s). `harm::beam` held the lock on the player's state while it called `kill_ped`, which came back to `harm::crushed` and the same lock. No native is called under it any more; the test `nothing_in_the_game_is_called_under_the_lock` reads the source for it.
+- **Beams meant to pass went through the player.** The path ran across the line of fire, and a slanting beam that lands behind somebody passes through them. Hence the path along it, and a simulation in three dimensions.
+- **"With something in between" on an open apron.** The check for cover met Jason himself. `no_wall_between` only asks for the map and objects.
+- **Nobody was knocked over.** `_REQUEST_RAGDOLL_FOR_PED` with the kind "script" answers yes and does nothing in any mode (it waits for a mission's script to say what the body should do; its task is made at `0x1446321d0` without a message). With "relax" he is down for 1.0 to 1.4 s, shielded or not.
+- **Scooters counted as cars.** `IS_PED_ON_ANY_BIKE` says no to somebody on an electric scooter (vehicle class 8). The vehicle's model is asked instead: a bike, a bicycle or a quad.
+- **The log blamed a blast for a fall**, one that couldn't have hurt him. Blasts the player is shielded from aren't named any more.
+
+**Build:** `ReaperVI.asi` 914,432 B, SHA-256 `8bdab2e318d0dd0bcdffca5578e497f3bbc6eb02f161a0e2010645ffe2f9a96c`, 0 warnings. Tests: 83 passed, 0 failed, 13 ignored. The version was still 0.11.2 at this point.
+
+**Assets rebuilt** (all others are v0.11.2's):
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `ReaperVI_assets\reaper_sov_beam.zdr`, `reaper_har_beam.zdr` | 10,528 B | `72a409f2…` |
+| `ReaperVI_assets\reaper_des_beam.zdr` | 10,528 B | `3b10c6b4…` |
+| `ReaperVI_assets\reaper_des_beam_heavy.zdr` | 10,528 B | `0cbaf5ae…` |
+| `mods\textures\reaper_vi\beam_me3.dgtex` | 700,928 B | `36f6603b036b578cc41bfc46a109442e7847e1578a370b0f647e996fc4a700bf` |
+
+They were made with the builder's functions one by one, not by a full run of the setup.
+
+**Checked in game** (Vodka Continued v1.1.2, 11:00 to 12:33, `beam_interval_s = 4.0` for more shots, except in the last session):
+- **Destroyer:** near misses of 3.5 to 4.4 m took 57 to 70 of 200 health, 81 for a charged shot at 4.0 m, and he got up again. The last session, with the user's own settings and the final build: 4.2 m, 199 to 140 health, on the ground for 1.0 s, the protection gone 3 s after the last blast.
+- **Harbinger:** misses of 3.0 to 4.2 m took 58 to 77, one of 1.6 m took 99 of 139, and two hits were logged (with the player made invincible for the pictures). **Sovereign:** one miss of 3.8 m, 66 of 200.
+- **On an electric scooter:** the blasts threw him off, a miss of 3.5 m took 70 of 200. Without the protection the same blasts killed him.
+- **A direct hit kills**, and he comes back as usual (Destroyer, after the freeze was fixed).
+- **A leg going into a building** 36 m and 37 m from him took nothing. Nearer than that only as single blasts set off by a script.
+- **The beams' fire** burns whoever stands in it to death in about 9 s and does nothing to somebody 2 m away. A fall is logged as "not of a Reaper".
+- No warnings or errors in the last session's log.
+
+**Not checked:** a motorbike or bicycle (only a scooter could be had), a car crushed right beside the player, a foot coming down on them with this build, cover behind a wall, and how it plays for somebody who really tries to dodge.
+
+**Left as it was:** the user's `ReaperVI.ini` (`b59fd267…`), the save with the achievements and the phone's data, and Vodka Continued's performance display (F9 had switched it on). Vodka Continued now has this build, LarpMoreBetter still v0.11.1.
+
+---
+
+## 2026-12-27 — v0.12.0: beams that can be dodged, as a release
+
+**The user's own test** (Vodka Continued, 19:08 to 19:13, a Destroyer, on foot): "Destroyer beams feel better to avoid", and of the direct hit "Felt fair enough to me". From `ReaperVI.log`: nine shots at the player. Five were broken off by rockets while charging and two within a second of firing (one by a stagger, one by the Destroyer's end). One passed 5.5 m away and took 29 of 139 health. One hit and killed, about 1.1 s after it came down 11 m from the player. No warnings or errors. Sovereign and Harbinger weren't called. So the beams stay as they are.
+
+**Asked for:** offered a push and a release as v0.12.0: "Yes".
+
+- The section above, and the version: 0.12.0 in `Cargo.toml`, `Cargo.lock`, `app/ReaperVISetup.cs` and `app/app.manifest`. "Unreleased" in `CHANGELOG.md` became v0.12.0. The source is otherwise what the user played.
+- **Backup:** `backup\release-0.12.0-20261227\before\` (the files before, the 0.11.2 app, the plugin that was installed, `8bdab2e3…`, the user's `ReaperVI.ini`, `b59fd267…`, and the log of their test).
+
+**Checks:**
+- 0 warnings; `cargo test --release --offline`: 83 passed, 0 failed, 13 ignored.
+- **Full setup from the release zip** (`st20` in the scratch folder, into a made-up launcher, with Python kept away from `G:\Game Modding` as for v0.11.2, and that check's downloaded tools): exit 0 in 24 min 38 s, at low priority beside the user's running game (7 to 8 minutes otherwise). 605 assets, 16 textures and 100 sounds, all identical to the installed ones, so the four beam props and `beam_me3.dgtex` that were made one by one are what the setup makes. The generated files in `src`, `reaper_vi_audio.luau` and `ReaperVI.asi` match too. The link it made to the game's data was removed.
+- The three `reaper_*_meta.json` were out of date in the repository (the old beam widths, and textures at half size from before v0.10.0). They are only a record of a build, which the setup writes again. They are now what it wrote.
+- No path or name of this PC in the files or in the two programs (the only matches are examples).
+- Unpacking it over an older setup folder is safe: the setup reuses the raw extracts from Mass Effect 3 only and builds every model and texture again. Installing keeps `ReaperVI.ini`, *Uninstall* removes it.
+- **The released `ReaperVI.asi` hasn't been started in game.** The user's game was running, so the build they played (`8bdab2e3…`) is still installed. The two differ in the version number only.
+
+### Pending
+1. Install the released build in Vodka Continued once the game is closed, and see it load.
+2. The user's own test of Sovereign's and Harbinger's beams, and of a near miss on a motorbike or behind a wall.
+3. The user's own test from before: the news helicopters (one shot down by hand, and a mission starting while they are about), rockets past 650 m, the health bar from the start of a fight, and beams that end on another Reaper.
+4. Military helicopters in invasions: undecided, not to be built unasked.
+5. The orbital strike as a finisher, and the rest of the list in "Fighting back" above.

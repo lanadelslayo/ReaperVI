@@ -255,6 +255,9 @@ impl ReaperRig {
                             natives::freeze_entity_position(host, h, true);
                             // Body parts carry boxes fitted to their mesh; glows (`_eyes`, `_glow`) and beams never collide
                             let glow = i >= self.model.body_parts.len() || is_glow(spec.name);
+                            if glow {
+                                natives::cast_no_shadow(host, h);
+                            }
                             if glow || !solid {
                                 natives::disable_entity_collision(host, h);
                             } else {

@@ -163,6 +163,7 @@ impl Crusher {
                     out.vehicles += 1;
                 }
                 Kind::Person => {
+                    crate::harm::crushed(e);
                     natives::kill_ped(host, e);
                     out.people += 1;
                 }
