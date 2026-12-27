@@ -2780,6 +2780,16 @@ They were made with the builder's functions one by one, not by a full run of the
 - Unpacking it over an older setup folder is safe: the setup reuses the raw extracts from Mass Effect 3 only and builds every model and texture again. Installing keeps `ReaperVI.ini`, *Uninstall* removes it.
 - **The released `ReaperVI.asi` hasn't been started in game.** The user's game was running, so the build they played (`8bdab2e3…`) is still installed. The two differ in the version number only.
 
+**Published:** commit `5fcc88c3e3035bda284d95b10e5a06d1b608eb19` on `main`, tag `v0.12.0`, <https://github.com/lanadelslayo/ReaperVI/releases/tag/v0.12.0>. GitHub's digests match the local files (`backup\release-0.12.0-20261227\`). The zip is the one the setup check unpacked, but for the three metadata files above.
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `ReaperVI-v0.12.0.zip` (also in `G:\Game Modding\`) | 956,358 B | `9f52c03c2139b29e48ec9048414f677388d2250fe5cf142c4b8c7c0f33b84777` |
+| `ReaperVI.asi` | 914,432 B | `3fe919edfee015691a0d530c37335033736794ea2566beec350ba42d86ec98ca` |
+| `ReaperVI-Setup.exe` | 57,344 B | `ac9705f697fb7e9a081fea98e42470c447bb04f7b1ee248fd33e798f72825faf` |
+
+The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.12.0-installed.zip`, 786 files, 144,044,907 B, `bdf3bc832e90f6644c810861f078a33bbc2da43c88e66ed2a8f8f62b0828dbac`. It has the released plugin and the assets as installed in Vodka Continued.
+
 ### Pending
 1. Install the released build in Vodka Continued once the game is closed, and see it load.
 2. The user's own test of Sovereign's and Harbinger's beams, and of a near miss on a motorbike or behind a wall.
