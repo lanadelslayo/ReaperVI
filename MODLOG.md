@@ -3082,3 +3082,13 @@ fixed paths among the changes. The setup hasn't been run from scratch with its n
 **The user's first own fight with the military** (Sovereign, 17:57 to 18:00, six aircraft): "Tbh I quite like it so far". Their notes: the aircraft need pilots that can be seen from close by, the missiles look and sound like pea shooters for what they do, and the jets can't be heard. From `ReaperVI.log`: 42 hits by the military of about 0.5% each, half of them more than 629 m from the player, and three more of 4% each that were counted as the player's rockets. Those are for the next version.
 
 **The streaks:** the user saw none after Sovereign had destroyed their Baller. One sighting, but it fits the test strip's sessions, in which the car was destroyed outright and nothing followed. So damage without destruction still looks like what sets them off.
+
+**Published:** commit `120405c5bfcde2318b4834a70f5274de085be233` on `main`, tag `v0.13.0`, <https://github.com/lanadelslayo/ReaperVI/releases/tag/v0.13.0>. GitHub's digests match the local files (`backup\release-0.13.0-20261230\`), which are the ones the setup check used.
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `ReaperVI-v0.13.0.zip` (also in `G:\Game Modding\`) | 1,052,094 B | `ffeab7c076730ef764441e76f472837263a00dbdb0e8e8f977061d5e021e42c4` |
+| `ReaperVI.asi` | 996,864 B | `db667b3e52fea63b40205359956045b52c1e3e3659c7a2644821adb18f6da5b3` |
+| `ReaperVI-Setup.exe` | 57,344 B | `8d881e90132e480b21f82e6d684a0fc25ee7bf24386557336b96b0eeb40d3b1e` |
+
+The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.13.0-installed.zip`, 805 files, 146,936,038 B, `811283e4073b9da0c4e06dcb4471156d035b84960760c599bcca27ff7c1f4d07`. It has the released plugin and the assets as installed in Vodka Continued.
