@@ -67,7 +67,7 @@ pub fn works() -> bool {
     let fits = CODE.iter().all(|(rva, want)| unsafe { std::slice::from_raw_parts((base + rva) as *const u8, want.len()) } == *want);
     SEEN.store(if fits { FITS } else { DIFFERS }, Ordering::Release);
     if !fits {
-        log::warn("clear: the game's code isn't as expected, so there will be no news helicopters: they couldn't be taken away again");
+        log::warn("clear: the game's code isn't as expected, so there will be no news helicopters and no military aircraft: they couldn't be taken away again");
     }
     fits
 }

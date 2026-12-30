@@ -20,6 +20,7 @@ use crate::log;
 use crate::perf;
 use crate::natives::{self, Entity};
 use crate::invasion::{Invasion, Order, Out, Rules, Seen, Stage, WARNING_S};
+use crate::military::{self, Support};
 use crate::model::{CLASS_COUNT, CLASSES, MAX_EYES, MAX_GUNS, ReaperClass};
 use crate::rig::{Aim, ReaperRig};
 use crate::sweep::{self, Pace, Sweep};
@@ -281,6 +282,8 @@ struct Controller {
     invader: bool,
     /// Its number in `shape`.
     shape_id: usize,
+    /// Where its beams come from, as of the last frame.
+    muzzles: [[f32; 3]; MAX_GUNS],
     crusher: crate::crush::Crusher,
     /// Vehicles and people crushed since it was last logged, and the wait until it is.
     crushed: [u32; 2],
@@ -502,6 +505,7 @@ fn new_controller(host: HostPtr, class: &'static ReaperClass, index: usize) -> C
         tag: if index < CLASS_COUNT { class.tag } else { Box::leak(format!("{} #{index}", class.tag).into_boxed_str()) },
         invader: false,
         shape_id: crate::shape::new_id(),
+        muzzles: [[0.0; 3]; MAX_GUNS],
         crusher: Default::default(),
         crushed: [0; 2],
         crush_at: [0.0; 3],
@@ -623,11 +627,12 @@ pub struct Shown {
     pub banner: Option<Banner>,
     /// How the invasions stand, and whether the game can say that a mission runs. `None` before the first tick.
     pub invasion: Option<(Stage, bool)>,
+    pub support: Support,
 }
 
 /// Each tick leaves a copy here. They run on threads of their own: when they asked the controllers, a tick
 /// in progress left them with nothing, and the beams' glow and the banners blinked out for that frame.
-static SHOWN: Mutex<Shown> = Mutex::new(Shown { reapers: Vec::new(), banner: None, invasion: None });
+static SHOWN: Mutex<Shown> = Mutex::new(Shown { reapers: Vec::new(), banner: None, invasion: None, support: Support::Nobody });
 
 pub fn shown() -> Shown {
     SHOWN.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -639,6 +644,7 @@ fn publish(all: &[Controller]) {
         reapers: all.iter().filter(|c| c.phase != Phase::Inactive).map(|c| c.snapshot).collect(),
         banner: d.as_ref().and_then(|d| d.banner),
         invasion: d.as_ref().map(|d| (d.inv.stage, d.scene.mission.is_some())),
+        support: military::support(),
     };
     *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = now;
 }
@@ -652,6 +658,8 @@ pub fn shutdown() {
         if let Some(c) = g.first() {
             crate::harm::shutdown(c.host);
             crate::news::shutdown(c.host);
+            military::shutdown(c.host);
+            crate::craft::clear_wrecks(c.host);
             crate::weather::shutdown(c.host);
         }
         g.clear();
@@ -744,12 +752,27 @@ fn landing_spot(ped: [f32; 2], hdg: f32, near: f32, far: f32, run: f32, others: 
     (best.1, best.2)
 }
 
-fn emit_audio(host: HostPtr, clip: &str, pos: [f32; 3], near: f32, far: f32, vol: f32) {
+pub(crate) fn emit_audio(host: HostPtr, clip: &str, pos: [f32; 3], near: f32, far: f32, vol: f32) {
+    emit_audio_as(host, None, clip, pos, near, far, vol);
+}
+
+/// Under this name it can be moved and stopped while it plays.
+pub(crate) fn emit_audio_as(host: HostPtr, key: Option<&str>, clip: &str, pos: [f32; 3], near: f32, far: f32, vol: f32) {
+    let key = key.map_or(String::new(), |k| format!(r#","key":"{k}""#));
     let payload = format!(
-        r#"{{"cmd":"play","clip":"{clip}","x":{:.2},"y":{:.2},"z":{:.2},"near":{:.1},"far":{:.1},"vol":{:.2}}}"#,
+        r#"{{"cmd":"play","clip":"{clip}","x":{:.2},"y":{:.2},"z":{:.2},"near":{:.1},"far":{:.1},"vol":{:.2}{key}}}"#,
         pos[0], pos[1], pos[2], near, far, vol
     );
     host.emit_event("reaper_vi:audio", &payload);
+}
+
+pub(crate) fn move_audio(host: HostPtr, key: &str, pos: [f32; 3]) {
+    let payload = format!(r#"{{"cmd":"move","key":"{key}","x":{:.2},"y":{:.2},"z":{:.2}}}"#, pos[0], pos[1], pos[2]);
+    host.emit_event("reaper_vi:audio", &payload);
+}
+
+pub(crate) fn stop_audio(host: HostPtr, key: &str) {
+    host.emit_event("reaper_vi:audio", &format!(r#"{{"cmd":"stop","key":"{key}"}}"#));
 }
 
 /// The horn is heard at full volume within `HORN_NEAR_320` and fades out by `HORN_FAR_320`; both
@@ -916,6 +939,44 @@ fn past(from: [f32; 3], aim: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|i| from[i] + (aim[i] - from[i]) * 1.18)
 }
 
+/// A beam aimed at what is this far over the ground (m) is one into the sky.
+const SKY_M: f32 = 15.0;
+
+/// Where a beam ends at the latest if it meets nothing: just past what it is aimed at, or, if that is up in the air,
+/// after `range` (m) or where it comes down to the `ground`.
+fn beam_end(from: [f32; 3], aim: [f32; 3], ground: f32, range: f32) -> [f32; 3] {
+    if aim[2] < ground + SKY_M {
+        return past(from, aim);
+    }
+    let mut far = range / dist3(from, aim).max(1.0);
+    let down = from[2] - aim[2];
+    if down > 0.0 {
+        far = far.min((from[2] - ground).max(0.0) / down);
+    }
+    std::array::from_fn(|i| from[i] + (aim[i] - from[i]) * far)
+}
+
+/// Where a beam ends that is aimed at `aim` and gets to `end` at the furthest, if it meets something `there`, and
+/// whether it meets anything at all. The game may have no ground loaded that far off; it meets that all the same.
+fn ends_at(there: Option<[f32; 3]>, aim: [f32; 3], end: [f32; 3], ground: f32) -> ([f32; 3], bool) {
+    match there {
+        Some(at) => (at, true),
+        None if aim[2] < ground + SKY_M => (aim, true),
+        None => (end, end[2] < ground + 1.0),
+    }
+}
+
+/// How often a shot is one at an aircraft of the military, and how often that is a good one.
+const AT_AIRCRAFT: f32 = 1.0 / 3.0;
+const GOOD_SHOT: f32 = 0.5;
+/// How far off its cone's middle a projector may turn after one, as it picks it and once it fires (rad), and how
+/// steeply up (rad).
+const AIR_CONE: [f32; 2] = [0.45, 0.75];
+const STEEP: f32 = 0.87;
+/// A beam this near to an aircraft (m) meets it. The shot is over so long after that (s).
+const MEETS_M: f32 = 7.0;
+const MET_S: f32 = 0.7;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum GunState {
     Ready,
@@ -929,6 +990,8 @@ enum TargetKind {
     Player,
     Vehicle,
     Ped,
+    /// One of the military's.
+    Aircraft,
 }
 
 #[derive(Clone, Copy)]
@@ -962,6 +1025,12 @@ struct Projector {
     sweep_half: f32,
     /// Its path, while it fires, and what the burst did to the player.
     sweep: Option<Sweep>,
+    /// The ground (or roof) under what it was aimed at as it fired.
+    ground: f32,
+    /// How it is off an aircraft it fires at.
+    air: Option<sweep::AirShot>,
+    /// It meets something where it ends: not when that is up in the sky.
+    met: bool,
     pass: Pass,
     /// Seconds the line of fire has been blocked by a leg during this burst.
     blocked_t: f32,
@@ -1002,6 +1071,9 @@ impl Projector {
             sweep_short: sweep::SHORT_M[0],
             sweep_half: 0.0,
             sweep: None,
+            ground: 0.0,
+            air: None,
+            met: true,
             pass: Pass::default(),
             blocked_t: 0.0,
             last_clear_hit: [0.0; 3],
@@ -1912,7 +1984,7 @@ impl Controller {
         }
         if picked.is_none() {
             self.load(idx, false);
-            picked = self.pick_target(idx, origin, ped, ped_pos, cfg);
+            picked = self.pick_aircraft(idx, origin).or_else(|| self.pick_target(idx, origin, ped, ped_pos, cfg));
         }
         // Once it has begun, it follows its target nearer
         self.guns[idx].near = self.shortest_shot();
@@ -1931,7 +2003,7 @@ impl Controller {
         g.aim_center = pos;
         g.sweep_half = sweep_half;
         g.pace = Pace::default();
-        g.sweep = None;
+        (g.sweep, g.air) = (None, None);
         let dx = pos[0] - origin[0];
         let dy = pos[1] - origin[1];
         let dl = (dx * dx + dy * dy).sqrt().max(1.0);
@@ -1954,6 +2026,13 @@ impl Controller {
     /// aimed there until it fires; from then on the beam runs its own way (`Sweep`).
     fn track_target(&mut self, dt: f32, idx: usize, origin: [f32; 3]) {
         let g = self.guns[idx];
+        if g.kind == TargetKind::Aircraft {
+            let at = military::in_the_air().into_iter().find(|(e, _)| *e == g.target).map(|(_, l)| l.at);
+            if let Some(at) = at.filter(|at| self.in_air_cone(origin, idx, *at, 1).is_some()) {
+                self.guns[idx].aim_center = at;
+            }
+            return;
+        }
         if g.kind == TargetKind::Ground || !natives::does_entity_exist(self.host, g.target) {
             return;
         }
@@ -1965,12 +2044,64 @@ impl Controller {
         }
     }
 
+    /// How far off its cone's middle an aircraft at `p` is, if projector `idx` can turn that far: to one it picks (0),
+    /// or while it charges and fires (1).
+    fn in_air_cone(&self, origin: [f32; 3], idx: usize, p: [f32; 3], once: usize) -> Option<f32> {
+        let (dx, dy) = (p[0] - origin[0], p[1] - origin[1]);
+        let far = dx.hypot(dy);
+        let reach = [self.shortest_shot(), self.class.range_max_320 * self.s];
+        let rel = wrap_angle((-dx).atan2(dy) - self.cone_yaw(idx)).abs();
+        let ok = (reach[0]..=reach[1]).contains(&far) && (p[2] - origin[2]).atan2(far) < STEEP && rel < AIR_CONE[once];
+        ok.then_some(rel)
+    }
+
+    /// Now and then a shot is one at an aircraft: the one that will be furthest inside its cone when it fires. One of
+    /// the big two always keeps its other projectors for the rest.
+    fn pick_aircraft(&mut self, idx: usize, origin: [f32; 3]) -> Option<(TargetKind, Entity, [f32; 3], f32)> {
+        let all = military::in_the_air();
+        let taken = self.guns.iter().any(|g| g.state != GunState::Ready && g.kind == TargetKind::Aircraft);
+        if all.is_empty() || taken || self.next_rand() > AT_AIRCRAFT {
+            return None;
+        }
+        let charge_s = self.guns[idx].charge_s;
+        let then = |l: &crate::flight::Lies| std::array::from_fn(|k| l.at[k] + l.vel[k] * charge_s);
+        let mut good: Vec<_> = all.iter().filter_map(|(e, l)| self.in_air_cone(origin, idx, then(l), 0).map(|rel| (rel, *e, l.at))).collect();
+        good.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (_, e, at) = good.into_iter().find(|(_, _, at)| !self.shot_blocked(origin, *at))?;
+        Some((TargetKind::Aircraft, e, at, 0.0))
+    }
+
+    /// Where projector `idx`'s beam is aimed now, and where it ends if it meets nothing.
+    fn beam_line(&self, origin: [f32; 3], g: &Projector, xy: [f32; 2], t: f32) -> ([f32; 3], [f32; 3]) {
+        let mut aim = [xy[0], xy[1], g.aim_center[2]];
+        if let Some(shot) = &g.air {
+            let c = g.aim_center;
+            let (dx, dy) = (c[0] - origin[0], c[1] - origin[1]);
+            let (d, [across, up]) = (dx.hypot(dy).max(0.1), shot.off(t));
+            aim = [c[0] - dy / d * across, c[1] + dx / d * across, c[2] + up];
+        }
+        let range = (self.class.range_max_320 * 1.18).hypot(80.0) * self.s;
+        (aim, beam_end(origin, aim, g.ground, range))
+    }
+
     /// Lets projector `idx`'s beam go: past its target, by as much as it misses.
     fn start_sweep(&mut self, idx: usize, origin: [f32; 3]) {
+        let c = self.guns[idx].aim_center;
+        self.guns[idx].ground = natives::surface(self.host, c[0], c[1], self.ground_z).top;
+        if self.guns[idx].kind == TargetKind::Aircraft {
+            let hits = self.next_rand() < GOOD_SHOT;
+            let turn = self.next_rand() * std::f32::consts::TAU;
+            // (Over the ground, whatever stands under it)
+            let ground = self.guns[idx].ground.min(c[2] - SKY_M);
+            let g = &mut self.guns[idx];
+            (g.air, g.pass, g.ground) = (Some(sweep::AirShot::new(hits, turn)), Pass::default(), ground);
+            self.set_hit(idx, origin, [c[0], c[1]], 0.0);
+            return;
+        }
         let most = match self.guns[idx].kind {
             TargetKind::Player => sweep::MISS_M,
             TargetKind::Vehicle | TargetKind::Ped => sweep::MISS_OTHERS_M,
-            TargetKind::Ground => 0.0,
+            TargetKind::Ground | TargetKind::Aircraft => 0.0,
         };
         let miss = sweep::miss(self.guns[idx].sweep_turn, most, self.next_rand());
         let seed = self.next_rand();
@@ -1978,9 +2109,15 @@ impl Controller {
         let sweep = Sweep::new([g.aim_center[0], g.aim_center[1]], g.pace.vel, g.sweep_axis, g.sweep_speed, g.sweep_short, g.sweep_half, miss, seed);
         g.sweep = Some(sweep);
         g.pass = Pass::default();
-        let [x, y] = sweep.point();
-        let aim = [x, y, g.aim_center[2]];
-        g.hit = natives::probe_los(self.host, origin, past(origin, aim), self.rig.hull_handle()).unwrap_or(aim);
+        self.set_hit(idx, origin, sweep.point(), 0.0);
+    }
+
+    /// What projector `idx`'s beam meets, `t` s after it was fired, over `xy` on the ground.
+    fn set_hit(&mut self, idx: usize, origin: [f32; 3], xy: [f32; 2], t: f32) {
+        let (aim, end) = self.beam_line(origin, &self.guns[idx], xy, t);
+        let there = natives::probe_los(self.host, origin, end, self.rig.hull_handle());
+        let g = &mut self.guns[idx];
+        (g.hit, g.met) = ends_at(there, aim, end, g.ground);
     }
 
     fn horiz_dist(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -2274,7 +2411,7 @@ impl Controller {
                     let power = if g.charged { CHARGED_GAIN } else { 1.0 };
                     natives::draw_light(self.host, origin, 255, 28, 36, 220.0 * power, (420.0 + 1850.0 * progress) * pulse * power);
                     let pre = g.prelock();
-                    if pre > 0.01 {
+                    if pre > 0.01 && g.kind != TargetKind::Aircraft {
                         natives::draw_light(
                             self.host,
                             [g.hit[0], g.hit[1], g.hit[2] + 4.0],
@@ -2323,7 +2460,9 @@ impl Controller {
                             self.say(clip, origin, 260.0, 2400.0, cfg.audio_volume * power);
                         }
                         natives::force_lightning_flash(self.host);
-                        natives::add_explosion(self.host, first, 0, 3.6 * power, 1.1);
+                        if self.guns[idx].met {
+                            natives::add_explosion(self.host, first, 0, 3.6 * power, 1.1);
+                        }
                         if let Some(c) = self.class.charged.as_ref().filter(|_| g.charged) {
                             // It lands with a ring of blasts, and the ground shakes a long way off
                             for i in 0..CHARGED_RING {
@@ -2343,7 +2482,8 @@ impl Controller {
                     if self.class.bow_gun && !g.charged {
                         let (dx, dy) = (g.hit[0] - origin[0], g.hit[1] - origin[1]);
                         let off_bow = wrap_angle((-dx).atan2(dy) - self.world_yaw).abs();
-                        if off_bow > MOVING_SHOT_MAX_RAD || dx.hypot(dy) < MOVING_SHOT_MIN_320 * self.s {
+                        let most = if g.air.is_some() { AIR_CONE[1] } else { MOVING_SHOT_MAX_RAD };
+                        if off_bow > most || dx.hypot(dy) < MOVING_SHOT_MIN_320 * self.s {
                             log::info(&format!(
                                 "reaper: {} breaks off its shot after {:.1} s: the target is {:.0} deg off its bow, {:.0} m away",
                                 self.tag, g.t, off_bow.to_degrees(), dx.hypot(dy)
@@ -2357,8 +2497,8 @@ impl Controller {
                         Some(s) => s.step(dt, g.pace.vel),
                         None => [g.aim_center[0], g.aim_center[1]],
                     };
-                    let aim = [x, y, g.aim_center[2]];
-                    let hit = natives::probe_los(self.host, origin, past(origin, aim), self.rig.hull_handle()).unwrap_or(aim);
+                    self.set_hit(idx, origin, [x, y], g.t);
+                    let hit = self.guns[idx].hit;
                     // Another Reaper walked into the beam: it ends on its hull
                     let other = crate::shape::first_other(self.shape_id, origin, hit);
                     let leg = self.beam_blocked(origin, hit);
@@ -2389,6 +2529,18 @@ impl Controller {
                         hit
                     };
                     self.guns[idx].hit = hit;
+                    // (Held at a leg's edge, it is where it was)
+                    let met = if leg { g.met } else { self.guns[idx].met || other.is_some() };
+                    self.guns[idx].met = met;
+                    for (e, l) in military::in_the_air() {
+                        if seg_seg_dist(l.at, l.at, origin, hit) < MEETS_M {
+                            log::info(&format!("reaper: {}'s beam meets an aircraft, {:.0} m away", self.tag, dist3(origin, l.at)));
+                            military::struck(self.host, e);
+                            if e == g.target {
+                                self.guns[idx].t = g.t.max(g.fire_s - MET_S);
+                            }
+                        }
+                    }
                     if let Some(every) = self.class.sounds.fire_again_s.filter(|_| !g.charged) {
                         // Not in the last second, where it would outlast the beam
                         if (g.t / every) as u32 > g.clip_again && g.fire_s - g.t >= 1.0 {
@@ -2399,7 +2551,7 @@ impl Controller {
                         }
                     }
 
-                    if let Some(rip) = self.class.sounds.rip.filter(|_| self.clock_t >= self.rip_at) {
+                    if let Some(rip) = self.class.sounds.rip.filter(|_| met && self.clock_t >= self.rip_at) {
                         self.rip_at = self.clock_t + RIP_S;
                         self.say(rip, hit, 200.0, 1800.0, cfg.audio_volume * 0.7);
                     }
@@ -2407,11 +2559,13 @@ impl Controller {
                     let flicker = 0.88 + 0.12 * (self.clock_t * 47.0 + idx as f32 * 1.7).sin();
                     let blast = self.class.charged.as_ref().filter(|_| g.charged).map_or(1.0, |c| c.blast);
                     natives::draw_light(self.host, origin, 255, 34, 48, 250.0 * blast, 2300.0 * flicker * blast);
-                    natives::draw_light(self.host, [hit[0], hit[1], hit[2] + 5.0], 255, 70, 28, 195.0 * blast, 2600.0 * flicker * blast);
+                    if met {
+                        natives::draw_light(self.host, [hit[0], hit[1], hit[2] + 5.0], 255, 70, 28, 195.0 * blast, 2600.0 * flicker * blast);
+                    }
 
                     let gm = &mut self.guns[idx];
                     gm.explosion_tick_t -= dt;
-                    if gm.explosion_tick_t <= 0.0 {
+                    if gm.explosion_tick_t <= 0.0 && met {
                         gm.explosion_tick_t = EXPLOSION_STEP_S;
                         gm.explosion_seq = gm.explosion_seq.wrapping_add(1);
                         let seq = gm.explosion_seq;
@@ -3438,6 +3592,7 @@ impl Controller {
             }
         }
         let span = perf::span("hits");
+        self.muzzles = muzzles;
         self.take_hits(dt, &muzzles, ped, ped_pos, &cfg);
         drop(span);
         let span = perf::span("guns");
@@ -3476,7 +3631,11 @@ impl Controller {
                     beam_progress = beam_progress.max((g.t / g.fire_s).clamp(0.0, 1.0));
                 }
                 GunState::Charging if beam_label.is_empty() => {
-                    beam_label = if g.charged { "CHARGING FULL BEAM" } else { "Charging Projector" };
+                    beam_label = match g.kind {
+                        TargetKind::Aircraft => "Hunting Aircraft",
+                        _ if g.charged => "CHARGING FULL BEAM",
+                        _ => "Charging Projector",
+                    };
                     beam_progress = beam_progress.max((g.t / g.charge_s).clamp(0.0, 1.0));
                 }
                 _ => {}
@@ -3493,7 +3652,7 @@ impl Controller {
                 TargetKind::Player => "Hunting You",
                 TargetKind::Vehicle => "Hunting Vehicle",
                 TargetKind::Ped => "Hunting Pedestrian",
-                TargetKind::Ground => "",
+                TargetKind::Ground | TargetKind::Aircraft => "",
             }
         };
 
@@ -3829,8 +3988,13 @@ fn direct(all: &mut Vec<Controller>, dt: f32) {
     }
 }
 
-/// The news helicopters' share of a tick: what there is to film, and whether they may.
-fn film(host: HostPtr, all: &[Controller], dt: f32, player: [f32; 3]) {
+/// What one missile of the military takes off a Reaper (share of all it can have). A full flight for one of the big
+/// two fires about 15 a minute, for a Destroyer about 9: either way some 8% of its health.
+const MISSILE_SHARE: [f32; 2] = [0.0054, 0.009];
+
+/// The aircraft's share of a tick, the news' and the military's: what there is to film or to attack, and whether
+/// they may.
+fn film(host: HostPtr, all: &mut [Controller], dt: f32, player: [f32; 3]) {
     let landed: Vec<_> = all
         .iter()
         .filter(|c| matches!(c.phase, Phase::Patrol | Phase::Reeling | Phase::Wreck) && !c.leave_soon)
@@ -3838,7 +4002,36 @@ fn film(host: HostPtr, all: &[Controller], dt: f32, player: [f32; 3]) {
         .collect();
     let on = |b: Option<bool>| b == Some(true);
     let away = DIRECTOR.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|d| on(d.scene.mission) || on(d.scene.cutscene) || on(d.scene.faded_out));
-    crate::news::tick(host, dt, &landed, player, config::current().news_helicopters as usize, away);
+    if away {
+        crate::craft::clear_wrecks(host);
+    }
+    crate::craft::tidy(host, dt, player);
+    let cfg = config::current();
+    crate::news::tick(host, dt, &landed, player, cfg.news_helicopters as usize, away);
+
+    let subject = |c: &Controller| crate::flight::Subject { at: c.world_pos, s: c.s };
+    let target = |c: &Controller| c.can_be_attacked(&cfg) && !c.leave_soon;
+    let foes: Vec<_> = all
+        .iter()
+        .filter(|c| target(c))
+        .map(|c| military::Foe {
+            id: c.shape_id,
+            tag: c.tag,
+            hull: c.rig.hull_handle(),
+            sub: subject(c),
+            fought: c.hurt.in_fight(),
+            invader: c.invader,
+            force: c.hurt.health.part(MISSILE_SHARE[(c.s < 2.0) as usize]),
+            ports: c.muzzles[..c.guns.len()].to_vec(),
+            weak_r: c.class.weak_r_320 * c.s,
+        })
+        .collect();
+    let others: Vec<_> = all.iter().filter(|c| c.phase != Phase::Inactive && !target(c)).map(subject).collect();
+    for hit in military::tick(host, dt, &foes, &others, player, cfg.military_aircraft as usize, away) {
+        if let Some(c) = all.iter_mut().find(|c| c.shape_id == hit.id) {
+            c.take_help(hit.at, hit.force, player, &cfg);
+        }
+    }
 }
 
 pub unsafe extern "C" fn on_tick(_user: *mut std::ffi::c_void, dt_seconds: f64) {
@@ -3870,21 +4063,21 @@ pub unsafe extern "C" fn on_tick(_user: *mut std::ffi::c_void, dt_seconds: f64) 
     }
     direct(&mut guard, (dt_seconds as f32).clamp(0.001, 0.1));
     publish(&guard);
-    if let Some(c) = guard.first() {
-        let wanted = config::current().fight && guard.iter().any(|c| !matches!(c.phase, Phase::Inactive | Phase::TakeOff | Phase::Wreck));
-        let player = natives::player_ped_id(c.host).and_then(|p| natives::get_entity_coords(c.host, p)).unwrap_or([f32::NAN; 3]);
-        crate::rockets::tick(c.host, wanted, player);
+    if let Some(host) = guard.first().map(|c| c.host) {
+        let wanted = config::current().fight && guard.iter().any(|r| !matches!(r.phase, Phase::Inactive | Phase::TakeOff | Phase::Wreck));
+        let player = natives::player_ped_id(host).and_then(|p| natives::get_entity_coords(host, p)).unwrap_or([f32::NAN; 3]);
+        crate::rockets::tick(host, wanted, player);
         if player[0].is_finite() {
             crate::sheets::tick(dt_seconds as f32);
-            film(c.host, &guard, (dt_seconds as f32).clamp(0.001, 0.1), player);
+            film(host, &mut guard, (dt_seconds as f32).clamp(0.001, 0.1), player);
         }
-        crate::weather::tick(c.host, dt_seconds as f32);
+        crate::weather::tick(host, dt_seconds as f32);
         // Keep the cloud layer above the tallest Reaper out (0 when none is)
         let tallest = guard.iter().filter(|c| c.phase != Phase::Inactive).map(|c| c.class.model.height_m).fold(0.0f32, f32::max);
         if tallest.to_bits() != CLOUD_LIFT_FOR.swap(tallest.to_bits(), Ordering::Relaxed) {
             let cfg = config::current();
             let above = if cfg.cloud_lift && tallest > 0.0 { tallest + cfg.cloud_lift_margin_m } else { 0.0 };
-            c.host.emit_event("reaper_vi:audio", &format!(r#"{{"cmd":"cloud_lift","above_m":{above:.0}}}"#));
+            host.emit_event("reaper_vi:audio", &format!(r#"{{"cmd":"cloud_lift","above_m":{above:.0}}}"#));
             log::info(&format!("reaper: cloud base kept above {above:.0} m (tallest Reaper out {tallest:.0} m)"));
         }
     }
@@ -3935,6 +4128,44 @@ fn at_the_surface(from: [f32; 3], hit: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_beam_into_the_sky_goes_on() {
+        let (from, aim) = ([0.0, 0.0, 50.0], [300.0, 0.0, 200.0]);
+        let end = beam_end(from, aim, 0.0, 430.0);
+        assert!((dist3(from, end) - 430.0).abs() < 0.1, "{end:?}");
+        assert!(seg_seg_dist(aim, aim, from, end) < 0.1);
+        // From high up it goes down past an aircraft, and ends where the ground is
+        let (from, aim) = ([0.0, 0.0, 400.0], [900.0, 0.0, 170.0]);
+        let end = beam_end(from, aim, 10.0, 2800.0);
+        assert!((end[2] - 10.0).abs() < 0.1 && end[0] > 1500.0, "{end:?}");
+    }
+
+    #[test]
+    fn a_beam_that_finds_nothing_still_lands() {
+        let from = [0.0, 0.0, 400.0];
+        // The game has no ground loaded that far off: it ends at what it was aimed at, not under it
+        let aim = [1500.0, 0.0, 4.0];
+        assert_eq!(ends_at(None, aim, beam_end(from, aim, 3.0, 2800.0), 3.0), (aim, true));
+        // Up in the sky it meets nothing
+        let (from, aim) = ([0.0, 0.0, 50.0], [300.0, 0.0, 200.0]);
+        let end = beam_end(from, aim, 3.0, 430.0);
+        assert_eq!(ends_at(None, aim, end, 3.0), (end, false));
+        // Unless something is there
+        assert_eq!(ends_at(Some([350.0, 0.0, 225.0]), aim, end, 3.0), ([350.0, 0.0, 225.0], true));
+        // And past an aircraft it comes down to the ground
+        let (from, aim) = ([0.0, 0.0, 400.0], [900.0, 0.0, 170.0]);
+        let end = beam_end(from, aim, 10.0, 2800.0);
+        assert_eq!(ends_at(None, aim, end, 10.0), (end, true));
+    }
+
+    #[test]
+    fn beams_at_the_ground_end_where_they_did() {
+        for z in [3.0, 17.9] {
+            let (from, aim) = ([10.0, 20.0, 400.0], [700.0, -300.0, z]);
+            assert_eq!(beam_end(from, aim, 3.0, 2800.0), past(from, aim));
+        }
+    }
 
     #[test]
     fn beams_into_the_sea_land_on_it() {

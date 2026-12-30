@@ -62,6 +62,7 @@ pub mod hash {
     pub const START_PTFX_LOOPED_AT_COORD: u64 = 0x98DF_1D7A_C33C_D18C;
     pub const TRIGGER_PTFX_AT_COORD: u64 = 0xAEF2_62DA_D70A_4BA1;
     pub const SET_PARTICLE_FX_LOOPED_OFFSETS: u64 = 0x36B0_17C4_2C5B_56A0;
+    pub const SET_PARTICLE_FX_LOOPED_EVOLUTION: u64 = 0x4F05_327F_C98B_0C76;
     pub const SET_PARTICLE_FX_LOOPED_FAR_CLIP_DIST: u64 = 0x25F5_2855_64FB_2B8E;
     pub const STOP_PARTICLE_FX_LOOPED: u64 = 0xF774_ECC4_DD68_F0C5;
 
@@ -94,8 +95,15 @@ pub mod hash {
     pub const VISE_CREATE_PED: u64 = 0x5649_5345_5045_4431;
     pub const SET_PED_INTO_VEHICLE: u64 = 0x61E3_F9C2_08A4_F29D;
     pub const SET_BLOCKING_OF_NON_TEMPORARY_EVENTS: u64 = 0x9268_240B_6075_56B2;
+    pub const SET_PED_FIRING_PATTERN: u64 = 0x5ED5_2756_653A_880A;
+    pub const SET_CURRENT_PED_VEHICLE_WEAPON: u64 = 0x3D3C_6255_8A3A_A67C;
+    pub const SET_VEHICLE_SHOOT_AT_TARGET: u64 = 0x99A4_C192_4864_1873;
+    pub const GET_PROJECTILE_LAUNCHED_BY_PED: u64 = 0x45C3_1B9F_8782_A497;
+    pub const SET_ENTITY_VELOCITY: u64 = 0x9169_2E90_E366_4484;
     pub const SET_VEHICLE_ENGINE_ON: u64 = 0x3465_D187_49B3_05EB;
     pub const SET_HELI_BLADES_FULL_SPEED: u64 = 0xEF04_CB32_67A6_0B06;
+    pub const CONTROL_LANDING_GEAR: u64 = 0xEA90_0015_AEBA_FFA7;
+    pub const GET_LANDING_GEAR_STATE: u64 = 0xE0A3_29F2_4C24_000F;
     pub const IS_VEHICLE_DRIVEABLE: u64 = 0xF09D_8C86_4792_D64E;
     pub const GET_CLOSEST_OBJECT_OF_TYPE: u64 = 0xB6C9_BC96_1EBC_05DD;
 
@@ -181,8 +189,15 @@ pub fn name_of(h: u64) -> &'static str {
         hash::VISE_CREATE_PED => "VISE_CREATE_PED",
         hash::SET_PED_INTO_VEHICLE => "SET_PED_INTO_VEHICLE",
         hash::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS => "SET_BLOCKING_OF_NON_TEMPORARY_EVENTS",
+        hash::SET_PED_FIRING_PATTERN => "SET_PED_FIRING_PATTERN",
+        hash::SET_CURRENT_PED_VEHICLE_WEAPON => "SET_CURRENT_PED_VEHICLE_WEAPON",
+        hash::SET_VEHICLE_SHOOT_AT_TARGET => "SET_VEHICLE_SHOOT_AT_TARGET",
+        hash::GET_PROJECTILE_LAUNCHED_BY_PED => "GET_PROJECTILE_LAUNCHED_BY_PED",
+        hash::SET_ENTITY_VELOCITY => "SET_ENTITY_VELOCITY",
         hash::SET_VEHICLE_ENGINE_ON => "SET_VEHICLE_ENGINE_ON",
         hash::SET_HELI_BLADES_FULL_SPEED => "SET_HELI_BLADES_FULL_SPEED",
+        hash::CONTROL_LANDING_GEAR => "CONTROL_LANDING_GEAR",
+        hash::GET_LANDING_GEAR_STATE => "GET_LANDING_GEAR_STATE",
         hash::IS_VEHICLE_DRIVEABLE => "IS_VEHICLE_DRIVEABLE",
         hash::GET_CLOSEST_OBJECT_OF_TYPE => "GET_CLOSEST_OBJECT_OF_TYPE",
         hash::IS_MODEL_VALID => "IS_MODEL_VALID",
@@ -661,6 +676,51 @@ pub fn seat_pilot(host: HostPtr, ped: Entity, heli: Entity) {
     rotors_on(host, heli);
 }
 
+/// The LAZER's missiles, as the game names weapons.
+const JET_MISSILE: u32 = 0x750A_50D2;
+
+/// A pilot's hand on the missiles of a LAZER. Without a firing pattern the game crashes at the first order to a pilot
+/// the mod made (2026-12-29).
+pub fn arm_pilot(host: HostPtr, ped: Entity) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(ped);
+    c.push_u32(0);
+    let _ = host.call_native(hash::SET_PED_FIRING_PATTERN, &mut c);
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(ped);
+    c.push_u32(JET_MISSILE);
+    let _ = host.call_native(hash::SET_CURRENT_PED_VEHICLE_WEAPON, &mut c);
+}
+
+/// Has a pilot who was armed let one go at `target`, which is at `at`. They fire once each time they are told to, but
+/// not in every frame.
+pub fn pilot_fires(host: HostPtr, ped: Entity, target: Entity, at: [f32; 3]) {
+    if !finite3(at, "pilot_fires") { return; }
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(ped);
+    c.push_handle(target);
+    c.push_vec3(at);
+    c.push_bool(false);
+    c.push_bool(false);
+    let _ = host.call_native(hash::SET_VEHICLE_SHOOT_AT_TARGET, &mut c);
+}
+
+/// What somebody has just fired. The game says so for a moment only.
+pub fn just_fired_by(host: HostPtr, ped: Entity) -> Option<Entity> {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(ped);
+    let told = host.call_native(hash::GET_PROJECTILE_LAUNCHED_BY_PED, &mut c);
+    Some(c.ret_handle()).filter(|e| told && handle_valid(*e))
+}
+
+pub fn set_entity_velocity(host: HostPtr, e: Entity, vel: [f32; 3]) {
+    if !finite3(vel, "set_entity_velocity") { return; }
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(e);
+    c.push_vec3(vel);
+    let _ = host.call_native(hash::SET_ENTITY_VELOCITY, &mut c);
+}
+
 /// A helicopter's engine running and its rotors at full speed.
 pub fn rotors_on(host: HostPtr, heli: Entity) {
     let mut c = ViseNativeCtxV1::new();
@@ -672,6 +732,22 @@ pub fn rotors_on(host: HostPtr, heli: Entity) {
     let mut c = ViseNativeCtxV1::new();
     c.push_handle(heli);
     let _ = host.call_native(hash::SET_HELI_BLADES_FULL_SPEED, &mut c);
+}
+
+/// Whether a plane's wheels are in.
+pub fn is_gear_up(host: HostPtr, plane: Entity) -> bool {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(plane);
+    host.call_native(hash::GET_LANDING_GEAR_STATE, &mut c) && c.ret_i32() == 3
+}
+
+/// A plane's wheels in, at once. The game does it with the plane's next step, and forgets it if the plane was only just
+/// made or manned: see to it that it was done (`is_gear_up`).
+pub fn gear_up(host: HostPtr, plane: Entity) {
+    let mut c = ViseNativeCtxV1::new();
+    c.push_handle(plane);
+    c.push_i32(3);
+    let _ = host.call_native(hash::CONTROL_LANDING_GEAR, &mut c);
 }
 
 pub fn is_entity_dead(host: HostPtr, e: Entity) -> bool {
@@ -1444,14 +1520,19 @@ pub fn ptfx_loaded(host: HostPtr, asset: u32) -> bool {
 /// Starts an effect of a loaded dictionary that runs until it is stopped, seen from up to 20 km (if the
 /// effect itself allows it). Its number, 0 if it didn't start.
 pub fn start_ptfx(host: HostPtr, asset: u32, effect: u32, pos: [f32; 3], scale: f32) -> i32 {
-    if !finite3(pos, "start_ptfx") { return 0; }
+    start_ptfx_turned(host, asset, effect, pos, [0.0; 3], scale)
+}
+
+/// The same, turned (radians).
+pub fn start_ptfx_turned(host: HostPtr, asset: u32, effect: u32, pos: [f32; 3], turn: [f32; 3], scale: f32) -> i32 {
+    if !finite3(pos, "start_ptfx") || !finite3(turn, "start_ptfx turn") { return 0; }
     let mut c = ViseNativeCtxV1::new();
     c.push_u32(asset);
     if !host.call_native(hash::USE_PARTICLE_FX_ASSET, &mut c) { return 0; }
     let mut c = ViseNativeCtxV1::new();
     c.push_u32(effect);
     c.push_vec3(pos);
-    c.push_vec3([0.0; 3]);
+    c.push_vec3(turn);
     c.push_f32(scale);
     for _ in 0..4 {
         c.push_bool(false);
@@ -1494,12 +1575,26 @@ pub fn trigger_ptfx(host: HostPtr, asset: u32, effect: u32, pos: [f32; 3], scale
 }
 
 pub fn move_ptfx(host: HostPtr, id: i32, pos: [f32; 3]) {
-    if id == 0 || !finite3(pos, "move_ptfx") { return; }
+    move_ptfx_turned(host, id, pos, [0.0; 3]);
+}
+
+pub fn move_ptfx_turned(host: HostPtr, id: i32, pos: [f32; 3], turn: [f32; 3]) {
+    if id == 0 || !finite3(pos, "move_ptfx") || !finite3(turn, "move_ptfx turn") { return; }
     let mut c = ViseNativeCtxV1::new();
     c.push_i32(id);
     c.push_vec3(pos);
-    c.push_vec3([0.0; 3]);
+    c.push_vec3(turn);
     let _ = host.call_native(hash::SET_PARTICLE_FX_LOOPED_OFFSETS, &mut c);
+}
+
+/// Sets one of the quantities an effect changes with, such as "throttle" (its name's hash), from 0 to 1.
+pub fn evolve_ptfx(host: HostPtr, id: i32, name: u32, to: f32) {
+    if id == 0 { return; }
+    let mut c = ViseNativeCtxV1::new();
+    c.push_i32(id);
+    c.push_u32(name);
+    c.push_f32(to);
+    let _ = host.call_native(hash::SET_PARTICLE_FX_LOOPED_EVOLUTION, &mut c);
 }
 
 /// Lets an effect run out: no more of it comes, what there is fades. (0: does nothing.)

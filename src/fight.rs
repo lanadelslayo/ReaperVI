@@ -28,12 +28,14 @@ const BLASTS: [(i32, f32); 15] = [
     (27, 100.0),
     (29, 100.0),
     (31, 80.0),
-    (38, 100.0), // rocket
+    (ROCKET, 100.0),
     (40, 120.0), // tank shell
     (54, 90.0),  // proximity mine
     (56, 250.0), // helicopter
     (58, 90.0),  // breaching charge
 ];
+/// A rocket's, also that of a plane's missile.
+pub const ROCKET: i32 = 38;
 /// Any explosion at all.
 const ANY: i32 = -1;
 /// What a bullet into the open weak point does.
@@ -57,9 +59,14 @@ const OVER_S: f32 = 0.2;
 const MOST_ASKED: u32 = 500;
 const MOST_FOUND: usize = 6;
 
-/// The plugin's own blasts, so they don't count: where, which kind and how far round.
+/// The plugin's own blasts, so they don't count: where, which kind and how far round, and until when.
 static OURS: Mutex<VecDeque<(V3, i32, f32, Instant)>> = Mutex::new(VecDeque::new());
 const OURS_FOR: Duration = Duration::from_secs(4);
+/// The next bit of the way of each of the military's missiles that are the game's own. Where one of those goes off is
+/// only known once it has: this near to its way (m), and for so long after it.
+static IN_FLIGHT: Mutex<Vec<[V3; 2]>> = Mutex::new(Vec::new());
+const ON_ITS_WAY_M: f32 = 12.0;
+const WENT_OFF_FOR: Duration = Duration::from_millis(1000);
 
 fn dist(a: V3, b: V3) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
@@ -77,17 +84,38 @@ pub fn ours_aircraft(at: V3) {
     }
 }
 
+/// Where the military's missiles that are the game's own are about to fly, all of them, every frame.
+pub fn in_flight(ways: Vec<[V3; 2]>) {
+    *IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner()) = ways;
+}
+
+/// One of those has gone off about here.
+pub fn went_off(at: V3, tag: i32) {
+    remember_for(at, tag, ON_ITS_WAY_M, WENT_OFF_FOR);
+}
+
 fn remember(at: V3, tag: i32, reach: f32) {
+    remember_for(at, tag, reach, OURS_FOR);
+}
+
+fn remember_for(at: V3, tag: i32, reach: f32, long: Duration) {
     let mut all = OURS.lock().unwrap_or_else(|e| e.into_inner());
-    all.push_back((at, tag, reach, Instant::now()));
-    while all.len() > 256 || all.front().is_some_and(|o| o.3.elapsed() > OURS_FOR) {
+    let now = Instant::now();
+    all.retain(|o| o.3 > now);
+    all.push_back((at, tag, reach, now + long));
+    while all.len() > 256 {
         all.pop_front();
     }
 }
 
 fn is_ours(at: V3, tag: i32) -> bool {
+    let now = Instant::now();
     let all = OURS.lock().unwrap_or_else(|e| e.into_inner());
-    all.iter().any(|o| o.1 == tag && dist(o.0, at) < o.2 && o.3.elapsed() < OURS_FOR)
+    if all.iter().any(|o| o.1 == tag && dist(o.0, at) < o.2 && o.3 > now) {
+        return true;
+    }
+    let ways = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+    tag == ROCKET && ways.iter().any(|[a, b]| crate::reaper::seg_seg_dist(at, at, *a, *b) < ON_ITS_WAY_M)
 }
 
 /// Halves the box `lo`..`hi` until each blast in it is in one of `CELL_M`. `ask` says whether there is one in a box.
@@ -212,7 +240,7 @@ pub enum Blow {
 
 /// Health at which it staggers and goes down.
 const STAGGER_AT: f32 = 2.0 / 3.0;
-const DOWN_AT: f32 = 1.0 / 3.0;
+pub const DOWN_AT: f32 = 1.0 / 3.0;
 /// It flinches at a hit of at least this much, and not again for this long (s).
 const FLINCH_AT: f32 = 40.0;
 const FLINCH_EVERY_S: f32 = 7.0;
@@ -237,12 +265,33 @@ impl Health {
         self.left / self.most
     }
 
+    /// This share of all it can have.
+    pub fn part(&self, share: f32) -> f32 {
+        self.most * share
+    }
+
     pub fn dead(&self) -> bool {
         self.left <= 0.0
     }
 
     pub fn rest(&mut self, dt: f32) {
         self.flinch_t = (self.flinch_t - dt).max(0.0);
+    }
+
+    /// Takes this much from the military. That can stagger it, but never brings it down to a third: the rest is up to
+    /// the player.
+    pub fn take_help(&mut self, force: f32) -> Blow {
+        let least = DOWN_AT * self.most + 0.5;
+        if self.left <= least {
+            return Blow::Nothing;
+        }
+        self.left = (self.left - force).max(least);
+        if self.staggered || self.share() > STAGGER_AT {
+            return Blow::Nothing;
+        }
+        self.staggered = true;
+        self.flinch_t = FLINCH_EVERY_S;
+        Blow::Stagger
     }
 
     /// Takes a hit of this force there. `lying`: it is down.
@@ -318,6 +367,36 @@ mod tests {
             hits += w.look_with(1.0 / 60.0, lo, hi, &mut |tag, lo, hi| on && (tag == ANY || tag == 38) && inside([3.0, 4.0, 5.0], lo, hi), &|_, _| false).len();
         }
         assert_eq!(hits, 5);
+    }
+
+    #[test]
+    fn help_stops_at_a_third() {
+        let mut h = Health::new(500.0);
+        let blows: Vec<Blow> = (0..200).map(|_| h.take_help(20.0)).filter(|b| *b != Blow::Nothing).collect();
+        assert_eq!(blows, [Blow::Stagger]);
+        assert!(h.share() > DOWN_AT && h.share() < DOWN_AT + 0.01, "{}", h.share());
+        // From there it takes the player
+        assert_eq!(h.take(1.0, Spot::Open, false), Blow::Down);
+        let left = h.share();
+        assert_eq!(h.take_help(20.0), Blow::Nothing);
+        assert_eq!(h.share(), left);
+    }
+
+    #[test]
+    fn a_missile_of_the_military_is_its_own_too() {
+        // While it flies, whatever goes off on the next bit of its way is it: the game doesn't say so beforehand
+        let on = [[-700.0, 50.0, 80.0], [-700.0, 90.0, 80.0]];
+        in_flight(vec![on]);
+        assert!(is_ours([-697.0, 70.0, 82.0], 38));
+        assert!(!is_ours([-697.0, 70.0, 82.0], 0), "a grenade there is somebody else's");
+        assert!(!is_ours([-660.0, 70.0, 80.0], 38) && !is_ours([-700.0, 30.0, 80.0], 38), "a rocket beside its way still counts");
+        in_flight(Vec::new());
+        assert!(!is_ours([-697.0, 70.0, 82.0], 38));
+        // Gone off: it was there, but not for long
+        went_off([-700.0, 88.0, 80.0], 38);
+        assert!(is_ours([-702.0, 95.0, 78.0], 38) && !is_ours([-700.0, 60.0, 80.0], 38));
+        std::thread::sleep(Duration::from_millis(1100));
+        assert!(!is_ours([-700.0, 88.0, 80.0], 38), "a rocket in the same place a second later counts");
     }
 
     #[test]

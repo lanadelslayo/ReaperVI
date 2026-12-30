@@ -84,6 +84,17 @@ def audio_pack_names() -> list[str]:
         sys.path.pop(0)
 
 
+def military(what: str):
+    """What tools/build_military.py makes, its "MODELS" or its "SOUNDS", and what it makes the sounds from: "GAME", "LOOPS"."""
+    sys.path.insert(0, str(REPO_ROOT / "tools"))
+    try:
+        import build_military
+        found = getattr(build_military, what)
+        return found if isinstance(found, dict) else list(found)
+    finally:
+        sys.path.pop(0)
+
+
 REAPER_CLASSES = {  # tools/build_reaper_props.py --class: (prop file prefix, generated part table)
     "sovereign": ("reaper_sov", "parts_gen.rs"),
     "harbinger": ("reaper_har", "parts_har.rs"),
@@ -92,15 +103,17 @@ REAPER_CLASSES = {  # tools/build_reaper_props.py --class: (prop file prefix, ge
 
 
 def expected_model_count(cls: str | None = None) -> int:
-    """Unique prop models the build produces for one Reaper (or for all of them): the body parts
-    listed in its generated table (written by build_reaper_props.py) plus the core, the beam and, for the
-    Destroyer, its charged shot's beam."""
+    """Unique prop models the build produces for one Reaper: the body parts listed in its generated table
+    (written by build_reaper_props.py) plus the core, the beam and, for the Destroyer, its charged shot's
+    beam. Without a class: for all of them, and the military's."""
     if cls is None:
-        return sum(expected_model_count(c) for c in REAPER_CLASSES)
+        return sum(expected_model_count(c) for c in REAPER_CLASSES) + len(military("MODELS"))
     text = (REPO_ROOT / "src" / REAPER_CLASSES[cls][1]).read_text(encoding="utf-8")
     return len(re.findall(r"BodyPart \{ name:", text)) + 2 + len(re.findall(r"charged_beam: Some", text))
 
-EXPECTED_DGTEX = 16  # body/legs diffuse + normal, molten_diff, beam_red, beam_me3, har_eye, Destroyer shell/head/leg/foot diffuse + normal
+# body/legs diffuse + normal, molten_diff, beam_red, beam_me3, har_eye, Destroyer shell/head/leg/foot diffuse + normal,
+# the military's missile and rocket pods diffuse + normal
+EXPECTED_DGTEX = 20
 
 
 # ---- Console helpers -----------------------------------------------------------------------------
@@ -764,6 +777,25 @@ def extract_me3_audio(me3_dir: pathlib.Path, vgmstream_exe: pathlib.Path, out_fi
     return out_final_dir
 
 
+def extract_gta6_sounds(openrage_exe: pathlib.Path, gta6_dir: pathlib.Path, out_dir: pathlib.Path, force: bool) -> pathlib.Path | None:
+    """The game's own recordings of the jet and the helicopter, as .wav. None if they can't be had: the sounds are then
+    made up by tools/build_military.py."""
+    wanted = [number for parts in military("LOOPS").values() for number, _ in parts]
+    if force or not all(any(out_dir.rglob(f"*{n}.wav")) for n in wanted):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for awc in military("GAME"):
+            try:
+                run_checked([str(openrage_exe), "--game", str(gta6_dir), "audio", awc, "-o", str(out_dir)], quiet=True)
+            except (RuntimeError, OSError) as e:
+                print(f"  {e}")
+    if not all(any(out_dir.rglob(f"*{n}.wav")) for n in wanted):
+        needs_attention("GTA VI's own jet and helicopter sounds could not be read from your copy of the game. The military "
+                        "aircraft get made-up sounds instead; everything else is as it should be.")
+        return None
+    print(f"  GTA VI's own jet and helicopter sounds: ready -> {out_dir}")
+    return out_dir
+
+
 def extract_gta6_donor(openrage_exe: pathlib.Path, gta6_dir: pathlib.Path, donor_dir: pathlib.Path, force: bool):
     names = ("Prop_Am_Camera_Action_01a.#dr", "am_electronics.#typ", "le_led_diode_02_red.#dr")
     found = [None if force else find_file_recursive(donor_dir, n) for n in names]
@@ -863,6 +895,7 @@ def convert_reaper_assets(
         ("sovereign", psk, height_m, meta_json),
         ("harbinger", harbinger_psk, harbinger_height_m, REPO_ROOT / "reaper_har_meta.json"),
         ("destroyer", None, destroyer_height_m, REPO_ROOT / "reaper_des_meta.json"),
+        ("military", None, 0, meta_json),  # (no mesh, no height, and it writes no part table)
     ):
         run_checked([
             sys.executable,
@@ -893,6 +926,10 @@ def convert_reaper_assets(
         if len(zdrs) != n or len(ztyps) != n:
             fail(f"Conversion check failed for {cls}: {len(zdrs)} zdr, {len(ztyps)} ztyp (expected {n} each)")
         print(f"  Verified {cls}: {n} .zdr + {n} .ztyp + src/{table}")
+    missing = [f for m in military("MODELS") for f in (f"{m}.zdr", f"{m}.ztyp") if not (addon_dir / f).is_file()]
+    if missing:
+        fail(f"Conversion check failed: {', '.join(missing)} not built")
+    print(f"  Verified military: {', '.join(military('MODELS'))}")
     dgtexs = list(dgtex_out.glob("*.dgtex"))
     des_bin = REPO_ROOT / "src" / "reaper_des_anims.bin"
     no_shape = [n for n in SHAPES if not (REPO_ROOT / "src" / n).is_file()]
@@ -1103,6 +1140,7 @@ def install_to_runner(
     dgtex_out: pathlib.Path,
     audio_final_dir: pathlib.Path | None,
     built_dll: pathlib.Path | None,
+    game_sounds: pathlib.Path | None,
 ):
     plugins_dir = runner_dir / "plugins"
     assets_dir = plugins_dir / "ReaperVI_assets"
@@ -1154,6 +1192,10 @@ def install_to_runner(
     shutil.copy2(REPO_ROOT / "scripts" / "reaper_vi_audio.luau", scripts_dir / "reaper_vi_audio.luau")
     print(f"  Installed {scripts_dir / 'reaper_vi_audio.luau'}")
 
+    # The military's sounds are put together here and now
+    run_checked([sys.executable, str(REPO_ROOT / "tools" / "build_military.py"), "--sounds", str(audio_dst)]
+                + (["--game-sounds", str(game_sounds)] if game_sounds else []))
+
     wav_cnt = 0
     pack = audio_pack_names()
     if audio_final_dir and audio_final_dir.is_dir():
@@ -1161,7 +1203,7 @@ def install_to_runner(
         # Clips from older versions (e.g. horn.wav) are no longer played
         extra = me1_audio_names()
         for old in audio_dst.glob("*.wav"):
-            if old.name not in pack + extra:
+            if old.name not in pack + extra + military("SOUNDS"):
                 old.unlink()
                 print(f"  Removed old clip {old.name}")
         for name in pack:
@@ -1350,6 +1392,7 @@ def main():
 
     banner(4, total_steps, "Extracting stock GTA VI prop donors with OpenRAGE")
     donor_dr, donor_typ, emissive_donor = extract_gta6_donor(openrage_exe, gta6_dir, work_dir / "donor", force=args.force)
+    game_sounds = extract_gta6_sounds(openrage_exe, gta6_dir, work_dir / "game_sounds", force=args.force)
 
     tables_before = part_tables_digest()
     banner(5, total_steps, f"Converting Sovereign ({args.height:.0f} m), Harbinger ({args.harbinger_height:.0f} m) and the Destroyer ({args.destroyer_height:.0f} m) to RAGE9 props, .dgtex textures & animations")
@@ -1401,7 +1444,7 @@ def main():
         if built_dll:
             print(f"    Plugin  : {built_dll}")
     else:
-        install_to_runner(runner_dir, gta6_dir, addon_dir, dgtex_out, audio_final_dir, built_dll)
+        install_to_runner(runner_dir, gta6_dir, addon_dir, dgtex_out, audio_final_dir, built_dll, game_sounds)
 
     print("\n=== Done! Launch GTA VI with VISE (vise-textures.asi enabled) and press F8 to summon Sovereign (F3 Harbinger, F1 the Destroyer), "
           "or open VISE Plugins > ReaperVI in the pause menu. ===")

@@ -26,6 +26,11 @@ local CLIPS: { [string]: string } = {
     sov_fire = "reaper_vi_audio/sov_fire.wav",
     sov_laser_a = "reaper_vi_audio/sov_laser_a.wav",
     sov_laser_b = "reaper_vi_audio/sov_laser_b.wav",
+    -- The military's, made by the setup (tools/build_military.py): a jet and a helicopter, moved along as they play, and
+    -- a launch
+    mil_jet = "reaper_vi_audio/mil_jet.wav",
+    mil_heli = "reaper_vi_audio/mil_heli.wav",
+    mil_launch = "reaper_vi_audio/mil_launch.wav",
 }
 
 -- These pick one of `<file>_1..n` at random, never the same one twice running: "horn" (hunting,
@@ -211,6 +216,8 @@ local function lift_tick(dt: number)
 end
 
 local active_ids: { number } = {}
+-- Sounds that were given a name ("key"), so that they can be moved and stopped
+local named: { [string]: number } = {}
 local listener_pos: { number }? = nil
 local fail_logs = 0
 
@@ -221,17 +228,24 @@ local function stop_all()
         end
     end
     table.clear(active_ids)
+    table.clear(named)
 end
 
 local function update_listener()
     if type(vise.audio) ~= "table" or type(vise.audio.listener) ~= "function" then
         return
     end
-    local ok_c, cx, cy, cz = pcall(vise.native.call, "CAMERA::GET_GAMEPLAY_CAM_COORD", "->v3")
+    -- The picture on the screen, whichever camera makes it: a free or a filming camera would otherwise hear what the
+    -- player hears, wherever they stand
+    local ok_c, cx, cy, cz = pcall(vise.native.call, "CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
+    local ok_r, _rx, _ry, rz = pcall(vise.native.call, "CAMERA::GET_FINAL_RENDERED_CAM_ROT", "i32->v3", 2)
+    if not ok_c or type(cx) ~= "number" or (cx == 0 and cy == 0) then
+        ok_c, cx, cy, cz = pcall(vise.native.call, "CAMERA::GET_GAMEPLAY_CAM_COORD", "->v3")
+        ok_r, _rx, _ry, rz = pcall(vise.native.call, "CAMERA::GET_GAMEPLAY_CAM_ROT", "i32->v3", 2)
+    end
     if not ok_c or type(cx) ~= "number" then
         return
     end
-    local ok_r, _rx, _ry, rz = pcall(vise.native.call, "CAMERA::GET_GAMEPLAY_CAM_ROT", "i32->v3", 2)
     local hdg = if ok_r and type(rz) == "number" then rz else 0.0
     pcall(vise.audio.listener, cx, cy, cz, hdg)
     listener_pos = { cx, cy, cz }
@@ -293,6 +307,19 @@ vise.events.on("reaper_vi:audio", function(payload: any)
         stop_all()
         return
     end
+    if payload.cmd == "move" or payload.cmd == "stop" then
+        local key = tostring(payload.key or "")
+        local id = named[key]
+        if id ~= nil and type(vise.audio) == "table" then
+            if payload.cmd == "move" then
+                pcall(vise.audio.move, id, tonumber(payload.x) or 0, tonumber(payload.y) or 0, tonumber(payload.z) or 0)
+            else
+                pcall(vise.audio.stop, id)
+                named[key] = nil
+            end
+        end
+        return
+    end
     if payload.cmd == "play" then
         local clip = pick_clip(tostring(payload.clip or ""))
         if clip == nil or type(vise.audio) ~= "table" or type(vise.audio.play_at) ~= "function" then
@@ -328,6 +355,9 @@ vise.events.on("reaper_vi:audio", function(payload: any)
         end
         if played then
             table.insert(active_ids, id)
+            if payload.key ~= nil then
+                named[tostring(payload.key)] = id
+            end
             -- Prune finished voice IDs
             if #active_ids > 16 and type(vise.audio.playing) == "function" then
                 local kept = {}

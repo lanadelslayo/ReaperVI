@@ -2796,3 +2796,272 @@ The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.12.0-insta
 3. The user's own test from before: the news helicopters (one shot down by hand, and a mission starting while they are about), rockets past 650 m, the health bar from the start of a fight, and beams that end on another Reaper.
 4. Military helicopters in invasions: undecided, not to be built unasked.
 5. The orbital strike as a finisher, and the rest of the list in "Fighting back" above.
+
+## 2026-12-28 — The user's Sovereign key is F2 in Vodka Continued
+- **Target:** `G:\Games\Vodka Continued\plugins\ReaperVI.ini`, `hotkey_sovereign = F8` to `F2`, on the user's request (first to `F5`, for a few minutes). **Backup:** `backup\ReaperVI-vodka-continued-before-F5-20261228.ini`. Only their settings: the default stays F8.
+- **Cause:** in Vodka Continued F8 also switches the driving camera's auto-center (`launcher.log`: `camera auto-center hook installed (F8 cycles auto/off/on) mode="off"`), and remembers it. The user's camera no longer followed the car.
+- **Why not F5:** `modmee.ini` has `editor_key=F5`, that mod's character editor. Nothing found that uses F2 (launcher's readme and changelog, the plugins' `.ini` files, the scripts).
+- ReaperVI reads its keys at the start only. **Not yet checked in game.**
+
+## 2026-12-29 — Throwaway test for military aircraft (nothing changed in the mod)
+
+**Asked for:** more effective ways to fight the Reapers, and military help. The user agreed to a test with throwaway scripts ("yes, go ahead with the test") in Vodka Continued v1.1.3 before the design is written. No source file was changed and no plugin was built or replaced (`ReaperVI.asi` there is still `8bdab2e318d0dd0b…`).
+
+**Backup:** `G:\Game Modding\_backups\saves-20261229-military-test\` (200 MB): `data\` (all of `G:\Games\Larp More Better\data`), `vodka-plugins\`, `vodka-scripts\`, `vise.ini`, and lists of both folders.
+
+**Changed for the test and put back:** `G:\Games\Vodka Continued\plugins\ReaperVI.ini` (`hotkey_sovereign = F24`, `hotkey_destroyer = F23`, `beam_interval_s = 6.0`, `news_helicopters = 0`), and scripts in `scripts\` (`zz_claude_*.luau`, `reaper_watch_cam.luau`). Afterwards the ini, the list of scripts, the list of plugins and `vise.ini` were the same as the backup, and `diff -rq` of the saves found only two log files different (`achievements.log`, `phonemod.log`). The game had saved over the user's slot (`SARC0015` v2847 to v2867, `Player` v274 to v275); the backup's saves were put back.
+
+**Found:**
+- **Aircraft** (model hash: MurmurHash3 x64 128, seed 0, low 64 bits of the lower-case name). There: `lazer` `0x6C0088BE0B1440A1` (the only armed jet; gear up with `VEHICLE::CONTROL_LANDING_GEAR` 3), `valkyrie` `0x8BE72B3190F3264E`, `cargobob` `0x27169B29EB40B641` (both US Air Force grey), `buzzard` `0x964E35F77D2E6F77` (`DOES_VEHICLE_HAVE_WEAPONS` is false), `crake` `0x785D0AEFE4DFABBB` (civilian). Not there: hydra, savage, hunter, akula, annihilator, annihilator2, besra, strikeforce, titan, avenger, volatol, buzzard2.
+- **The game's own rockets stop about 125 m from the player.** Made with `SHOOT_SINGLE_BULLET_BETWEEN_COORDS` 60, 80, 100 and 120 m away they flew 94, 94, 75 and 45 m in 1.2 s; from 140 m or more they didn't move, hung there for 5 s and vanished without a blast. The speed argument changes nothing. Not tried: the player as their owner.
+- **Missiles moved by the script**, with `ADD_EXPLOSION` kind 38 at the end, count as hits: about 2% of a Destroyer's health on the hull, 9 to 11% for one that flew into the open port. Several runs brought it to 65% (it staggered) and 56%.
+- **Sovereign:** both runs missed with every missile that was logged (201 to 484 m from its middle). The script aimed at fixed offsets from its body, not at its shape. A miss by the script starts Sovereign's fight with the player, as any near miss does.
+- **Beams and aircraft:** the Destroyer's beam went up from 56 m to 100.5 m and its first shot destroyed a Valkyrie (health 1000 to 0). It was aimed at the player, whom the script held in the air 14 m behind the helicopter. The script held the wreck in the air too. The film of it (`e2.mkv`) starts about 5 s after that shot, so it shows a wreck that is already burning, with the player as a small figure behind it. A beam that misses something in the air ends at its aim point. In a fight the player is always chosen before an aircraft.
+- **Smoke:** no `proj_*` effect could be started from `core`. `veh_engine_smoke_plane_jet_fighter` can, but leaves separate puffs, no trail.
+- **Cost:** 30 to 34 ticks a second with the jet and missiles, 32 without; longest frame 34 ms.
+- **Wanted level:** four stars were seen soon after the beam had destroyed the helicopter near the player. They faded, and `GET_PLAYER_WANTED_LEVEL` said 0 at the end. Most likely the place: the user pointed out that the airfield is a restricted area. Not yet checked anywhere else.
+
+**Not tested:** the low missile run under Sovereign, the orbital strike, aiming a laser, a jet's engine sound.
+
+**Design:** `docs\superpowers\specs\2026-12-29-military-and-strikes-design.md`, approved by the user the same day (next section).
+
+## 2026-12-29 — The military joins in (stage 1 of the design)
+
+**Asked for:** "Yes, go ahead with the military part", after the design in `docs\superpowers\specs\2026-12-29-military-and-strikes-design.md`. The plan with its steps, and what was changed while building it, is `docs\superpowers\plans\2026-12-29-military-support.md`. Nothing is committed or released yet. The version still says v0.12.0.
+
+**Backups:** the sources as they were are in `backup\military-20261229\before\`. The saves, plugins, scripts and `vise.ini` of the game are in `G:\Game Modding\_backups\saves-20261229-military-build\`; the plugin there is `8bdab2e318d0dd0b…`, as released.
+
+**What it does:** 20 s after a fight with a Reaper begins, or in an invasion, up to four military aircraft come by themselves: LAZER jets, and a Valkyrie as the third (as the second against a lone Destroyer, which gets two). They fire missiles at the hull and the legs, never at the ports. Each takes 0.54% of the health of one of the big two and 0.9% of a Destroyer's, about 8% a minute together. They can make a Reaper stagger at two thirds and stop at one third, where the health bar has a small mark. The Reapers shoot back at them with their ordinary beams, one gun at a time, and one shot in two hits. Another aircraft comes a minute after one was lost. The pause menu page has "Military support" (Send away / Bring in) and "Aircraft" (0 to 6); the ini has `military_aircraft = 4`.
+
+**New files:**
+- `src/craft.rs`: one aircraft with its pilot that the mod flies, from asking for the model to the wreck. The news helicopters use it too, so `src/news.rs` lost two thirds of its lines.
+- `src/jet.rs`: the way a jet flies its runs. `src/missile.rs`: the way a missile flies. `src/trail.rs`: the smoke behind it. `src/military.rs`: who comes when, what they fire at, and the damage.
+- `tools/build_military.py`, called by `tools/build_reaper_props.py --class military`: the missile, the smoke and their textures, and two sounds. All of it is made from scratch; nothing comes from either game except the donor's file layout, as with the Reapers.
+
+**Changed:** `src/shape.rs` (`mark`: a spot on the armour that a missile can reach), `src/fight.rs` (`take_help`), `src/reaper.rs` and `src/sweep.rs` (beams at aircraft; `beam_end` and `ends_at` say where a beam ends, so one that misses in the air goes on into the sky without a blast), `src/flight.rs`, `src/pause_page.rs`, `src/config.rs`, `src/ui.rs`, `scripts/reaper_vi_audio.luau`, `setup_reaper.py`.
+
+**Why the mod flies its own missiles:** the game's own stop about 125 m from the player (see the test above). Each one ends in the game's explosion 38, which hurts what is near it, and is marked as the mod's own so that it doesn't count as the player's shot.
+
+**Found in game and changed** (Vodka Continued v1.1.3, VISE 1.2.0; first run with build `372ccf06dc80e529…`, 983,040 B):
+- **A missile went off 33 m from the player.** The spot it was aimed at was far enough away, but it met a leg on its way there. `shape::mark` now keeps its whole way clear of the player and of the ports (test `the_way_to_a_mark_keeps_clear`, seen failing first).
+- **The missiles' blasts couldn't be seen,** neither on a Destroyer from 230 m nor on Sovereign from a kilometre. Explosion 38 at its normal size shows as a spark there; of kinds 0, 2, 3, 6 and 38, at one and three times the size, only some showed at 220 m at all. The mod now adds the sight of an aircraft blowing up (`takeoff::fireball`, the effect `exp_air_veh_plane` from `exp_core` that the Destroyer's end already uses): twice its size on a Destroyer, six times on the big two, three times for an aircraft that is shot down or hits the ground. It does no damage of its own.
+- **The smoke looked like a rope from close by,** and after a first change like a string of pebbles. The game has no see-through material among the donors, and it draws a fading object as a pattern of dots, so soft edges have to be modelled: each 90 m piece is now 45 clouds of flakes round a lump each (60,390 corners, 42,600 faces; `smoke_mesh` in `tools/build_military.py`). It also starts thinner (`THICK` 235 to 210) and loses more than half of that in the first second (test `it_soon_gets_thin`).
+
+**Not the mod:**
+- Films of daylight came out white. The game runs in HDR (`hdr = on` in its `settings.ini`), and the window capture clips that. The DevBridge's screenshot of the same moment is exposed properly.
+- Dark blue streaks on the ground under Sovereign, in two frames out of 585 of one film. They weren't in seven other films. Not explained.
+
+**The stop at a third, in game:** Harbinger was shot down to 37.3% with test blasts (counted as the player's), then left to the military for 90 s. Their hits took it to 33.4% in 21 s. Ten more hits after that took nothing. The same test on a Destroyer ended at 35.3% when its time was up, so it didn't reach the stop there. Helicopter 3 and jet 4 were shot down in that time and hit the ground 694 m and 1,100 m from the player.
+
+**An invasion, in game:** started from the pause menu ("Invasion: Start"). Sovereign and two Destroyers came down, and the military followed by itself 10 s after the last landing: jet 2 for Sovereign, helicopter 3 for Destroyer #4, jets 1 and 4 for Destroyer #5. All of the Reapers were hit. Jet 1 was shot down and another came 67 s later. When the invasion ended after its six minutes, all of them left with the Reapers. 28.4 frames a second with three Reapers, four military aircraft and two news helicopters. No hit of the military was logged as one on a port (none of the 110 before the invasion, and none of those listed from it), and there were 0 wanted stars.
+
+**A jet that was shot down fell without fire or smoke** (film of jet 1 in the invasion), although the design says it burns. None of the game's own fire was to be seen on it. Now the fire of the Destroyer's wreck (`ent_amb_fire_refinery_stack`, 1.2 times its size) goes down with it and burns for another 25 s on the ground (`craft.rs`: `FIRE`, `BURNS_S`), for the news helicopters too, and a military aircraft leaves the missiles' smoke behind it (`Trails::burns`, test `what_falls_smokes_and_shows_no_missile`, seen failing first).
+
+With the fire (build `d924a9d7f5b49702…`, 986,112 B): a jet fell burning from 288 m up for 7 s, blew up on a roof and burned on there. A helicopter spun down from 241 m, crashed on a motorway 345 m from the player and burned there under black smoke. Both were shot down by the test with an explosion at their place. The smoke hid the jet's tail, so it now begins 9 m behind the middle (`TAIL_M`, same test). From close by (the camera was 55 m away) that smoke still looks grainy, with lumps in it.
+
+The player died once in this test, 2.0 s after the Destroyer had fired its charged shot at them; no missile was near. `SET_PLAYER_INVINCIBLE` doesn't help in a car that blows up.
+
+**Other checks in game:**
+- **Pause menu:** "Bring in" against a Reaper nobody fights brought four aircraft; "Send away" sent all four off. The page fits on the screen.
+- **Black screen** (the player's death): the aircraft were gone at once and came back 40 s later.
+- **Stagger:** a hit of the military's at two thirds made the Destroyer stagger, as the design has it.
+- **Frame rate** with Sovereign: 31.7 a second with four aircraft (slowest hundredth 36.8 ms, longest 40 ms), 31.2 without them (36.3 ms, 40 ms).
+- **The player's safety:** no missile went off nearer than 95 m to them after the change above. 0 wanted stars at every check.
+- **Sounds:** both play (the jet from up to 2,398 m away, the launch from up to 925 m).
+
+**Not tested:** a mission starting while the military is about, LarpMoreBetter, an aircraft hitting a Reaper as it falls, and the setup from scratch with the new parts.
+
+**With the user's own settings** (build `a0473855cf9a17e9…`, their `ReaperVI.ini` back in place, the Destroyer called from the pause menu): the first shot after its landing killed the player, who stood still in a parked car 150 m away, so there was no fight and no military, as it should be. "Bring in" then brought a jet and a helicopter within 6 s against a Reaper nobody fought. The smoke now leaves the jet's tail free. The jet crashed on a wooded hill and slid down to the road, but the mod's fire stayed where it had first hit. It now goes along with the wreck (`craft::tidy`).
+
+**Smoke from the inside:** a camera 20 m from a falling jet's trail saw its flakes as shreds of paper. A piece now fades out between 140 m and 50 m from the camera (`NEAR_M`, `Piece::alpha_from`, test `it_is_not_seen_from_inside`, seen failing first), and one that has faded to nothing is hidden instead of drawn with an opacity of 0. The three files from before this are in `backup\military-20261229\before-near-fade\`.
+
+**Last run** (final build): a jet fell burning 266 m from the player, blew up in a field and burned on there, with the fire on the wreck. From 85 m away its smoke was faint and no longer looked like shreds, and a missile attack on the Destroyer still showed its smoke from 170 m. No warnings in the log.
+
+**Tests and build:** 118 passed, 0 failed, 13 ignored (those that only print). 0 warnings. `ReaperVI.asi` 987,136 B, SHA-256 `4fd3e3c29a6d9810dc46577f0c26ff5c5fc4a7162d99cac20659df049493b6b4`. It still says v0.12.0.
+
+**Installed in `G:\Games\Vodka Continued\`** (LarpMoreBetter keeps v0.11.1):
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `plugins\ReaperVI.asi` | 987,136 | `4fd3e3c29a6d9810…` |
+| `plugins\ReaperVI_assets\reaper_mil_missile.zdr` | 16,160 | `8f0434ff088969df…` |
+| `plugins\ReaperVI_assets\reaper_mil_missile.ztyp` | 720,912 | `ff0b186f789bd869…` |
+| `plugins\ReaperVI_assets\reaper_mil_smoke.zdr` | 6,581,280 | `57baee4e70a36bbf…` |
+| `plugins\ReaperVI_assets\reaper_mil_smoke.ztyp` | 720,912 | `e6618b3d756ba2b6…` |
+| `mods\textures\reaper_vi\mil_missile.dgtex` | 700,928 | `ca44bd804c45f32d…` |
+| `mods\textures\reaper_vi\mil_smoke_diff.dgtex` | 700,928 | `ae4ea504edcd1701…` |
+| `mods\textures\reaper_vi\mil_smoke_norm.dgtex` | 700,928 | `0a650260483d3bd6…` |
+| `scripts\reaper_vi_audio.luau` | 16,566 | `720231bd1ddca610…` |
+| `scripts\reaper_vi_audio\mil_jet.wav` | 970,244 | `89dced97bffbca82…` |
+| `scripts\reaper_vi_audio\mil_launch.wav` | 282,284 | `68c322ba26c06cba…` |
+
+To go back to v0.12.0 as released: delete the nine files with `mil_` in their names and copy `ReaperVI.asi` and `reaper_vi_audio.luau` from the backup above.
+
+**Put back afterwards:** the saves (identical to the backup), the user's `ReaperVI.ini` (it had test hotkeys, `target_player = false` and for a time `beam_interval_s = 8.0`), and Kerosene's `restore_point.ini`. The test camera and the frame counter are gone from `scripts\`.
+
+**A death in the run before the last** (13:23:53, `harm: the player died 0.0 s after a blast went off 3 m from them, in a vehicle`, with `target_player = false`): that run's log was overwritten, so this is worked out from the code. A military missile sets off no blast within 45 m of the player (`SPARE_M`, `Force::fly_missiles`), and no aircraft crashed at that time. What is left is the Destroyer itself, whose beam still goes for cars and people around the player with that setting (`scan_candidates`). Today's work didn't change that choice.
+
+**Not tested:** a mission starting while the military is about; LarpMoreBetter; an aircraft that hits a Reaper on its way down; the setup from scratch with the new parts; aircraft against Harbinger on film; the fire following a wreck down a slope (seen only on flat ground since the fix).
+
+**Next:** the user plays it. Stage 2, the laser strikes, starts only after that. Open: their verdict on the two sounds.
+
+## 2026-12-29 — A video of the military, and torn shapes seen from far away
+
+- **User:** "Can you record a video to show it off so I can see while I'm at work, is that framerate the real framerate or frame gen?"
+- **No code was changed.** The installed `ReaperVI.asi` is still `4fd3e3c29a6d9810…` (987,136 B).
+- **Frame rate:** the figures in this log are the real ones, counted from the game's own ticks (`vise.on_tick`). Measured during a fight: 33.0 a second real, while the DevBridge's `status` said 98.83. That is three times as many, as `settings.ini` has `frame_generation = 3x` (DLSS).
+- **Video:** `captures\ReaperVI-military-2026-12-29.mp4` (43.7 s, 1920x1080 at 30 a second, H.264, 28,808,389 B, SHA-256 `f25ba3bc7509dfdc…`; `captures\` is ignored by git). It shows the helicopter and a jet against the Destroyer, Sovereign with a jet, the Destroyer's charged beam, two aircraft going down and the health bar with its mark. The two aircraft were blown up by the filming script, because none was shot down in 100 s of waiting; the fall, the fire and the crash are the mod's.
+- **How it was filmed:** `hdr = off` in the game's `settings.ini` for the session, so daylight has its right colours. The window was captured on the graphics card at 2560x1440 (`gfxcapture` straight into `h264_nvenc`), which gives about 50 pictures a second; `um win record` managed about 20 at 4K. The clock has to be set again after the player dies, as the game moves it on by hours.
+- **The player died more than once** while filming, with `target_player = false`. The log names the cause for one death: `the player died 0.1 s after a blast went off 15 m from them, in a vehicle`. After a death the player sits in a car, and that setting only spares the player on foot: the Destroyer still goes for vehicles.
+
+**Open fault: torn shapes in the sky, seen from far away.** Tall thin streaks and torn sheets (blue, purple, grey, white) flicker up from the ground, each for a single picture or so.
+- **When:** only with the camera more than about 1 km from the spot they rise from. Not from 70, 300-900 m.
+- **Not there** in a freshly started game before any Reaper was called, seen from 2 km. **There** from the same camera about three minutes later, with the Destroyer in a fight and two aircraft lost. Many more with Sovereign about, rising from the stretch of road it had walked over.
+- **Still there** with each of these hidden in turn: both news helicopters, a helicopter wreck, the player, and the only destroyed car found within 400 m (twice). Still there with the Destroyer and all aircraft gone.
+- **Moving vehicles away proved nothing:** `s12.py` moved the vehicles on the ground 9 km off while filming and streaks went on, but Sovereign had turned, so the picture before and after can't be compared well. Of 105 vehicles in the game's list none counted as destroyed (`IS_ENTITY_DEAD`).
+- **Cause not known.** They look like the blue shreds seen during take-offs before (see "Leaving Reapers aren't solid"), which were put down to flung cars and people without those being seen. Pieces that come off blown-up vehicles have not been tested.
+- **In normal play** they could show when Sovereign or Harbinger is more than about 1 km from the player. That has not been checked from the player's own view.
+
+**Put back afterwards:** the saves and `settings.ini` (identical to the backup `_backups\saves-20261229-military-build\`, `hdr = on`), the user's `ReaperVI.ini` (`16088bd92ccbbe41…`) and Kerosene's `restore_point.ini` (identical). No test scripts are left in `scripts\`. The game is closed; the user's launcher was left running.
+
+**Next:** the user plays stage 1. The torn shapes need their cause found.
+
+## 2026-12-29 — Missiles come from the wings and from rocket pods, the jet flies like a jet, and its wheels go up
+
+- **User**, after the video: "Ok, so first of all, where are the missiles firing from on the heli and jet? Secondly, the jet flying doesn't really seem real, and it has its landing gear out the whole time." And: "Obviously from the jets you'd expect them to fire missiles from the hard points on the wings but for the helicopter, if it's an unarmed heli you can't just have missiles appear out of nowhere".
+- **Backup** of the code, `tools/build_military.py` and the installed files before this: `backup\military-20261229\before-flight\` (`installed\ReaperVI.asi` 987,136 B, `4fd3e3c29a6d9810…`).
+
+**Landing gear.** The mod gave `VEHICLE::CONTROL_LANDING_GEAR` (`0xEA900015AEBAFFA7`, `h,i32->`, 3 = up at once) once, in the tick that seats the pilot. The game drops it: `GET_LANDING_GEAR_STATE` (`0xE0A329F24C24000F`, `h->i32`, 0 = down, 3 = up) said 0 right afterwards and still 0 at 5.7 s. The same order given later, from 1,464 m away, worked at once and held. `craft.rs` now repeats it every 0.25 s until the state says 3, and then checks every 2 s. In the game: `jet 1: wheels in, told 17 times`, 23 times for the next one, about 5 s after each was made some 2.8 km away.
+
+**Where missiles leave from.** They started from one fixed spot, the same for both aircraft, which was neither under the jet's wing nor at anything on the helicopter, and it didn't turn with the aircraft.
+- `Lies::axes` and `Lies::spot` (`flight.rs`) work out the aircraft's own right, nose and top from its yaw, pitch and roll. Compared with `GET_ENTITY_FORWARD_VECTOR` and `_GET_ENTITY_RIGHT_VECTOR` at twelve attitudes from upright to on its back: no difference to four decimals.
+- **Jet:** `UNDER_WING = [3.05, -0.1, -0.43]` (m to the right, ahead, up), the Maverick-type missile on its model, measured in photographs. One leaves the left wing, one the right. The missiles on the wing are part of the game's model, can't be hidden and stay there after a launch. The mod's own missile shrank from 5 m to their 3.3 m.
+- **Helicopter:** the Valkyrie has no weapon and nothing to hang one on, so the mod hangs two 19-tube rocket pods on arms at the cabin's sides: a new prop, `reaper_mil_pods` (`mm3_64` `0xFF0C4DCC3F461BE6`), attached at the aircraft's middle. It doesn't fire until they are on it. They go when it is shot down or leaves. `IN_POD = [1.8, 1.6, -0.55]` is the mouth of the pod.
+- **Rockets:** in the first film the missile was nearly as thick as the whole pod. The helicopter now fires `reaper_mil_rocket` (`0xF64A8D32907AEC4F`), 1.5 m long and 68 mm thick like the tubes, with 4 m of flame. The pool in `trail.rs` has 4 of them beside the 10 missiles.
+
+**How the jet flies.** The old model moved a point along a nearly level path at a steady speed and tilted the aircraft to suit. The new one (`jet.rs`) has only the wings and the weight to bend its way: it rolls to point its top to where it wants to go, then pulls, up to 6 g, no faster than a stick and an airframe allow. It comes in at 650 m, rolls onto its back, pulls its nose down, dives at the Reaper, fires two missiles (from 1,500 m at the big two, from 700 m at a Destroyer: `FIRE_M`), pulls up beside it and climbs away. It gains speed going down and loses it going up (157 to 182 m/s in the trace of a run at Sovereign).
+- Tests: `it_flies_like_a_jet` (nothing snaps; only the wings and the weight bend its way; it does roll over; its speed changes), `it_dives_at_it_and_pulls_up`, and the older ones for keeping clear and coming back. The first of them caught a jerk in the pull-up after the last tuning (`LIFT_MORE` 7 to 6).
+- In the game: a run every 36.3 s, eight in a row, both missiles on target each time. It used to be 40 to 44 s.
+
+**Built and installed** (Vodka Continued, game closed): `ReaperVI.asi` 993,280 B, SHA-256 `e6be1e378ad74bcfbf76103b5ec5262ce67d8210bee2624550ae69b85d76a126`, 0 warnings, 122 tests passed, 14 ignored (they print or time things; the flight trace among them was run by itself).
+- New in `plugins\ReaperVI_assets\`: `reaper_mil_pods.zdr` (158,752 B, `ca1190f6f537d7dc…`) and `.ztyp`, `reaper_mil_rocket.zdr` (12,528 B, `02f3c1137c7a2243…`) and `.ztyp`. Changed: `reaper_mil_missile.zdr` (16,160 B, `d9c058cf5f509c72…`). The smoke came out identical, byte for byte.
+- New in `mods\textures\reaper_vi\`: `mil_pods_diff.dgtex` (`5b188e20e1ed0025…`) and `mil_pods_norm.dgtex` (`66aa7eddb14598fd…`), 700,928 B each.
+- The setup now expects 21 textures and 304 props. To uninstall, the list of files with `mil_` in their names has grown from nine to fifteen.
+
+**Checked in the game** with the Destroyer, on film:
+- Wheels up on every picture of the jet, from the side, from below and on its back.
+- One missile from under each wing, 0.35 s apart, and one rocket from the mouth of each pod.
+- The pods sit against the cabin from the front, the side, below and behind. When the helicopter was blown up they went with the explosion; nothing was left hanging in the air.
+- Hits by the military still stop at a third of the Destroyer's health (31.2%, hit after hit).
+- No warning and no error in the log over 11 minutes.
+- **Clip:** `captures\ReaperVI-military-flight-2026-12-29.mp4` (22.2 s, 1920x1080, 24,780,521 B, `ca13ca6675a8fed4…`; ignored by git). The first two scenes were filmed with the build before the rockets; the jet is the same in both.
+
+**Not tested:** the new flight against Sovereign and Harbinger in the game (only in the tests), several jets at once, the pods going when a helicopter leaves in peace (the same code takes them away as when it is shot down), LarpMoreBetter, the setup from scratch with the new parts.
+
+**For testing:** the launcher's Play button ignores a click unless the pointer is moved onto it first (`move`, then `click`). A film that takes the name of one deleted just before inherits its creation time in Windows, so times worked out from that are wrong: use a new name for each take.
+
+**Put back afterwards:** saves (identical to `_backups\saves-20261229-military-build\`), `hdr = on`, the user's `ReaperVI.ini` (`16088bd92ccbbe41…`), Kerosene's `restore_point.ini` (identical). The game is closed; the user's launcher was left running. Nothing was committed or pushed.
+
+**Next:** the user plays stage 1. The torn shapes seen from far away still need their cause found.
+
+## 2026-12-29 — The game's own smoke, flame and sounds for the military, and what its own pilots can do
+
+- **User:** "The missile fired from the jet looks distinctly fake, are the standard models and effects unusable?", "In future please don't guess things. Take the time to research if needed", "The jet is also missing sound effects so I'm assuming the helicopter will be too", "Is there no way to force NPC's to target and attack a specific area? Just wondering if that may work better to provide targets for them to attack rather than manually scripting their response", and about the flight built so far: "don't discard the scripting progress you've made so far".
+- **Backups** in `backup\military-20261229\`: `before-game-effects\` (before the new missiles, with the installed files), `before-sound\` and `before-game-sounds\` (`military.rs`, the sound script, `setup_reaper.py`, `build_military.py`, and in `installed\` the four files replaced), and `scripted-flight-working\` (everything as it was before the test with the game's pilots: sources, tools, docs and 14 installed files).
+
+**Missiles.** The answer to the first question is that they can be used, and that the design notes were wrong to say they couldn't. The effect names tried at first don't exist, and the number taken for the missile's model was its weapon's.
+- **Flame and smoke** (`trail.rs`) are the game's. The first version used `proj_trail_missile` from `weap_core`, started in three places at once so that it kept up with the missile. The mod's own smoke prop is gone.
+- **Two faults in that version,** found on film from the ground (`v1ground`). Two more flames flew behind each missile: the effect holds two flame emitters (`proj_trail_rpg_afterburner_side` and `_top`) next to its smoke, so three of it made three flames. And the smoke stopped after a short stub when the Destroyer's charged shot had thrown up dirt near the camera. Repeated with a script: under the blasts of a charged shot (one of type 0, a ring of six of type 2, then one every 0.11 s) the smoke broke up into puffs and stopped; three small blasts did nothing. What limits it wasn't found; `ptfxqualitysettings.#mt` holds no number for it.
+- **Other effects tried,** one emitter each at 180 to 340 m/s: `proj_trail_rpg` winds about, `proj_trail_rocket` and `proj_trail_generic` are hardly to be seen, `proj_trail_flare` is a bright red light, `proj_trail_mgl` leaves gaps, `veh_plane_wingtip` shows nothing. `proj_trail_missile` attached to the prop (`0x5841BD5608DDAE5F`, `u32,h,v3,v3,f32,b,b,b,b,i32->i32`, read from its code) leaves no smoke. `ped_parachute_smoke_trail` from `core`, the skydivers' smoke, stays whole, has no flame, lasts some seconds and held under the same blasts.
+- **Now:** one flame at the tail of a missile or rocket, and the skydivers' smoke in three places along the way flown in a frame, at 0.28 times the flame's size (some 5 m wide). A falling aircraft keeps its three flames. Test: `a_missile_has_one_flame`. Backup: `before-one-flame\` (`trail.rs`, and the installed `ReaperVI.asi` `9d2d956e0e755cf8…`).
+- One of these test scripts crashed the test game at 18:22:32: it gave `OBJECT::DELETE_OBJECT` the handle, and the native wants the handle's address. The mod does that right.
+- **Shape:** the game's `w_ammo_jet_rocket_01` can be made as an object but stays black, as it has no colour picture of its own. So `build_military.py` builds a missile and a rocket to lengths and radii measured on the game's models: 2.525 m and 1.239 m, within some 4 mm.
+- Installed: `reaper_mil_missile.zdr` `544e9a996fb29860…`, `reaper_mil_pods.zdr` `ca1190f6f537d7dc…`, `reaper_mil_rocket.zdr` `775ebd3f633449d7…` with their `.ztyp`; `mil_missile_diff` `60441df452219103…`, `mil_missile_norm` `ebc2f930650d795b…`, `mil_pods_diff` `5b188e20e1ed0025…`, `mil_pods_norm` `66aa7eddb14598fd…`. Removed after backing up: `reaper_mil_smoke.zdr` and `.ztyp`, `mil_missile.dgtex`, `mil_smoke_diff.dgtex`, `mil_smoke_norm.dgtex`. The setup now makes 303 props and 20 textures.
+- Seen on film: one missile from under each wing of the jet; the helicopter's rockets leave the pod along its axis with a white flame and smoke behind them.
+
+**Sound.** The jet's sound was there but too quiet. In recordings of a fight it was at -35 to -47 dB (below 1 kHz) with everything else at -12 to -30 dB, because it was at full volume only within 130 m and the jet is mostly 1 to 2 km away. It was also mixed for the player's camera, not for the one that is on screen.
+- `reaper_vi_audio.luau` now listens from `CAMERA::GET_FINAL_RENDERED_CAM_COORD` and `GET_FINAL_RENDERED_CAM_ROT` (radians).
+- **The helicopter had none.** The game's own rotor on a Valkyrie flown by the mod measured 3 to 8 dB above a quiet street at 58 m, 2 to 5 dB at 134 m, and nothing reliable from 269 m on.
+- **The recordings are now the game's own.** Names were found by hashing (`mm3_64` of `<name>.awc`) against the 7,162 sound files in `audio.rpf`. Both are in `audio.rpf/entries/000072_b01aeadaaeded0b0.rpf/entries/`: `jet_lazer.awc` = `000016_41f7a99979b065f9.awc` (15 recordings) and `valkyrie.awc` = `000049_00db8a34aea972f8.awc` (82). A recording's number is the lowest 29 bits of `joaat` of its name. Used: `jet_lazer_distant_loop_01` (`02ef037e`), `jet_lazer_afterburner_loop_01` (`0845bfa3`), `valkyrie_distant_loop_01` (`0a06e378`) and `valkyrie_rear_rotor_loop_01` (`178fc2fd`).
+- **Setup:** `extract_gta6_sounds` takes them out of the user's own game with OpenRAGE (15 s, once) and `build_military.py --game-sounds` lays the short loops end to end into `mil_jet.wav` and `mil_heli.wav`, 11 s each. If they can't be read it warns and makes up sounds instead. Tried on their own: taken, already there, and not to be had. Nothing of Rockstar's is in the repository. The sound of a launch (`mil_launch.wav`) is still made up; the game's name for it wasn't found.
+- **How far they carry** (`LOUD_M`, `HEARD_M`, `LAUNCH_M` in `military.rs`): jet full volume to 800 m, heard to 4,000 m; helicopter 160 and 2,500 m; launch 300 and 3,000 m. An aircraft that flies off is no longer cut off: what is left of its sound dies away where it went.
+- **Measured in a real fight** (`v1fight`, player's own camera, below 1 kHz): the jet is at -22 to -26 dB when it passes at 460 to 1,070 m, and at -28 to -36 dB from 1.5 to 2.3 km; before the change it was at -35 to -47 dB. The helicopter is at -24 to -32 dB, mostly -25 to -29, at 257 to 300 m. Everything together is at -11 to -26 dB.
+
+**The game's own pilots** (tried with throwaway scripts; what came of it is in the mod, see the end).
+- **A crash of the user's game at 17:25:23 was caused by this test, while they were playing.** `crashes.log`: 0xC0000005 at `+0x254a024`, reading `0x17a0`. The code there picks a pilot's weapon and looks up their firing pattern, which a pilot made by a script doesn't have. `PED::SET_PED_FIRING_PATTERN(pilot, 0)` makes one; called before the order, there was no crash in any of the ten or so later runs.
+- `TASK_PLANE_MISSION` (6, attack) with only a place to attack: the jet crept about and flew off. With a vehicle held inside the Destroyer as its target it flew attack runs by itself: nose within 3 to 19 degrees, breaking off at 350 to 570 m, coming back from up to 1.5 km. In about three minutes two missiles were seen, neither of which could be tied to the jet, and nothing hit.
+- `TASK_VEHICLE_SHOOT_AT_COORD` works: with the jet moved by a script, as the mod does it, its pilot fires the jet's own missile (`0x750a50d2`) at the point. Four of four hit from some 450 m; one of fifteen from farther off. The missile leaves at 55 to 75 m/s whatever the jet's own speed (tried held still, held with a speed given, and let go), so a jet at 150 m/s overtakes it, and it lasts 5 s or some 640 m. After some 16 missiles the first jet fired no more; endless ammunition for the pilot changed nothing, and an unused jet fired at once.
+- **Left to themselves they are no use:** ordered to attack (`p11`, `p12`, `p13`), one jet fired 1 missile in 80 s, another 3 (3 hits), and four together 1 in 60 s (no hit). Let go already lined up with a vehicle hidden in the Reaper (`p14`), 12 missiles gave 10 hits. (On the film sent to the user the flight path jumped about 4 s in. That was the test script taking the jet back from the game's pilot. In the mod the jets are never handed over.)
+- **What works is one order at the right moment while the mod flies the jet:** `VEHICLE::SET_VEHICLE_SHOOT_AT_TARGET` (`0x99A4C19248641873`, `h,h,v3,b,b->`: pilot, target, place, false, false). One call lets one missile go; its code is a single virtual call and keeps no state. **The target can be the Reaper's own body prop,** so no hidden vehicle is needed: 8 of 8 missiles ended on the hull (`p18`). Without a target, with only a place, 6 of 8 did.
+- `WEAPON::_GET_PROJECTILE_LAUNCHED_BY_PED` (`0x45C31B9F8782A497`, `h->h`) gives each missile once, right after it has left. After that it can be followed like any other entity (16 of 16).
+- **It lasts 5.0 to 5.1 s and then goes off in the air,** some 740 m on. `PED::_SET_PROJECTILE_RANGE_FOR_PED` changes nothing (`p19`), and `WEAPON::_REMOVE_ALL_PROJECTILES_OWNED_BY_PED` doesn't remove it (`p20`). `ENTITY::SET_ENTITY_VELOCITY` (`0x91692E90E3664484`) in every frame speeds it up and steers it: 1,076 to 1,180 m in 3.9 to 4.2 s, a hit every time (`p21`). Its nose is the model's +X and stays within 1.6 degrees of the way it flies (`p22`, `p23`).
+- After its blast the missile stays where it is for 2 to 3 frames before it is gone.
+
+**The jets now fire the game's own missiles** (`military.rs`, `missile.rs`, `craft.rs`, `fight.rs`, `shape.rs`, `natives.rs`, `trail.rs`). Backup of what was there before: `before-game-missiles\` (sources, design notes, changelog, and in `installed\` the `ReaperVI.asi` `c29c9970f8cd7e70…`, 986,112 B, and the sound script).
+- **The flight stays the mod's,** as the user asked, and so do the helicopter's rockets. When a jet comes within reach (`FIRE_M`: 1,350 m of one of the big two, 700 m of a Destroyer) its pilot is given two orders 0.35 s apart (`Salvo`), each at another spot on the armour. The mod then steers each missile there by its velocity, from the jet's 170 m/s up to 340 m/s. If a pilot doesn't fire within a second, the mod's own missile props are used as before; that didn't happen in any test.
+- **Fault 1: hits weren't counted.** In the first fight four missiles "went off 15 to 33 m from their spot". Traced: the blasts were 2 to 15 m from the spots. The check looked 27 m further along the way, although the missile had already stopped at the hull. Now `Flown::stopped` tells when it has struck something, and the hit is judged there with `shape::near`. Tests: `it_is_known_when_the_game_has_stopped_one`, `a_blast_beside_it_is_near_it`.
+- **Whose blast it is:** the game's blast of such a missile looks like that of a player's rocket. `fight::in_flight` holds the way each of them is about to fly and `fight::went_off` where one has just gone off, so that they aren't taken for the player's. Test: `a_missile_of_the_military_is_its_own_too`. A blast of the same kind set off by the test script during a fight still counted as the player's.
+- **Fault 2: some flew through.** Against Sovereign 4 of 18 went off in the air after 4.3 to 5.1 s, 154 to 496 m from where they were to go: part of the skin isn't solid to the game. An attempt to turn them towards the middle of the body didn't help. Now one that still flies 0.07 s after it got to its spot (`Flown::slipped`) has its blast set off there by the mod, and the missile itself is kept out of sight 180 m below ground until it runs out, as it can't be removed. Test: `one_that_meets_nothing_solid_goes_straight_on_and_is_known`.
+- **Smoke:** the missile's own grey trail can be seen from beside the jet but not from the street. So it gets the skydivers' smoke as well. At 0.7 of a prop missile's size that was a thick cream sausage; compared in the game at sizes 1.76, 0.7 and 0.35 (`sm8`), 0.7 gives a slim white line that stays for some seconds, which is 0.25 of a prop missile's (`SHARE`). `proj_trail_rocket` breaks up into puffs at that speed.
+- **Dashes in the smoke** (seen in the first wide takes for the video, build `697d9696387da643…`; backup of `trail.rs` and that build: `before-less-smoke\`). A trail was whole at first and broke up into dashes 34 m apart. Measured with trails of a script at 340 m/s, 25 ms a frame (`sm9` to `sm12`):
+  - Not the cause: the drawing distance (`SET_PARTICLE_FX_LOOPED_FAR_CLIP_DIST` works as called, and changes nothing here), the size, or how many frames' way the starting points cover (over four frames it got worse).
+  - The cause: the game has room for only so many of these puffs at once. One trail with 3 starting points is whole even 400 m away, the same trail with 12 is not. Five trails with 3 each broke up after about a second, and with 12 each after a quarter of that. A jet's two missiles and a helicopter's four rockets had 18 between them.
+  - First a missile got 2 starting points and a rocket 1 (`smokes_of`; build `a5b4baa9d8c6b993…`). Filmed again (`e1wide3`), a helicopter's rockets still left tan dashes. Tried by script, two rockets at a time (`r8a`): the smoke alone was whole, with the flame effect `proj_trail_missile` next to it it broke up. That effect has an emitter for smoke of its own (`proj_trail_missile_cam`, read from the effect's record in `weap_core.#pt`), which shows as the tan dashes and takes puffs from the same store.
+  - Now a rocket or missile of the mod's burns with `veh_plane_afterburner` from `veh_core`, which has no smoke. It looked too faint to be used at first, because an effect can have quantities a script sets (`GRAPHICS::SET_PARTICLE_FX_LOOPED_EVOLUTION`, `0x4F05327FC98B0C76`, `i32,u32,f32->`, read from its code at `0x03C18130`) and this one's "throttle" was at 0. At 1 and a size of 0.35 it is a white flame with a violet end, some 1.4 m long (`f2a`). Filmed with it (`r9a`): four rockets with one starting point each leave whole trails, with two each they break up. So everything has one now (`smokes_of`), 6 for a jet's two missiles and a helicopter's four rockets. With that the jets' own missiles left beads instead of a line (`g1wide1`, `g1wide3`): their smoke was the thinnest, with a size of about 0.73 close by. Filmed side by side at 340 m/s (`r10a`): 0.73 from one place is beaded, 0.73 from two is whole, 1.0 from one is whole too. So `SHARE` for them went from 0.25 to 0.5, and nothing of the military's now has smoke of a size under 1.0. Test: `a_trail_from_one_place_is_wide_enough_to_be_whole`. A burning aircraft keeps `proj_trail_missile`. Tests: `a_missiles_flame_has_no_smoke_of_its_own`, `a_fights_smoke_stays_within_what_the_game_has_puffs_for`. Backup: `before-clean-flame\` (`trail.rs`, `natives.rs` and that build).
+  - What stays: this smoke is only seen within some 450 m of the camera. Further off there is the missile's own flame and thin trail. Eight other effects were tried at 150 to 1,100 m; `proj_trail_missile` reaches further but is grey and broken up too, the others end sooner or show nothing.
+- **Checked in game:** Destroyer 10 hits of 10, Sovereign 17 of 17, Harbinger 18 of 18, all "by the military" (the helicopter's rockets included), none counted as the player's. 131 tests passed, build without warnings.
+- **Only the player starts a fight.** The user asked why the Destroyer stood still while it was filmed, and whether hits by the military make it do so. They don't: `take_help` takes health and can stagger it, but neither starts nor prolongs a fight (`engage` is only called for the player's hits and near misses). It stood because the test script had fired a rocket for the player. Checked in game with the final build, military brought in from the pause menu and nobody else shooting: in 78 s it took 10 hits (91.0% left), walked 541 m, never took up a fight, and no hit counted as the player's (`peace.py`).
+- The user saw two jets hanging still in the air: those were the test's, held between runs. A script can't delete them; they went at the next start.
+
+### Streaks in the sky: set off by damage to the player's own Baller (2026-12-30)
+
+**What is seen.** Yellow, blue and black poles, sheets and spots in the sky for one or two frames. They start 45 to 80 s
+after the first blasts and last until the game is restarted. An earlier reading of this fault as corn plants thrown upwards
+was wrong, and so were the military, the enlarged object lists, the camera, the beam rods, the solid body, the scorch marks,
+the shadows, the fire kind of blast, the blasts' height, and trees.
+
+**Method.** A bad session's 207 beam blasts were logged by a test build and replayed at the same times by a script, with
+ReaperVI not loaded, on a fresh start of the game each time (VISE 1.2.2, Vodka Continued 1.1.4, Legacy renderer). One film of
+105 s and two of 8 s per session. `streak.py` counts tall streaks only; `blob.py` counts shapes of any form (its small
+groups of hits were passing helicopters, checked by eye).
+
+| Replay without ReaperVI | Bad sessions |
+|---|---|
+| All 207 blasts | every one, also with the blasts' visuals off, 0.5 m higher, and with each launcher switch below |
+| No blasts | 0 of 2 |
+| Three shots that don't reach the car, twice each (162 blasts) | 0 of 2 |
+| One shot by the car, six times (168 blasts) | 1 of 1 |
+| The same two sets, car taken away first | 0 of 4 |
+| 168 blasts, Standout Customs and ViceGarage not loaded | 1 of 2 |
+| 168 blasts, `_SET_VEHICLE_DEFORMATION_DISABLED` / `SET_VEHICLE_CAN_BREAK` false | 1 of 1 / 1 of 1 |
+| 168 blasts, `ENTITY::SET_ENTITY_CAN_BE_DAMAGED` false on the car | **0 of 4** (car undamaged) |
+| 168 blasts, a plain Baller of the same model (`0xAC66DA55BED1EB5F`) in its place | 0 of 2 (damaged) |
+| 168 blasts, a traffic car (`0xFE29572E616C25AD`) in its place | 0 of 2 (damaged) |
+
+- **Launcher switches that made no difference** (one bad session each): `LARP_COPY_SLAB_REUSE=0`,
+  `LARP_INSTANCE_LIST_GUARD=1`, `LARP_NO_TEARING=1`, `LARP_ASYNC_COMPUTE=0`, `LARP_DIRTY_4K=0 LARP_COLD_SKIP=0` (the log
+  doesn't confirm the last two).
+- **Not live physics:** in a bad session the streaks went on with the car frozen (12 faulty shapes in 20 s, 10 before) and
+  after it had been moved 800 m away (13). So the damage sets the fault off, and it then affects other drawing too.
+- **Doesn't fit yet:** seven sessions with blasts on a 24 m strip beside the car stayed clean, although the car was wrecked
+  outright in at least five. Probably it has to be damaged without being destroyed; not tested.
+- **Not known:** which fitted part or paint of that car matters, and whether the fault is the game's or the launcher's. The
+  Native renderer wasn't tried (the user stays on Legacy).
+- **No fix is in ReaperVI yet.** Candidate: `SET_ENTITY_CAN_BE_DAMAGED` false on the player's own car while Reapers are
+  about. It changes the game for the user, who was asked and
+  said "Not right now" (2026-12-30), so it is on hold.
+
+**Put back, 17:20:** saves, `ReaperVI.ini`, Kerosene's two changed files, the built `ReaperVI.asi` (996,864 bytes, SHA-256
+`0840fea5…5734`); HDR on, renderer `normal`, no test scripts left. The test scripts stay in the scratch folder `mil\`.
+
+**Showcase video, disclaimer added (2026-12-30, 17:34):** the user liked the video and asked for a small note that it is early
+and may change. "Early version, subject to change" now stands at the bottom right of every shot and under the title on the end
+card. Rebuilt from the same clips, nothing else changed: `captures\ReaperVI-military-2026-12-30.mp4` (35.0 s, 2560x1440 at
+60 fps, 68,093,165 bytes, SHA-256 `ea67a5c8384e5d9d…`) and `-small.mp4` (1080p, 24,177,341 bytes). Both replace the earlier files.
+
+**Next:** the user plays stage 1 (the military). The car protection is on hold; laser strikes come only after stage 1.
+
+**Pushed to GitHub, 2026-12-30:** at the user's request the military support, its setup steps, the design and plan, and the README's and
+changelog's note on the streaks went to `main`. No release and no version change: `Cargo.toml` stays at 0.12.0 and the changelog says
+"Unreleased". Checked before the push: 134 tests passed, 14 ignored, 0 warnings, the setup's dry run, and no game files, private details or
+fixed paths among the changes. The setup hasn't been run from scratch with its new sound step.

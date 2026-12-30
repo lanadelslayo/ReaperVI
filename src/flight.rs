@@ -1,5 +1,5 @@
-//! How a news helicopter flies: where round a Reaper it films from, and how it gets there. Only the sums;
-//! `news.rs` has the helicopters themselves.
+//! How a helicopter flies: where round a Reaper it films from, how it gets there, and how it and a jet fall. Only
+//! the sums; `news.rs` and `military.rs` have the aircraft themselves, and `jet.rs` how a jet flies.
 //!
 //! It keeps to the side of the Reaper the player is on, drifting to and fro along an arc round it (round and
 //! round a small one), nose towards what it films, and leans the way a helicopter has to: forward into its
@@ -99,6 +99,18 @@ pub fn film_from(sub: &Subject, side: [f32; 2], nth: usize, t: f32) -> V3 {
     [sub.at[0] - round.sin() * r, sub.at[1] + round.cos() * r, z]
 }
 
+/// Where helicopter `nth` of the military attacks from, `t` s into its round, with the player on this `side`: outside
+/// of the news helicopters round a Destroyer, over them at a big one, and under the jets at both.
+pub fn attack_from(sub: &Subject, side: [f32; 2], nth: usize, t: f32) -> V3 {
+    let way = if nth % 2 == 0 { 1.0 } else { -1.0 };
+    let (r, high) = if sub.big() { (1.35, 66.0) } else { (3.25, 340.0) };
+    let r = sub.clear_m() * r + 65.0 * nth as f32;
+    // To and fro on the player's side, at some 14 m/s in the middle of it
+    let round = side[0] + way * (0.35 + 0.6 * (14.0 / (r * 0.6) * t).sin());
+    let z = sub.at[2] + high * sub.s + 5.0 * (0.13 * t + 2.0 * nth as f32).sin();
+    [sub.at[0] - round.sin() * r, sub.at[1] + round.cos() * r, z]
+}
+
 /// Where one that is to film from `to` comes from: far from the player, who shouldn't see it appear, clear of
 /// the Reapers and with none of them in its way if that can be had, and over all that stands on the way.
 pub fn come_from(to: V3, player: V3, all: &[Subject], top: &mut dyn FnMut(f32, f32) -> f32) -> V3 {
@@ -125,6 +137,13 @@ pub fn come_from(to: V3, player: V3, all: &[Subject], top: &mut dyn FnMut(f32, f
         at[2] = at[2].max(top(at[0] + (to[0] - at[0]) * k, at[1] + (to[1] - at[1]) * k) + OVER_ROOFS_M);
     }
     at
+}
+
+/// Where one that leaves flies to from `at`: far away from `from`.
+pub fn way_out(at: V3, from: V3) -> V3 {
+    let off = (at[0] - from[0]).hypot(at[1] - from[1]).max(1.0);
+    let out = [0, 1].map(|k| at[k] + (at[k] - from[k]) / off * 4000.0);
+    [out[0], out[1], at[2] + 60.0]
 }
 
 /// A helicopter in the air.
@@ -179,6 +198,10 @@ fn way_round(at: V3, to: V3, all: &[Subject]) -> V3 {
 }
 
 impl Flight {
+    pub fn lies(&self) -> Lies {
+        Lies { at: self.at, vel: self.vel, pitch: self.pitch, roll: self.roll, yaw: self.yaw }
+    }
+
     /// On its way from `at` to `to`, at speed.
     pub fn towards(at: V3, to: V3) -> Flight {
         let (x, y) = (to[0] - at[0], to[1] - at[1]);
@@ -281,46 +304,92 @@ impl Flight {
     }
 }
 
-/// One that was shot down, on its way to the ground.
-#[derive(Clone, Copy, Debug)]
-pub struct Fall {
+/// Where an aircraft is, how fast it flies, and how it lies in the air: nose up, right side down, and heading.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Lies {
     pub at: V3,
     pub vel: V3,
     pub pitch: f32,
     pub roll: f32,
     pub yaw: f32,
+}
+
+impl Lies {
+    /// Which way its right, its nose and its top point.
+    pub fn axes(&self) -> [V3; 3] {
+        let ((sp, cp), (sr, cr), (sy, cy)) = (self.pitch.sin_cos(), self.roll.sin_cos(), self.yaw.sin_cos());
+        [
+            [cy * cr - sy * sp * sr, sy * cr + cy * sp * sr, -cp * sr],
+            [-sy * cp, cy * cp, sp],
+            [cy * sr + sy * sp * cr, sy * sr - cy * sp * cr, cp * cr],
+        ]
+    }
+
+    /// Where something on it is: so far to its right, ahead and up (m).
+    pub fn spot(&self, on: V3) -> V3 {
+        let [right, nose, top] = self.axes();
+        std::array::from_fn(|k| self.at[k] + right[k] * on[0] + nose[k] * on[1] + top[k] * on[2])
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Heli,
+    Jet,
+}
+
+/// One that was shot down, on its way to the ground.
+#[derive(Clone, Copy, Debug)]
+pub struct Fall {
+    lies: Lies,
+    kind: Kind,
+    /// How fast it turns, a helicopter about its mast and a jet about its length (rad/s).
     spin: f32,
 }
 
 impl Fall {
-    pub fn from(f: &Flight, left: bool) -> Fall {
-        Fall { at: f.at, vel: f.vel, pitch: f.pitch, roll: f.roll, yaw: f.yaw, spin: if left { 0.5 } else { -0.5 } }
+    pub fn from(lies: &Lies, kind: Kind, left: bool) -> Fall {
+        Fall { lies: *lies, kind, spin: if left { 0.5 } else { -0.5 } }
+    }
+
+    pub fn lies(&self) -> Lies {
+        self.lies
     }
 
     /// Struck something at `at`: thrown back from it, and on down.
     pub fn bounce(&mut self, at: V3) {
-        self.at = at;
-        self.vel = [-0.3 * self.vel[0], -0.3 * self.vel[1], self.vel[2]];
+        let l = &mut self.lies;
+        l.at = at;
+        l.vel = [-0.3 * l.vel[0], -0.3 * l.vel[1], l.vel[2]];
     }
 
-    /// Down for `dt` s, turning faster and faster without its tail rotor.
+    /// Down for `dt` s: a helicopter turning faster and faster without its tail rotor, a jet on ahead, rolling, with
+    /// its nose dropping into the way it falls.
     pub fn step(&mut self, dt: f32) {
-        self.vel[2] = (self.vel[2] - 7.5 * dt).max(-48.0);
-        for v in &mut self.vel[..2] {
-            *v -= *v * 0.12 * dt;
+        let heli = self.kind == Kind::Heli;
+        let (pull, most, drag, spins) = if heli { (7.5, 48.0, 0.12, 4.2) } else { (G, 90.0, 0.05, 2.4) };
+        let l = &mut self.lies;
+        l.vel[2] = (l.vel[2] - pull * dt).max(-most);
+        for v in &mut l.vel[..2] {
+            *v -= *v * drag * dt;
         }
         for k in 0..3 {
-            self.at[k] += self.vel[k] * dt;
+            l.at[k] += l.vel[k] * dt;
         }
-        self.spin += self.spin.signum() * (4.2 - self.spin.abs()) * 0.5 * dt;
-        self.yaw = wrap(self.yaw + self.spin * dt);
-        self.pitch += (-0.55 - self.pitch) * 0.6 * dt;
-        self.roll += (0.35 * self.spin.signum() - self.roll) * 0.6 * dt;
+        self.spin += self.spin.signum() * (spins - self.spin.abs()) * 0.5 * dt;
+        if heli {
+            l.yaw = wrap(l.yaw + self.spin * dt);
+            l.pitch += (-0.55 - l.pitch) * 0.6 * dt;
+            l.roll += (0.35 * self.spin.signum() - l.roll) * 0.6 * dt;
+        } else {
+            l.pitch += (l.vel[2].atan2(l.vel[0].hypot(l.vel[1])) - l.pitch) * 1.5 * dt;
+            l.roll = wrap(l.roll + self.spin * dt);
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn gap(a: V3, b: V3) -> f32 {
@@ -347,11 +416,43 @@ mod tests {
         }
     }
 
-    fn flat(_: f32, _: f32) -> f32 {
+    pub fn flat(_: f32, _: f32) -> f32 {
         5.0
     }
 
     const CASES: [(f32, V3); 4] = [(6.25, [900.0, 300.0, 5.0]), (6.25, [150.0, 100.0, 5.0]), (0.5, [160.0, 40.0, 5.0]), (0.5, [5.0, 3.0, 5.0])];
+
+    #[test]
+    fn the_military_keeps_clear_of_the_news() {
+        for s in [6.25, 0.5] {
+            let sub = Subject { at: [0.0; 3], s };
+            for off in [50.0, 600.0, 3000.0] {
+                let side = [0.7, off];
+                for own in 0..3 {
+                    for i in 0..1000 {
+                        let t = i as f32 * 0.2;
+                        let at = attack_from(&sub, side, own, t);
+                        assert!(at[0].hypot(at[1]) > sub.clear_m() + 60.0, "{s} {own} {at:?}");
+                        for nth in 0..3 {
+                            for ahead in [0.0, 13.0, 47.0, 90.0] {
+                                let f = film_from(&sub, side, nth, t + ahead);
+                                let gap = (0..3).map(|k| (at[k] - f[k]).powi(2)).sum::<f32>().sqrt();
+                                assert!(gap > 60.0, "{s} {off} {own} {nth} {t}: {gap:.0} m");
+                            }
+                        }
+                        // And of each other
+                        for o in 0..own {
+                            let p = attack_from(&sub, side, o, t);
+                            assert!((0..3).map(|k| (at[k] - p[k]).powi(2)).sum::<f32>().sqrt() > 50.0);
+                        }
+                        // It doesn't have to hurry
+                        let on = attack_from(&sub, side, own, t + 0.2);
+                        assert!((on[0] - at[0]).hypot(on[1] - at[1]) < 0.2 * 30.0);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn it_gets_there_and_stays_clear() {
@@ -385,7 +486,7 @@ mod tests {
     }
 
     /// Blocks of 40 m, 96 m apart, one in three a tower.
-    fn town(x: f32, y: f32) -> f32 {
+    pub fn town(x: f32, y: f32) -> f32 {
         let (i, j) = ((x / 96.0).floor() as i32, (y / 96.0).floor() as i32);
         let built = x.rem_euclid(96.0) < 40.0 && y.rem_euclid(96.0) < 40.0;
         if !built { 5.0 } else if (i * 7 + j * 5).rem_euclid(3) == 0 { 190.0 } else { 40.0 }
@@ -426,12 +527,27 @@ mod tests {
 
     #[test]
     fn one_shot_down_comes_down_spinning() {
-        let mut f = Fall::from(&Flight::towards([0.0, 0.0, 250.0], [0.0, 900.0, 250.0]), true);
+        let mut f = Fall::from(&Flight::towards([0.0, 0.0, 250.0], [0.0, 900.0, 250.0]).lies(), Kind::Heli, true);
         let mut t = 0.0;
-        while f.at[2] > 5.0 && t < 30.0 {
+        while f.lies().at[2] > 5.0 && t < 30.0 {
             f.step(1.0 / 30.0);
             t += 1.0 / 30.0;
         }
-        assert!((6.0..12.0).contains(&t) && f.at[1] > 100.0 && f.spin > 3.0, "{t} {f:?}");
+        assert!((6.0..12.0).contains(&t) && f.lies().at[1] > 100.0 && f.spin > 3.0, "{t} {f:?}");
+    }
+
+    #[test]
+    fn a_jet_falls_on_ahead() {
+        let mut f = Fall::from(&Lies { at: [0.0, 0.0, 400.0], vel: [0.0, 170.0, 0.0], ..Default::default() }, Kind::Jet, true);
+        let mut t = 0.0;
+        while f.lies().at[2] > 5.0 && t < 30.0 {
+            let was = f.lies().at;
+            f.step(1.0 / 30.0);
+            t += 1.0 / 30.0;
+            let now = f.lies().at;
+            assert!(gap(was, now).hypot(now[2] - was[2]) < 8.0);
+        }
+        let l = f.lies();
+        assert!((6.0..14.0).contains(&t) && l.at[1] > 500.0 && l.pitch < -0.4, "{t} {l:?}");
     }
 }

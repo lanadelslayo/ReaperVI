@@ -59,6 +59,11 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - A bar in the banner shows what is left of it.
   - `reaper_toughness` sets how much they can take, and `fight` turns it off.
 - **News helicopters** (`src/news.rs`). Half a minute after a Reaper has landed one comes to film it, and a second a little later. They circle on your side of it, nose towards it, keep clear of every Reaper and fly over towers in their way. They can be shot down; then another comes after a minute and a half. They leave when the Reapers do. `news_helicopters` sets how many there may be, 0 for none.
+- **The military joins in** (`src/military.rs`). About 20 seconds after a fight or an invasion has begun, fighter jets and an armed helicopter come by themselves and attack.
+  - They go for the hull and legs, never for the weak points, and wear a Reaper down to a third of its health at the most. The rest is up to you. The health bar has a mark there while they are about.
+  - The Reapers fire at them: about one shot in three goes to an aircraft, and about half of those bring it down. The port is open meanwhile, which is your chance. Another aircraft comes a minute later.
+  - No missile is aimed at anything within 60 m of you, and they never give you a wanted level.
+  - The pause menu sends them away and brings them in, also against a Reaper nobody has fired at. `military_aircraft` sets how many there may be at once; for a Destroyer on its own half as many come.
 - **Taking off.**
   - Sovereign and Harbinger leave as Sovereign does in ME3's invasion of Earth (`SOV_TakeOff`): it crouches, springs off its feet, folds its legs behind it and climbs away.
   - What goes with it is from Sovereign leaving Eden Prime in Mass Effect 1 (`src/takeoff.rs`): dust boiling up round its feet, lightning striking its hull, vapour from its flanks, and that scene's roar if Mass Effect 1 Legendary Edition is installed beside ME3.
@@ -107,13 +112,13 @@ It does the whole job, start to finish:
 
 1. Picks up UE Viewer (`umodel`), which you download yourself from [its author's page](https://www.gildor.org/en/projects/umodel): the setup opens the page if it can't find `umodel_win32.zip` in your Downloads folder or beside the script. Installs Pillow. Downloads the other open-source tools: VISE, OpenRAGE and `vgmstream-cli`.
 2. Extracts Sovereign's mesh, animations and 4K textures from ME3 LE (`BioD_Cat002_080Reapers.pcc`), Harbinger's mesh (`BioD_End001_900Facility.pcc`), and the Destroyer's meshes and textures (`BioD_Gth002_999Reaper.pcc`) and animations (`BioD_Kro002_875Reaper.pcc`). The take-off animation comes from `BioD_ProEar_140Invasion.pcc`.
-3. Extracts and decodes the Reaper audio from ME3 LE: the landing horn, 7 hunting horns, beam charge, Harbinger's laser and growls, the Destroyer's own set (24 clips from Rannoch and Tuchanka), and the capital ships' set (46 clips from the Earth prologue, Thessia and London). If Mass Effect 1 LE is installed beside ME3, Sovereign's take-off from Eden Prime comes from there (`snd_PRO_AL.isb`).
-4. Extracts 3 stock GTA VI files with OpenRAGE:
+3. Extracts and decodes the Reaper audio from ME3 LE: the landing horn, 7 hunting horns, beam charge, Harbinger's laser and growls, the Destroyer's own set (24 clips from Rannoch and Tuchanka), and the capital ships' set (46 clips from the Earth prologue, Thessia and London). If Mass Effect 1 LE is installed beside ME3, Sovereign's take-off from Eden Prime comes from there (`snd_PRO_AL.isb`). The sound of a missile being launched is worked out by the setup itself.
+4. Extracts the game's own recordings of its fighter jet and its military helicopter with OpenRAGE, for the aircraft that join in (if they can't be read, the setup makes up sounds instead), and 3 stock GTA VI files:
    - `Prop_Am_Camera_Action_01a.#dr` and `am_electronics.#typ`, the model and archetype templates for the body parts.
    - `le_led_diode_02_red.#dr`, the self-lit shader for the beams and projector cores.
 5. Converts everything:
-   - 300 `.zdr` + 300 `.ztyp` props (Sovereign 85, Harbinger 92, Destroyer 123)
-   - 16 `.dgtex` textures
+   - 303 `.zdr` + 303 `.ztyp` props (Sovereign 85, Harbinger 92, Destroyer 123, and the military's missile, rocket pods and rockets)
+   - 20 `.dgtex` textures
    - `src/reaper_anims.bin`, `src/reaper_des_anims.bin`, `src/reaper_sov_shape.bin`, `src/reaper_har_shape.bin`, `src/reaper_des_shape.bin`, `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs`
 6. Compiles `ReaperVI.asi`. If a prebuilt `ReaperVI.asi` sits beside the script (a release) and the sizes are the defaults, it uses that instead and needs no Rust.
 7. Installs into the folder of your launcher that has VISE in it (`vise_core.dll`), whichever launcher that is, including the animation banks and shape files in `plugins/ReaperVI_assets/`. If `vise-textures` couldn't find the game's textures from there, it links `game\data` beside that folder to the game's own `data` (without it the Reapers are black). Then it checks the result.
@@ -163,7 +168,7 @@ Other flags:
      --donor-dr <...> --donor-typ <...> --emissive-donor <...> --stock-pool <GTA VI>\data\ttdb\props\ttdb_props_1_3.ttpf `
      --height 2000 --out <dir> --dgtex-out <dir>
    ```
-   Run it again with `--class harbinger --psk <HarbingerA_MDL.psk> --height 2000` and the same output folders, then with `--class destroyer --height 160 --destroyer-dir <umodel output folder>` (it reads `BioD_Gth002_999Reaper\SkeletalMesh3\RPR_BOS_*_NKDa_MDL.psk`, `...\Texture2D\RPR_BOS_*` and `BioD_Kro002_875Reaper\AnimSet\BioAnimSetData_5.psa` there).
+   Run it again with `--class harbinger --psk <HarbingerA_MDL.psk> --height 2000` and the same output folders, then with `--class destroyer --height 160 --destroyer-dir <umodel output folder>` (it reads `BioD_Gth002_999Reaper\SkeletalMesh3\RPR_BOS_*_NKDa_MDL.psk`, `...\Texture2D\RPR_BOS_*` and `BioD_Kro002_875Reaper\AnimSet\BioAnimSetData_5.psa` there). Then once more with `--class military`, which needs nothing from Mass Effect, for the military's missile and smoke. Their sounds come from `python tools/build_military.py --sounds <folder>`.
 
    This step also writes `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs`, which the plugin compiles against (rebuild the plugin after it). It also writes `src/reaper_anims.bin` and `src/reaper_des_anims.bin`, the animation banks the plugin reads at load time, and `src/reaper_sov_shape.bin`, `src/reaper_har_shape.bin` and `src/reaper_des_shape.bin`, the shapes it uses to tell when a leg hides a beam's glow.
 5. **Build `ReaperVI.asi`** (use a Visual Studio x64 Developer Prompt if linking fails):
@@ -174,7 +179,7 @@ Other flags:
    - `target/release/reaper_vi.dll` goes to `plugins/ReaperVI.asi`.
    - The `.zdr`/`.ztyp` files go to `plugins/ReaperVI_assets/`, and so do `src/reaper_anims.bin`, `src/reaper_des_anims.bin` and the three `src/reaper_*_shape.bin` files (without those, beam glows near a leg can start late).
    - The `.dgtex` files go to `mods/textures/reaper_vi/`.
-   - `scripts/reaper_vi_audio.luau` goes to `scripts/`, and the 99 `.wav` clips (100 with Mass Effect 1's) to `scripts/reaper_vi_audio/`.
+   - `scripts/reaper_vi_audio.luau` goes to `scripts/`, and the 101 `.wav` clips (102 with Mass Effect 1's) to `scripts/reaper_vi_audio/`.
 
 ## Controls and configuration
 - **`F8`** calls Sovereign, **`F3`** Harbinger and **`F1`** the Destroyer. Press it again and it takes off; once more, and it is gone at once. (One that hasn't landed yet goes at once.) During an invasion each key sends away every Reaper of its class. In LarpMoreBetter `F3` also opens the achievements window. To keep them apart, change Harbinger's key, or the list key in that window's own settings.
@@ -225,6 +230,7 @@ Other flags:
 | `fight` | They can be hurt: a Destroyer destroyed, the other two driven off (on) |
 | `reaper_toughness` | How much they can take (1; 0.5 is half as much, 2 twice). Counts from the next one that comes |
 | `news_helicopters` | How many news helicopters come to film them (2; 0 for none, 3 at most) |
+| `military_aircraft` | How many military aircraft attack them at once in fights and invasions (4; 0 for none, 6 at most) |
 | `storm_weather` | Storm and lightning as it arrives |
 | `storm_rain_fog_keep`, `storm_aerosol_max`, `storm_fog_density` | How much rain fog is kept (0.15), the most far haze (1.0) and the most fog (0.0006) while the storm is in |
 | `storm_clear_s` | How long the storm takes to clear once they have landed (120 s; 0 for at once) |
@@ -237,6 +243,10 @@ Other flags:
 | `perf_log` | Logs where the plugin's time goes every 10 s, and checks each Reaper's parts once, for testing (off; read at start-up) |
 
 Logs go to `plugins/ReaperVI.log` and `vise.log`. What changed in each version is in [`CHANGELOG.md`](CHANGELOG.md). The full development history, with offsets, hashes and fixes, is in [`MODLOG.md`](MODLOG.md).
+
+## Known issue
+
+**Coloured streaks in the sky.** On the author's PC, damage to one particular customised car set off a drawing fault: tall yellow, blue or black shapes that flash up for a frame or two until the game is restarted. It happens without ReaperVI as well, but a beam can do the damage. An uncustomised car of the same model didn't cause it. If you see it, restart the game and keep that car away from the Reapers. The tests are in [`MODLOG.md`](MODLOG.md).
 
 ## Uninstall
 ```powershell

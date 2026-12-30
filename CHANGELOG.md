@@ -2,6 +2,22 @@
 
 Every version of ReaperVI, newest first. v0.8.0, v0.9.0, v0.9.1, v0.10.0, v0.11.0, v0.11.1, v0.11.2 and v0.12.0 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
 
+## Unreleased
+
+Run the setup again for this one: there are new models, textures and sounds as well as `ReaperVI.asi`.
+
+### Added
+- **The military joins in** (`src/military.rs`). About 20 seconds after a fight or an invasion has begun, fighter jets and an armed helicopter come and fire missiles at the Reapers' hull and legs. The jets roll over, dive at a Reaper, fire the missiles under their wings and pull up; the helicopter carries rocket pods. The jets' missiles are the game's own: the pilot fires them, and the mod steers them to their spot. The helicopter's rockets are the mod's, with the game's flame and smoke. The sounds of the jet and the helicopter are the game's too; the setup takes them from your copy of the game. They wear one down to a third of its health at the most; finishing it is up to you. The health bar has a mark there while they are about.
+- **Reapers fire at those aircraft**, about one shot in three, and about half of those bring one down. Its port is open while it does.
+- **Pause menu:** MILITARY, with "Military support" (send them away, bring them in) and "Aircraft" (none to 6). Also `military_aircraft` in the ini.
+
+### Changed
+- A beam at something in the air goes on into the sky or down to the ground. It used to stop in mid-air with a blast.
+- An aircraft that is shot down falls burning, with black smoke, and burns on the ground for a while. That goes for the news helicopters too.
+
+### Known issue
+- Damage to a customised car can set off coloured streaks in the sky, with or without ReaperVI. Restarting the game clears them. See the README.
+
 ## v0.12.0 (2026-12-27)
 
 Run the setup again for this one: the beams' models and their texture are new as well as `ReaperVI.asi`.

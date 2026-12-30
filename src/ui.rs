@@ -154,6 +154,10 @@ pub unsafe extern "C" fn on_ui(_user: *mut c_void) {
             cfg.news_helicopters = cfg.news_helicopters.round();
             changed = true;
         }
+        if unsafe { sf(ctx, cstr("Military Aircraft").as_ptr(), &mut cfg.military_aircraft, 0.0, 6.0) } != 0 {
+            cfg.military_aircraft = cfg.military_aircraft.round();
+            changed = true;
+        }
         if unsafe { sf(ctx, cstr("Audio Volume").as_ptr(), &mut cfg.audio_volume, 0.0, 2.0) } != 0 {
             changed = true;
         }
@@ -668,8 +672,10 @@ pub unsafe extern "C" fn on_hud(_user: *mut c_void, draw: *const ViseDrawApiV1) 
         snaps.sort_by(|a, b| a.dist_m.total_cmp(&b.dist_m));
         snaps.truncate(MOST_BANNERS);
     }
+    // How far down the military can bring them
+    let helped = matches!(shown.support, crate::military::Support::Coming | crate::military::Support::Here);
     for snap in &snaps {
-        y += unsafe { draw_banner(d, snap, y) } + 6.0;
+        y += unsafe { draw_banner(d, snap, helped, y) } + 6.0;
     }
 }
 
@@ -689,8 +695,9 @@ unsafe fn draw_heading(d: &ViseDrawApiV1, label: &str, y: f32) -> f32 {
     h
 }
 
-/// One Reaper's threat banner at height `y`; returns its height.
-unsafe fn draw_banner(d: &ViseDrawApiV1, snap: &HudSnapshot, y: f32) -> f32 {
+/// One Reaper's threat banner at height `y`; returns its height. `helped`: the military is at it, so its health has a
+/// mark where they can do no more.
+unsafe fn draw_banner(d: &ViseDrawApiV1, snap: &HudSnapshot, helped: bool, y: f32) -> f32 {
     let w = 380.0f32;
     let beam_busy = !snap.beam_label.is_empty();
     // In a fight, and once it has been hurt: what is left of it
@@ -732,6 +739,10 @@ unsafe fn draw_banner(d: &ViseDrawApiV1, snap: &HudSnapshot, y: f32) -> f32 {
         let bw = (w - 24.0) * snap.health.clamp(0.0, 1.0);
         unsafe { rect(d.ctx, x + 12.0, y + row - 6.0, w - 24.0, 6.0, 0.16, 0.15, 0.15, 0.9, 2.0) };
         unsafe { rect(d.ctx, x + 12.0, y + row - 6.0, bw, 6.0, 0.93, 0.72, 0.30, 0.95, 2.0) };
+        if helped {
+            let at = x + 12.0 + (w - 24.0) * crate::fight::DOWN_AT;
+            unsafe { rect(d.ctx, at - 1.0, y + row - 8.0, 2.0, 10.0, 0.95, 0.95, 0.98, 0.95, 0.0) };
+        }
     }
     h
 }

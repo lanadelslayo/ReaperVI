@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use crate::config::{self, Config};
 use crate::invasion::Stage;
 use crate::log;
+use crate::military::{self, Support};
 use crate::model::{CLASS_COUNT, CLASSES};
 use crate::pads;
 use crate::reaper::{self, Command, Shown};
@@ -22,6 +23,8 @@ use crate::vise_abi::{
 
 enum Row {
     Invasion,
+    /// Sends the military away, or brings it in.
+    Military,
     /// One of `CLASSES`.
     Reaper(usize),
     Switch { key: &'static str, of: fn(&mut Config) -> &mut bool },
@@ -44,7 +47,7 @@ fn minutes(v: f32) -> String {
     format!("{v:.0} min")
 }
 
-const LINES: [Line; 20] = [
+const LINES: [Line; 22] = [
     Line { head: "REAPERS", label: "Sovereign", about: "", row: Row::Reaper(0) },
     Line { head: "", label: "Harbinger", about: "", row: Row::Reaper(1) },
     Line { head: "", label: "Destroyer", about: "", row: Row::Reaper(2) },
@@ -73,6 +76,18 @@ const LINES: [Line; 20] = [
         label: "Most Reapers at once",
         about: "Fewer come if the frame rate is low or the game has no room for more.",
         row: Row::Slider { key: "invasion_most", of: |c| &mut c.invasion_most, range: [1.0, 8.0], step: 1.0, say: |v| format!("{v:.0}") },
+    },
+    Line {
+        head: "MILITARY",
+        label: "Military support",
+        about: "Aircraft attack the Reapers' armour. They come by themselves in a fight or an invasion.",
+        row: Row::Military,
+    },
+    Line {
+        head: "",
+        label: "Aircraft",
+        about: "The most there are at once. With a Destroyer alone it is half of that. They can be shot down.",
+        row: Row::Slider { key: "military_aircraft", of: |c| &mut c.military_aircraft, range: [0.0, 6.0], step: 1.0, say: |v| if v < 0.5 { "None".into() } else { format!("{v:.0}") } },
     },
     switch("SETTINGS", "Reapers fire", "beam_enabled", |c| &mut c.beam_enabled, "They fire by themselves as they hunt."),
     Line {
@@ -124,6 +139,7 @@ fn deeds(class: usize, out: bool) -> &'static [(&'static str, Command)] {
 enum Ask {
     Command(usize, Command),
     Invasion(bool),
+    Military(bool),
 }
 
 /// The page while it is up.
@@ -180,6 +196,11 @@ impl Page {
                 return Some(Ask::Invasion(start));
             }
             Row::Invasion => {}
+            Row::Military => {
+                let bring = military(cfg, shown).ok().filter(|_| by == 0)?;
+                self.asked = Some((self.at, if bring { "They set off when you close the menu." } else { "They leave when you close the menu." }));
+                return Some(Ask::Military(bring));
+            }
             Row::Reaper(class) => {
                 let out = is_out(shown, class);
                 if self.waits[class] == Some(out) {
@@ -234,7 +255,7 @@ impl Page {
     }
 
     /// The text at the foot of the page.
-    fn about(&self, shown: &Shown) -> String {
+    fn about(&self, cfg: &Config, shown: &Shown) -> String {
         if let Some((_, text)) = self.asked.filter(|(at, _)| *at == self.at) {
             return text.into();
         }
@@ -255,8 +276,20 @@ impl Page {
                     None => format!("{tall:.0} m tall. Not here."),
                 }
             }
+            Row::Military => military(cfg, shown).err().unwrap_or(line.about).into(),
             _ => line.about.into(),
         }
+    }
+}
+
+/// Whether Accept would bring the military in (`true`) or send it away, or why it does nothing.
+fn military(cfg: &Config, shown: &Shown) -> Result<bool, &'static str> {
+    match shown.support {
+        Support::Coming | Support::Here => Ok(false),
+        _ if shown.reapers.is_empty() => Err("There is no Reaper for them to attack."),
+        _ if !cfg.fight => Err("They only come while \"They can be hurt\" is on."),
+        _ if cfg.military_aircraft < 0.5 => Err("None are allowed: see \"Aircraft\" below."),
+        Support::Nobody | Support::SentAway => Ok(true),
     }
 }
 
@@ -273,8 +306,8 @@ fn invaded(shown: &Shown) -> bool {
 const W: f32 = 516.0;
 const LEFT: f32 = 31.0;
 const TOP: f32 = 112.0;
-const ROW_H: f32 = 33.0;
-const HEAD_H: f32 = 32.0;
+const ROW_H: f32 = 30.0;
+const HEAD_H: f32 = 28.0;
 const ABOUT_Y: f32 = 886.0;
 const FOOT_Y: f32 = 958.0;
 /// The right part of a line, where its value is.
@@ -355,7 +388,7 @@ fn paint(d: &ViseDrawApiV1, page: &Page, cfg: &mut Config, shown: &Shown) {
     b.fade(LEFT, 103.0, right - LEFT, 1.5, ([1.0; 3], 0.28), ([1.0; 3], 0.08));
     for (i, (line, y)) in LINES.iter().zip(tops()).enumerate() {
         if !line.head.is_empty() {
-            b.text(LEFT + 10.0, y - 25.0, line.head, 15.0, BOLD, [0.93, 0.36, 0.38], VISE_TEXT_ALIGN_LEFT);
+            b.text(LEFT + 10.0, y - 21.0, line.head, 14.0, BOLD, [0.93, 0.36, 0.38], VISE_TEXT_ALIGN_LEFT);
         }
         let on = i == page.at;
         if on {
@@ -365,13 +398,13 @@ fn paint(d: &ViseDrawApiV1, page: &Page, cfg: &mut Config, shown: &Shown) {
             b.fade(LEFT + split, y, right - LEFT - split, ROW_H - 1.0, ([hi; 3], 1.0), ([0.62, 0.62, 0.66], 1.0));
         }
         let (ink, value_ink) = if on { (dark, dark) } else { (white, grey) };
-        b.text(LEFT + 10.0, y + 7.0, line.label, 21.0, SEMIBOLD, ink, VISE_TEXT_ALIGN_LEFT);
+        b.text(LEFT + 10.0, y + 5.0, line.label, 20.0, SEMIBOLD, ink, VISE_TEXT_ALIGN_LEFT);
         // What can be stepped through shows it on the line you are at
         let steps = |text: String| if on { format!("<  {text}  >") } else { text };
         let value = match line.row {
             Row::Switch { of, .. } => {
                 let v = *of(cfg);
-                let (w, h, x) = (44.0, 22.0, right - 54.0);
+                let (w, h, x) = (42.0, 20.0, right - 52.0);
                 let y = y + (ROW_H - 1.0 - h) * 0.5;
                 b.rect(x, y, w, h, if v { RED } else if on { [0.45, 0.45, 0.50] } else { [0.30, 0.30, 0.36] }, 1.0, h * 0.5);
                 let knob = h - 6.0;
@@ -380,6 +413,11 @@ fn paint(d: &ViseDrawApiV1, page: &Page, cfg: &mut Config, shown: &Shown) {
             }
             Row::Slider { of, say, .. } => steps(say(*of(cfg))),
             Row::Invasion => if invaded(shown) { "End".into() } else { "Start".into() },
+            Row::Military => match military(cfg, shown) {
+                Ok(true) => "Bring in".into(),
+                Ok(false) => "Send away".into(),
+                Err(_) => "-".into(),
+            },
             Row::Reaper(class) => {
                 let out = is_out(shown, class);
                 let all = deeds(class, out);
@@ -390,9 +428,9 @@ fn paint(d: &ViseDrawApiV1, page: &Page, cfg: &mut Config, shown: &Shown) {
                 }
             }
         };
-        b.text(right - 10.0, y + 8.0, &value, 19.0, SEMIBOLD, value_ink, VISE_TEXT_ALIGN_RIGHT);
+        b.text(right - 10.0, y + 6.0, &value, 18.0, SEMIBOLD, value_ink, VISE_TEXT_ALIGN_RIGHT);
     }
-    for (i, text) in wrap(&page.about(shown), right - LEFT - 12.0, |t| b.width(t, 17.0)).iter().take(2).enumerate() {
+    for (i, text) in wrap(&page.about(cfg, shown), right - LEFT - 12.0, |t| b.width(t, 17.0)).iter().take(2).enumerate() {
         b.text(LEFT + 6.0, ABOUT_Y + 23.0 * i as f32, text, 17.0, REGULAR, [0.84, 0.84, 0.89], VISE_TEXT_ALIGN_LEFT);
     }
     b.fade(LEFT, 941.0, right - LEFT, 1.5, ([1.0; 3], 0.28), ([1.0; 3], 0.08));
@@ -548,7 +586,7 @@ pub fn frame(d: &ViseDrawApiV1) {
             back = true;
         } else if let (true, Some((_, side))) = (click, spot) {
             // A click on a value steps it, anywhere else on the line is Accept. A switch has only that
-            let by = if matches!(LINES[page.at].row, Row::Switch { .. } | Row::Invasion) { 0 } else { side };
+            let by = if matches!(LINES[page.at].row, Row::Switch { .. } | Row::Invasion | Row::Military) { 0 } else { side };
             asks.extend(page.press(by, &mut cfg, &shown));
         } else if pressed & pads::ACCEPT != 0 {
             asks.extend(page.press(0, &mut cfg, &shown));
@@ -586,6 +624,7 @@ pub fn frame(d: &ViseDrawApiV1) {
             Ask::Invasion(start) => {
                 std::thread::spawn(move || reaper::ask_invasion(start));
             }
+            Ask::Military(bring) => military::ask(bring),
         }
     }
     if back {
@@ -696,11 +735,31 @@ mod tests {
         assert_eq!(p.press(0, &mut cfg, &out(&[0])), Some(Ask::Command(0, Command::PlayHorn)));
         let mut p = at("Invasion");
         assert_eq!(p.press(0, &mut cfg, &out(&[])), Some(Ask::Invasion(true)));
-        assert!(p.about(&out(&[])).contains("close the menu"));
+        assert!(p.about(&cfg, &out(&[])).contains("close the menu"));
         p.step(-1);
-        assert!(p.about(&out(&[2])).starts_with("160 m tall. "), "{}", p.about(&out(&[2])));
+        assert!(p.about(&cfg, &out(&[2])).starts_with("160 m tall. "), "{}", p.about(&cfg, &out(&[2])));
         p.step(1);
-        assert!(p.about(&out(&[])).starts_with("Waiting for the game"));
+        assert!(p.about(&cfg, &out(&[])).starts_with("Waiting for the game"));
+    }
+
+    #[test]
+    fn the_military_is_sent_away_and_brought_in() {
+        let mut cfg = Config { military_aircraft: 4.0, fight: true, ..Default::default() };
+        let with = |s: Support, classes: &[usize]| Shown { support: s, ..out(classes) };
+        let mut p = at("Military support");
+        assert_eq!(p.press(0, &mut cfg, &with(Support::Nobody, &[])), None);
+        assert_eq!(p.about(&cfg, &with(Support::Nobody, &[])), "There is no Reaper for them to attack.");
+        assert_eq!(p.press(0, &mut cfg, &with(Support::Here, &[0])), Some(Ask::Military(false)));
+        assert!(p.about(&cfg, &with(Support::Here, &[0])).contains("close the menu"));
+        assert_eq!(p.press(0, &mut cfg, &with(Support::Coming, &[0])), Some(Ask::Military(false)));
+        assert_eq!(p.press(0, &mut cfg, &with(Support::SentAway, &[0])), Some(Ask::Military(true)));
+        assert_eq!(p.press(0, &mut cfg, &with(Support::Nobody, &[2])), Some(Ask::Military(true)));
+        // Left and right do nothing, and neither does it with none of them allowed or Reapers that can't be hurt
+        assert_eq!(p.press(1, &mut cfg, &with(Support::Here, &[0])), None);
+        cfg.military_aircraft = 0.0;
+        assert_eq!(p.press(0, &mut cfg, &with(Support::Nobody, &[0])), None);
+        (cfg.military_aircraft, cfg.fight) = (4.0, false);
+        assert_eq!(p.press(0, &mut cfg, &with(Support::Nobody, &[0])), None);
     }
 
     #[test]

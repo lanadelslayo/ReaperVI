@@ -72,6 +72,11 @@ pub fn blasts_ready(host: HostPtr) {
     natives::request_ptfx(host, joaat(BLASTS));
 }
 
+/// The sight of an aircraft that blows up, `size` times as big as the game has it.
+pub fn fireball(host: HostPtr, at: V3, size: f32) {
+    blast(host, 0, at, size);
+}
+
 /// The sight of an explosion `size` times as big as the game has it; the `i`th of a row.
 pub fn blast(host: HostPtr, i: usize, at: V3, size: f32) {
     if natives::ptfx_loaded(host, joaat(BLASTS)) {

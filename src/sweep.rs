@@ -64,6 +64,35 @@ impl Pace {
     }
 }
 
+/// A shot at an aircraft: the beam comes in from well off it, and then meets it or passes beside it.
+#[derive(Clone, Copy, Debug)]
+pub struct AirShot {
+    hits: bool,
+    /// The side it comes from (rad, round the aircraft).
+    turn: f32,
+}
+
+impl AirShot {
+    /// How far off it starts (m), how long it takes to come in (s), and how far off a miss stays, less and more (m).
+    const FROM_M: f32 = 38.0;
+    const COMES_S: f32 = 0.9;
+    const MISS_M: [f32; 2] = [23.0, 4.0];
+
+    pub fn new(hits: bool, turn: f32) -> AirShot {
+        AirShot { hits, turn }
+    }
+
+    /// How far across and how far over the aircraft it is aimed, `t` s after it was fired (m).
+    pub fn off(&self, t: f32) -> [f32; 2] {
+        let k = (t / Self::COMES_S).clamp(0.0, 1.0);
+        let k = k * k * (3.0 - 2.0 * k);
+        let to = if self.hits { 0.0 } else { Self::MISS_M[0] + Self::MISS_M[1] * (1.7 * t + self.turn).sin() };
+        let r = Self::FROM_M + (to - Self::FROM_M) * k;
+        let (sin, cos) = (self.turn + if self.hits { 0.0 } else { 0.25 * t }).sin_cos();
+        [r * cos, r * sin]
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Sweep {
     /// Where it takes its target to be, and how fast it takes that to move.
@@ -219,6 +248,32 @@ mod tests {
             }
         }
         n
+    }
+
+    #[test]
+    fn a_shot_that_hits_gets_there() {
+        for k in 0..40 {
+            let shot = AirShot::new(true, k as f32 * 0.17);
+            let off = |t: f32| shot.off(t)[0].hypot(shot.off(t)[1]);
+            // It can be seen coming
+            assert!((30.0..=45.0).contains(&off(0.0)), "{}", off(0.0));
+            assert!(off(0.5) > 2.0, "{}", off(0.5));
+            assert!((120..500).all(|i| off(i as f32 / 100.0) < 2.0));
+        }
+    }
+
+    #[test]
+    fn a_shot_that_misses_stays_off() {
+        for k in 0..40 {
+            let shot = AirShot::new(false, k as f32 * 0.17);
+            let off = |t: f32| shot.off(t)[0].hypot(shot.off(t)[1]);
+            assert!((30.0..=45.0).contains(&off(0.0)), "{}", off(0.0));
+            assert!((0..500).all(|i| off(i as f32 / 100.0) > 15.0));
+            // But near enough to look meant for it
+            assert!((150..500).all(|i| off(i as f32 / 100.0) < 30.0));
+            // And it moves on smoothly
+            assert!((0..500).all(|i| (off(i as f32 / 100.0) - off(i as f32 / 100.0 + 0.01)).abs() < 1.0));
+        }
     }
 
     #[test]

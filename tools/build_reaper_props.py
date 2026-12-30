@@ -509,11 +509,7 @@ def generate_beam_me3_png(size: int, out_png: pathlib.Path) -> pathlib.Path:
 
 
 def build_dgtex_suite(out_dgtex_dir: pathlib.Path, work_png_dir: pathlib.Path, destroyer_tex: str | None = None) -> dict:
-    """Encode the 7 custom textures into VISE 0.9.0 DGTX v2 (.dgtex) files for ttdb_props_1_3.ttpf.
-    Returns dict mapping logical slot name -> (final_tex_name, key64, name_hash32).
-    """
-    pool = ttpf.read_pool_directory(pathlib.Path(STOCK_POOL_1_3))
-    out_dgtex_dir.mkdir(parents=True, exist_ok=True)
+    """Prepares the Reapers' pictures and encodes them (`encode_dgtex`)."""
     work_png_dir.mkdir(parents=True, exist_ok=True)
 
     print("\nPreparing & encoding genuine Mass Effect 3 + Molten Beam .dgtex textures:")
@@ -548,7 +544,16 @@ def build_dgtex_suite(out_dgtex_dir: pathlib.Path, work_png_dir: pathlib.Path, d
                                        tex_dir=destroyer_tex)
             specs.append((f"des_{g}_diff", f"reaper_des_{g}_diff", d, TPL_DIFF_2K, False))
             specs.append((f"des_{g}_norm", f"reaper_des_{g}_norm", n, TPL_NORM_1K, True))
+    return encode_dgtex(specs, out_dgtex_dir)
 
+
+def encode_dgtex(specs, out_dgtex_dir: pathlib.Path) -> dict:
+    """Encodes pictures into VISE 0.9.0 DGTX v2 (.dgtex) files for ttdb_props_1_3.ttpf. Each of `specs`: what it is
+    called here, its texture's name, the picture, the stock texture it takes after, and whether it is a normal map.
+    Returns dict mapping logical slot name -> (final_tex_name, key64, name_hash32).
+    """
+    pool = ttpf.read_pool_directory(pathlib.Path(STOCK_POOL_1_3))
+    out_dgtex_dir.mkdir(parents=True, exist_ok=True)
     result = {}
     used_keys = set()
     for logical, base_name, png_path, tpl_key, is_norm, *size_word in specs:
@@ -1363,7 +1368,8 @@ def main():
 
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ap = argparse.ArgumentParser(description="Build one Reaper class's RAGE9 props, the .dgtex textures, and its Rust part table (Sovereign also writes the shared animations)")
-    ap.add_argument("--class", dest="cls", choices=sorted(CLASS_PROFILES), default="sovereign")
+    ap.add_argument("--class", dest="cls", choices=sorted([*CLASS_PROFILES, "military"]), default="sovereign",
+                    help="\"military\" builds the missile and the rocket pods (tools/build_military.py), which need nothing from ME3")
     ap.add_argument("--vise-dir", default=DEFAULT_VISE_DIR, help="Path to local VISE repo clone")
     ap.add_argument("--psk", default=None, help="Path to extracted SovereignA_MDL.psk or HarbingerA_MDL.psk")
     ap.add_argument("--psa", default=PSA_PATH, help="Path to extracted BioAnimSetData_0.psa")
@@ -1383,6 +1389,13 @@ def main():
                     help="Destroyer only: umodel output folder holding BioD_Gth002_999Reaper and BioD_Kro002_875Reaper")
     args = ap.parse_args()
 
+    if args.cls == "military":
+        import build_military
+        LOD_DIST_M, HD_TEX_DIST_M = 8000.0, 4500.0
+        STOCK_POOL_1_3 = args.stock_pool
+        load_vise_modules(args.vise_dir)
+        build_military.build(args, sys.modules[__name__])
+        return
     profile = CLASS_PROFILES[args.cls]
     harbinger = args.cls == "harbinger"
     args.height = args.height or profile["height"]

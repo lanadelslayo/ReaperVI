@@ -168,7 +168,64 @@ pub fn touches(id: usize, lines: &[[V3; 2]]) -> bool {
     PLACED.lock().is_ok_and(|all| all.iter().find(|p| p.id == id).is_some_and(|p| lines.iter().any(|[a, b]| p.blocks(*a, *b, 0.0))))
 }
 
+/// The skin of Reaper `id`, as last placed, comes this near to `at` (m).
+pub fn near(id: usize, at: V3, r: f32) -> bool {
+    let d = r * 0.577;
+    let line = |v: V3| [std::array::from_fn(|i| at[i] - v[i]), std::array::from_fn(|i| at[i] + v[i])];
+    touches(id, &[line([r, 0.0, 0.0]), line([0.0, r, 0.0]), line([0.0, 0.0, r]), line([d, d, d]), line([d, d, -d]), line([d, -d, d]), line([-d, d, d])])
+}
+
+/// A spot on a Reaper's skin, which goes where that part of it goes.
+#[derive(Clone, Copy, Debug)]
+pub struct Mark {
+    pub id: usize,
+    /// The pose bone, and the spot in its frame.
+    pose: usize,
+    at: V3,
+}
+
+/// How often it looks for a spot, and how much of the way to it may be hidden (m): the plates stand close together.
+const MARK_TRIES: usize = 40;
+const MARK_CLOSE_M: f32 = 2.0;
+
+/// A spot on Reaper `id` that can be seen from `from`, with none of the balls `clear` on the way to it: a leg may
+/// catch what is fired at it. `rand` gives 0..1.
+/// `None` when it finds none, or that Reaper isn't there.
+pub fn mark(id: usize, from: V3, clear: &[(V3, f32)], rand: &mut dyn FnMut() -> f32) -> Option<Mark> {
+    let all = PLACED.lock().ok()?;
+    let p = all.iter().find(|p| p.id == id)?;
+    let count: usize = p.shape.0.iter().map(|q| q.tris.len()).sum();
+    for _ in 0..MARK_TRIES {
+        let mut n = ((rand() * count as f32) as usize).min(count.checked_sub(1)?);
+        let part = p.shape.0.iter().find(|q| {
+            let here = n < q.tris.len();
+            if !here {
+                n -= q.tris.len();
+            }
+            here
+        })?;
+        let t = &part.tris[n];
+        let m = Mark { id, pose: part.pose, at: std::array::from_fn(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0) };
+        let at = p.world(&m);
+        if clear.iter().all(|(c, r)| crate::reaper::seg_seg_dist(*c, *c, from, at) > *r) && !p.blocks(from, at, MARK_CLOSE_M) {
+            return Some(m);
+        }
+    }
+    None
+}
+
+/// Where that spot is now. `None` once the Reaper is gone.
+pub fn whereis(m: &Mark) -> Option<V3> {
+    PLACED.lock().ok()?.iter().find(|p| p.id == m.id).map(|p| p.world(m))
+}
+
 impl Placed {
+    fn world(&self, m: &Mark) -> V3 {
+        let own = self.pose[m.pose].point(m.at);
+        let out = anim::quat_rot(conj(self.inv), own);
+        std::array::from_fn(|k| self.pos[k] + out[k])
+    }
+
     fn blocks(&self, from: V3, to: V3, margin: f32) -> bool {
         let a = anim::quat_rot(self.inv, sub(from, self.pos));
         let b = anim::quat_rot(self.inv, sub(to, self.pos));
@@ -510,6 +567,114 @@ mod tests {
         assert!(!p.blocks([0.0, 1.0, 5.0], [99.0, 1.0, 5.0], 0.0)); // in front of it
         assert!(!p.blocks([0.0, 1.0, 5.0], [104.0, 1.0, 5.0], 8.0)); // the point's own housing
         assert!(!p.blocks([0.0, 1.0, 5.0], [4.0, 1.0, 5.0], 8.0));
+    }
+
+    /// Puts a box of 20 m on pose bone 1, 5 m up, at `pos`, turned by `yaw`, as Reaper `id`.
+    fn put_box(id: usize, pos: V3, yaw: f32) {
+        static BOX: OnceLock<Shape> = OnceLock::new();
+        let shape = BOX.get_or_init(|| {
+            let mut tris = Vec::new();
+            for k in 0..3 {
+                for side in [-10.0, 10.0] {
+                    let v = |a: f32, b: f32| { let mut p = [side; 3]; (p[(k + 1) % 3], p[(k + 2) % 3]) = (a, b); p };
+                    // (In small ones, so that there are spots all over it)
+                    for i in 0..16 {
+                        let (a, b) = ((i % 4) as f32 * 5.0 - 10.0, (i / 4) as f32 * 5.0 - 10.0);
+                        tris.push([v(a, b), v(a + 5.0, b), v(a + 5.0, b + 5.0)]);
+                        tris.push([v(a, b), v(a + 5.0, b + 5.0), v(a, b + 5.0)]);
+                    }
+                }
+            }
+            Shape(vec![Part::new(1, tris)])
+        });
+        let mut pose: Pose = [PartTransform::default(); anim::POSE_SLOTS];
+        pose[1] = PartTransform { pos: [0.0, 0.0, 5.0], quat: anim::quat_from_zxy(0.0, 0.0, 0.0) };
+        let mut all = PLACED.lock().unwrap();
+        all.retain(|p| p.id != id);
+        all.push(Placed { id, shape, pos, inv: conj(anim::quat_from_zxy(0.0, 0.0, yaw)), pose });
+    }
+
+    /// How far `at` is from the skin of that box.
+    fn off_box(at: V3, pos: V3, yaw: f32) -> f32 {
+        let p = anim::quat_rot(conj(anim::quat_from_zxy(0.0, 0.0, yaw)), sub(at, pos));
+        (p[0].abs().max(p[1].abs()).max((p[2] - 5.0).abs()) - 10.0).abs()
+    }
+
+    fn dice() -> impl FnMut() -> f32 {
+        let mut seed = 99u32;
+        move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed >> 8) as f32 / (1u32 << 24) as f32
+        }
+    }
+
+    #[test]
+    fn a_mark_is_on_the_side_that_is_seen() {
+        let (id, pos, from, mut rand) = (new_id(), [90_000.0, 0.0, 0.0], [89_800.0, -150.0, 60.0], dice());
+        put_box(id, pos, 0.4);
+        for _ in 0..100 {
+            let at = whereis(&mark(id, from, &[], &mut rand).unwrap()).unwrap();
+            assert!(off_box(at, pos, 0.4) < 0.1, "{at:?}");
+            assert!(!blocks(from, at, MARK_CLOSE_M), "{at:?}");
+        }
+        remove(id);
+    }
+
+    #[test]
+    fn a_blast_beside_it_is_near_it() {
+        // The box is 20 m, its middle 5 m up
+        let (id, on) = (new_id(), [95_000.0, 15_000.0, 0.0]);
+        put_box(id, on, 0.4);
+        let beside = |d: f32| [on[0] - 0.4f32.sin() * (10.0 + d), on[1] + 0.4f32.cos() * (10.0 + d), 5.0];
+        assert!(near(id, beside(3.0), 4.0) && near(id, beside(-3.0), 4.0), "on either side of its skin");
+        assert!(!near(id, beside(8.0), 4.0) && !near(id, beside(-8.0), 1.0));
+        assert!(!near(id + 1, beside(3.0), 4.0));
+        remove(id);
+    }
+
+    #[test]
+    fn a_mark_keeps_clear() {
+        let (id, pos, from, mut rand) = (new_id(), [90_000.0, 5_000.0, 0.0], [89_800.0, 5_000.0, 5.0], dice());
+        put_box(id, pos, 0.0);
+        // It sees one side only, and half of that is taken up
+        let port = ([89_990.0, 5_006.0, 5.0], 8.0);
+        for _ in 0..100 {
+            if let Some(m) = mark(id, from, &[port], &mut rand) {
+                let d = sub(whereis(&m).unwrap(), port.0);
+                assert!(dot(d, d).sqrt() > port.1);
+            }
+        }
+        assert!(mark(id, from, &[(pos, 60.0)], &mut rand).is_none());
+        remove(id);
+    }
+
+    /// A leg may catch it on the way, and then it goes off there.
+    #[test]
+    fn the_way_to_a_mark_keeps_clear() {
+        let (id, pos, from, mut rand) = (new_id(), [90_000.0, 15_000.0, 0.0], [89_800.0, 15_000.0, 5.0], dice());
+        put_box(id, pos, 0.0);
+        // Somebody half way there
+        assert!(mark(id, from, &[([89_900.0, 15_000.0, 2.0], 40.0)], &mut rand).is_none());
+        assert!(mark(id, from, &[([89_900.0, 15_060.0, 2.0], 40.0)], &mut rand).is_some());
+        // Or behind where it is fired from
+        assert!(mark(id, from, &[([89_700.0, 15_000.0, 2.0], 60.0)], &mut rand).is_some());
+        remove(id);
+    }
+
+    #[test]
+    fn a_mark_moves_with_it_and_goes_with_it() {
+        let (id, pos, from, mut rand) = (new_id(), [90_000.0, 10_000.0, 0.0], [89_800.0, 10_000.0, 5.0], dice());
+        put_box(id, pos, 0.0);
+        let m = mark(id, from, &[], &mut rand).unwrap();
+        let was = whereis(&m).unwrap();
+        let on = [pos[0] + 50.0, pos[1], pos[2]];
+        put_box(id, on, 1.0);
+        let now = whereis(&m).unwrap();
+        assert!(off_box(now, on, 1.0) < 0.1 && dot(sub(now, was), sub(now, was)).sqrt() > 30.0, "{was:?} {now:?}");
+        remove(id);
+        assert!(whereis(&m).is_none() && mark(id, from, &[], &mut rand).is_none());
     }
 
     /// The shapes the builder wrote to `src/` (git-ignored) match the part tables.

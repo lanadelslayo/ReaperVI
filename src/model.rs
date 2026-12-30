@@ -409,7 +409,7 @@ pub static CLASSES: [ReaperClass; CLASS_COUNT] = [
     },
 ];
 
-/// Every add-on model of every class, for `maptypes.rs` to register.
+/// Every add-on model of every class and of the military, for `maptypes.rs` to register.
 pub fn all_models() -> Vec<&'static str> {
     let mut out = Vec::new();
     for c in &CLASSES {
@@ -417,5 +417,6 @@ pub fn all_models() -> Vec<&'static str> {
         out.extend([c.model.core_name, c.model.beam_name]);
         out.extend(c.model.charged_beam.map(|b| b.name));
     }
+    out.extend([crate::trail::MISSILE, crate::trail::ROCKET, crate::military::PODS_NAME]);
     out
 }

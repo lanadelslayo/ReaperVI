@@ -302,13 +302,7 @@ impl Controller {
             let near = 25.0 * self.s;
             return self.shown_pose.iter().any(|p| p.pos != [0.0; 3] && dist3(self.on_it(p.pos), at) < near);
         }
-        let r = TOUCH_M;
-        let d = r * 0.577;
-        let line = |v: V3| [std::array::from_fn(|i| at[i] - v[i]), std::array::from_fn(|i| at[i] + v[i])];
-        crate::shape::touches(
-            self.shape_id,
-            &[line([r, 0.0, 0.0]), line([0.0, r, 0.0]), line([0.0, 0.0, r]), line([d, d, d]), line([d, d, -d]), line([d, -d, d]), line([-d, d, d])],
-        )
+        crate::shape::near(self.shape_id, at, TOUCH_M)
     }
 
     /// From its own space to the world.
@@ -325,7 +319,7 @@ impl Controller {
     pub(super) fn take_hits(&mut self, dt: f32, muzzles: &[V3; MAX_GUNS], ped: Entity, ped_pos: V3, cfg: &Config) {
         self.hurt.health.rest(dt);
         self.hurt.dazed_t = (self.hurt.dazed_t - dt).max(0.0);
-        if !cfg.fight || self.hurt.health.dead() || !matches!(self.phase, Phase::LandedBrace | Phase::Patrol | Phase::Reeling) {
+        if !self.can_be_attacked(cfg) {
             return;
         }
         let tall = self.class.model.height_m;
@@ -395,6 +389,24 @@ impl Controller {
             self.hurt.log_t = 5.0;
             log::info(&format!("fight: {} bullets into {}'s open core, {:.0}% left", std::mem::take(&mut self.hurt.bullets), self.tag, self.hurt.health.share() * 100.0));
         }
+    }
+
+    /// A missile of the military got there. It doesn't answer to that, nor does it hold it against the player.
+    pub(super) fn take_help(&mut self, at: V3, force: f32, ped_pos: V3, cfg: &Config) {
+        if !self.can_be_attacked(cfg) {
+            return;
+        }
+        let blow = self.hurt.health.take_help(force);
+        log::info(&format!(
+            "fight: {} hit at ({:.0},{:.0},{:.0}) by the military: {:.1}% left, {blow:?}, {:.0} m from the player",
+            self.tag, at[0], at[1], at[2], self.hurt.health.share() * 100.0, dist3(ped_pos, at)
+        ));
+        self.feel(blow, 0, ped_pos, cfg);
+    }
+
+    /// It is down, and can be hurt.
+    pub(super) fn can_be_attacked(&self, cfg: &Config) -> bool {
+        cfg.fight && !self.hurt.health.dead() && matches!(self.phase, Phase::LandedBrace | Phase::Patrol | Phase::Reeling)
     }
 
     /// It goes after whoever hit it, if it goes after the player at all.
