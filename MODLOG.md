@@ -3065,3 +3065,20 @@ card. Rebuilt from the same clips, nothing else changed: `captures\ReaperVI-mili
 changelog's note on the streaks went to `main`. No release and no version change: `Cargo.toml` stays at 0.12.0 and the changelog says
 "Unreleased". Checked before the push: 134 tests passed, 14 ignored, 0 warnings, the setup's dry run, and no game files, private details or
 fixed paths among the changes. The setup hasn't been run from scratch with its new sound step.
+
+## 2026-12-30 — v0.13.0: the military, as a release
+
+**Asked for:** "Remember to create the new release as well", so that others can say what they think of it too. After the user's first own fight (below) holding it back for the fixes was offered: "No, you can continue with the release."
+
+- **Version:** 0.13.0 in `Cargo.toml`, `Cargo.lock`, `app/ReaperVISetup.cs` and `app/app.manifest`; "Unreleased" in `CHANGELOG.md` became v0.13.0. The source is otherwise commit `0607fe7`.
+- **Backup:** `backup\release-0.13.0-20261230\before\` (the files before, the 0.12.0 app, the installed plugin and the user's `ReaperVI.ini`).
+
+**Checks:**
+- 0 warnings; `cargo test --release --offline`: 134 passed, 0 failed, 14 ignored.
+- **Full setup from the release zip** (`st21` in the scratch folder, into a made-up launcher, with Python kept away from `G:\Game Modding`, and the tools an earlier check had downloaded): exit 0 in 865 s, beside the user's running game. 611 assets, 20 textures and 103 sounds, all identical to the installed ones, the new `mil_jet`, `mil_heli` and `mil_launch` among them. The generated files, `reaper_vi_audio.luau` and `ReaperVI.asi` match too. The link it made to the game's data was removed.
+- No path or name of this PC in the package. `MODLOG.md` and `docs/` are left out of it.
+- **The released `ReaperVI.asi` hasn't been started in game.** The user was playing the build before it (`0840fea5…`), which differs in the version number only.
+
+**The user's first own fight with the military** (Sovereign, 17:57 to 18:00, six aircraft): "Tbh I quite like it so far". Their notes: the aircraft need pilots that can be seen from close by, the missiles look and sound like pea shooters for what they do, and the jets can't be heard. From `ReaperVI.log`: 42 hits by the military of about 0.5% each, half of them more than 629 m from the player, and three more of 4% each that were counted as the player's rockets. Those are for the next version.
+
+**The streaks:** the user saw none after Sovereign had destroyed their Baller. One sighting, but it fits the test strip's sessions, in which the car was destroyed outright and nothing followed. So damage without destruction still looks like what sets them off.

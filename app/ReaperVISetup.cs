@@ -20,8 +20,8 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("ReaperVI Setup")]
 [assembly: System.Reflection.AssemblyProduct("ReaperVI")]
-[assembly: System.Reflection.AssemblyVersion("0.12.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.12.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.13.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.13.0.0")]
 
 namespace ReaperVISetup
 {
@@ -45,7 +45,7 @@ namespace ReaperVISetup
 
     sealed class SetupForm : Form
     {
-        const string Version = "0.12.0";
+        const string Version = "0.13.0";
         const int NeedsUmodel = 3; // setup_reaper.py, EXIT_NEEDS_UMODEL
         const string UmodelPage = "https://www.gildor.org/en/projects/umodel";
         static readonly Color Accent = Color.FromArgb(200, 30, 40);
