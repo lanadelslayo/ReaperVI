@@ -25,7 +25,8 @@ which one broken part doesn't take the rest with it. **(decided)**
 2. Players choose what they install, and can add or remove it later. **(decided)**
 3. A part that fails switches itself off, says so in the menu, and leaves the rest running. **(decided)**
 4. A new add-on needs no change in the core, unless it needs a kind of message that doesn't exist yet.
-5. Reapers plan their way through the city instead of getting stuck between buildings.
+5. Reapers plan their way through the city instead of getting stuck between buildings, and they don't walk through
+   things. **(decided)** See "No walking through things".
 6. It costs no more frame time than v0.14.0 in the same scene, measured in game.
 
 ## Non-goals
@@ -122,6 +123,55 @@ A thing becomes an add-on only if it is risky, large or tied to another mod. Eve
 - Release builds use `panic = "abort"` today, so an error in our own code ends the whole game. The new plugins unwind,
   and stop the error where VISE calls them.
 
+## No walking through things
+
+The user asked for this on 2026-12-31: much is better than it was, but Reapers still walk through buildings and clip
+through other things. In that evening's session a Destroyer's legs were
+found inside buildings 48 times in the three minutes after it landed. For about one of them its whole hull stood in a
+tower near (-865, -555), with a few plates sticking out, and it fired its charged beam from in there (user's picture).
+
+**Why it still happens:**
+
+- When every way is blocked, a Reaper slows to about a third of its speed, but never stops. So it walks on, through
+  whatever is there.
+- A step is planned for the foot alone: where it lands and what it swings over. The shin, the thigh and most of the hull
+  aren't considered.
+- A leg that goes into a building is noticed afterwards. That sets off a blast and a sound, and changes nothing.
+- Steering only sees what is too tall to step on (35 m for the Destroyer). A lower building beside a leg isn't avoided.
+- A Reaper may land in a spot that it can't walk out of.
+- Bridges are only known where there is water on both sides, and only as something for a foot to stand on. Raised roads and
+  rails over land aren't known at all. Where the game hasn't loaded the map, one that is narrow is taken for the street
+  under it, so feet and legs go through. (Read from the code. The user's second picture: a
+  Destroyer walking across the raised highway over the river, near (-1065, -690), its legs down through it.)
+
+**The rule: nothing moves until the whole move is known to be clear.** **(proposed)**
+
+- Before a foot lifts, the whole leg and the hull are checked through the whole step and the stance after it: against
+  buildings, bridges, its own other legs, and other Reapers.
+- Without a clear step it tries a shorter one, another spot, turning where it stands, and a step back. If none is clear, it
+  stands still and asks for a new route. It never walks on regardless.
+- It only lands where a route leads out again.
+- Bridges and raised roads and rails count as solid from the ground up, however narrow. A leg steps over one, stands on it
+  if there is room for the whole foot, or goes round.
+- Should it end up inside something all the same, getting out comes first: the shortest clear way, without hunting. It
+  doesn't fire while its projector is inside a building.
+- The check for legs inside buildings stays, but as an alarm: each case is logged with what is needed to replay it as a
+  test. It has to use the height table too. Today's only sees what the game has loaded near the player, and it said
+  nothing at the highway, so the 48 above are the least there were.
+- The same check covers turning, the Destroyer's lunge and glide, take-off, and standing up again.
+
+**What can't be promised:**
+
+- Away from the player the game doesn't keep the shape of its buildings, only heights in 8 m squares. There Reapers keep
+  a square's distance, and a corner or an overhang can still be missed.
+- Small things such as signs, trees, lamps and wires aren't avoided, only knocked over where the game allows it.
+- Nothing we know of lets a mod bring down the city's buildings. A dying Destroyer may still fall into one.
+- The big two are 2 km tall. Whether they find clean footholds everywhere is what test 3 has to show. If they don't, the
+  choice between keeping them to open areas and accepting some contact goes to the user.
+
+**Measured by:** no planned step that crosses anything known, in thousands of simulated walks; and in game, 30 minutes of
+a Destroyer walking near the player without the alarm going off.
+
 ## Layout **(proposed)**
 
 One repository and one Cargo workspace, so shared code exists once and all parts are tested together:
@@ -161,7 +211,8 @@ These are throwaway builds. They answer questions that could change the design.
    under 0.1 ms a frame in all.
 3. **Can routes be planned over the whole city?** The game's height table covers it in 8 m squares, even where the map
    isn't loaded. Read it once, off the busy path, and plan offline for each class from many starts. It passes if every
-   route found stays clear of what that class can't step on, and planning never holds up a frame.
+   route found stays clear of what that class can't step on, a walk along it finds clear steps for the whole leg, and
+   planning never holds up a frame.
 
 ## Order of work
 
@@ -170,7 +221,8 @@ Each stage gets its own plan and is checked in game before the next one starts.
 0. The three tests. Update this document with the results, and have the user confirm it if anything changed.
 1. The foundation: workspace, game-code checks, messages, health report in the menu, and a dummy add-on that is
    installed, removed and made to fail on purpose. One Reaper stands in the world.
-2. Movement: landing, walking and route planning, several at once, all three classes.
+2. Movement: landing, walking and route planning, several at once, all three classes, by the rule "nothing moves until
+   the whole move is known to be clear".
 3. Everything else the core does, down the checklist.
 4. The Aircraft add-on.
 5. The setup program, a run from scratch with this PC's own tools moved away, the whole checklist in game, and the
@@ -193,7 +245,7 @@ Until the switch, `main` only gets fixes. Each one is also added to the checklis
 **Walking**
 - [ ] A standing foot never slides, on turns too. Claws close when lifted and spread before landing.
 - [ ] Feet stand on roofs and bridges they can reach, on water's bed, and not in the air where the map isn't loaded.
-- [ ] They walk round tall buildings and round each other.
+- [ ] They walk round tall buildings and round each other, and no leg or hull passes through either.
 - [ ] Feet and legs crush vehicles and people, and only where the real shape is.
 
 **Beams**
