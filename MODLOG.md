@@ -3209,6 +3209,18 @@ The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.14.0-insta
 
 **Checks:** 0 warnings; `cargo test --release --offline`: 146 passed, 0 failed, 14 ignored. No identifying details in the package, its `.asi` and `.exe`, the release text or the files in git. **Not done:** the released `ReaperVI.asi` hasn't been started in game (it differs from the tested build in the version number only), and the full setup wasn't run again, because nothing in it changed but the version.
 
+**Published:** commit `0da8120e6f3f402c4b5c8d58bf3e29bf1e6bbc0d` on `main`, tag `v0.14.1`, <https://github.com/lanadelslayo/ReaperVI/releases/tag/v0.14.1>. GitHub's digests match the local files (`backup\release-0.14.1-20261231\`).
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `ReaperVI-v0.14.1.zip` (also in `G:\Game Modding\`) | 1,070,763 B | `73a1d5604b9b05952281dc687ebe9edc079504c7024833b73cd03ee918fd3fba` |
+| `ReaperVI.asi` | 1,009,664 B | `091c24d2499ba63eedf10288e16343367a6778279f20e405743336c95dce2daf` |
+| `ReaperVI-Setup.exe` | 57,344 B | `9ff94a6b8f132c22a1490d1fab7c9bc424af23af3b61e0c1983525e44b290145` |
+
+The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.14.1-installed.zip`, 812 files, 148,273,657 B, `21c1b98b1a5d6ecaca5020ddf134cd63a91a964bbe6069905c4886e6df80adc7`. It is the v0.14.0 one with the new plugin, setup app and sources.
+
+Vodka Continued still has the build `604923ef…`, because the game was running. It does the same and only calls itself v0.14.0.
+
 **Found in the same session, not changed:**
 - Against a Destroyer on its own only one jet comes, half of `military_aircraft = 6`. Followed for 40 s, it was within 1 km of the player for about 12 s and otherwise up to 2.4 km out, so the user hadn't noticed any. For the rewrite's Aircraft add-on: pairs that turn back sooner.
 - The first jet and at least one helicopter were gone within about 25 s of the player's death at 18:49:04, with no line in the log that says why. New ones set off from 18:49:48.
