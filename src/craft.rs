@@ -30,6 +30,8 @@ const WRECK_M: f32 = 150.0;
 /// How long it burns there (s), and how big its fire is (by the effect's scale).
 const BURNS_S: f32 = 25.0;
 const FIRE: f32 = 1.2;
+/// How long the game gets to take one away before it is asked once more, and then given up on (s).
+const GOING_S: f32 = 10.0;
 /// A vehicle that goes up, as the game counts explosions.
 const BLAST: i32 = 6;
 
@@ -130,8 +132,38 @@ struct Late {
     age: f32,
 }
 
+/// One the game has been asked to take away.
+struct Going {
+    craft: Entity,
+    age: f32,
+    again: bool,
+}
+
+impl Going {
+    /// One frame in which it is still there.
+    fn tick(&mut self, dt: f32) -> Still {
+        self.age += dt;
+        match (self.age < GOING_S, self.again) {
+            (true, _) => Still::Wait,
+            (false, false) => {
+                (self.age, self.again) = (0.0, true);
+                Still::AskAgain
+            }
+            (false, true) => Still::GiveUp,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Still {
+    Wait,
+    AskAgain,
+    GiveUp,
+}
+
 static LATE: Mutex<Vec<Late>> = Mutex::new(Vec::new());
 static WRECKS: Mutex<Vec<Wreck>> = Mutex::new(Vec::new());
+static GOING: Mutex<Vec<Going>> = Mutex::new(Vec::new());
 /// Every aircraft and pilot the mod has, so that none is taken for one that has just been made.
 static OURS: Mutex<Vec<Entity>> = Mutex::new(Vec::new());
 
@@ -146,6 +178,19 @@ pub fn top_of(host: HostPtr) -> impl FnMut(f32, f32) -> f32 {
 
 /// Every frame: takes away what came too late, and wrecks the player has left behind.
 pub fn tidy(host: HostPtr, dt: f32, player: V3) {
+    GOING.lock().unwrap_or_else(|e| e.into_inner()).retain_mut(|g| {
+        if !natives::does_entity_exist(host, g.craft) {
+            return false;
+        }
+        match g.tick(dt) {
+            Still::Wait => true,
+            Still::AskAgain => clear::vehicle(g.craft),
+            Still::GiveUp => {
+                clear::failed();
+                false
+            }
+        }
+    });
     LATE.lock().unwrap_or_else(|e| e.into_inner()).retain_mut(|l| {
         l.age += dt;
         let Some(e) = find(host, l.at, l.model, l.kind) else { return l.age < PATIENCE_S };
@@ -185,6 +230,7 @@ fn take(host: HostPtr, craft: Entity, people: &[Entity]) {
     }
     if natives::handle_valid(craft) && natives::does_entity_exist(host, craft) {
         clear::vehicle(craft);
+        GOING.lock().unwrap_or_else(|e| e.into_inner()).push(Going { craft, age: 0.0, again: false });
     }
     OURS.lock().unwrap_or_else(|e| e.into_inner()).retain(|e| *e != craft && !people.contains(e));
 }
@@ -468,4 +514,26 @@ const FIREBALL: f32 = 3.0;
 pub fn lands(host: HostPtr, at: V3) -> bool {
     let high = natives::known_cell(host, at[0], at[1]).map_or(0.0, |c| c[0]);
     at[2] < 1.0 || at[2] < high + 1.5 && at[2] < natives::surface(host, at[0], at[1], at[2]).top + 1.5
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_that_wont_go_is_asked_for_once_more_and_then_given_up_on() {
+        let mut g = Going { craft: [1, 1], age: 0.0, again: false };
+        let mut seen = Vec::new();
+        for frame in 0..1000 {
+            match g.tick(0.05) {
+                Still::Wait => {}
+                other => seen.push((frame as f32 * 0.05, other)),
+            }
+            if seen.len() == 2 {
+                break;
+            }
+        }
+        assert_eq!([seen[0].1, seen[1].1], [Still::AskAgain, Still::GiveUp]);
+        assert!((seen[0].0 - GOING_S).abs() < 0.2 && (seen[1].0 - 2.0 * GOING_S).abs() < 0.4, "{seen:?}");
+    }
 }

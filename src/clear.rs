@@ -48,10 +48,26 @@ const CODE: [(usize, &[u8]); 6] = [
     (RVA_LEAVE, &[0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A, 0x49, 0xB8, 0, 0, 0, 0, 0xFF, 0xFF]),
 ];
 
+/// How much of a function has to be as expected behind a jump that another mod put at its start.
+const LEFT: usize = 8;
+/// The jump ends in the fifth byte, and an instruction has 15 at most, so what it cut into ends here at the latest.
+const CUT: usize = 19;
+
 const UNKNOWN: u8 = 0;
 const FITS: u8 = 1;
 const DIFFERS: u8 = 2;
 static SEEN: AtomicU8 = AtomicU8::new(UNKNOWN);
+
+/// Whether what is there is what is wanted, or was until another mod hooked it: a jump (`E9`, 5 bytes) at the start,
+/// what is left of the instructions it cut into (filled up or as it was), and then the rest. Such a hook gets the
+/// game's own calls as well and passes them on, so the function can still be called.
+fn fits(found: &[u8], want: &[u8]) -> bool {
+    if found.len() != want.len() {
+        return false;
+    }
+    let filled = |n: usize| found[5..n].iter().zip(&want[5..n]).all(|(f, w)| matches!(f, 0xCC | 0x90) || f == w);
+    found == want || found.first() == Some(&0xE9) && (5..=CUT.min(want.len().saturating_sub(LEFT))).any(|n| filled(n) && found[n..] == want[n..])
+}
 
 /// Whether vehicles can be taken away again. If not, none should be made.
 pub fn works() -> bool {
@@ -64,12 +80,30 @@ pub fn works() -> bool {
     if base == 0 {
         return false;
     }
-    let fits = CODE.iter().all(|(rva, want)| unsafe { std::slice::from_raw_parts((base + rva) as *const u8, want.len()) } == *want);
-    SEEN.store(if fits { FITS } else { DIFFERS }, Ordering::Release);
-    if !fits {
+    let there = |rva: usize, n: usize| unsafe { std::slice::from_raw_parts((base + rva) as *const u8, n) };
+    let odd: Vec<usize> = CODE.iter().filter(|(rva, want)| there(*rva, want.len()) != *want).map(|c| c.0).collect();
+    let works = CODE.iter().all(|(rva, want)| fits(there(*rva, want.len()), want));
+    SEEN.store(if works { FITS } else { DIFFERS }, Ordering::Release);
+    if !odd.is_empty() {
+        let list: Vec<String> = odd.iter().map(|&rva| format!("+{rva:#x}: {:02x?}", there(rva, 16))).collect();
+        log::info(&format!("clear: other mods have changed {}", list.join(", ")));
+    }
+    if !works {
         log::warn("clear: the game's code isn't as expected, so there will be no news helicopters and no military aircraft: they couldn't be taken away again");
     }
-    fits
+    works
+}
+
+/// One that was asked for wasn't taken away: no more are to be made.
+pub fn failed() {
+    if SEEN.swap(DIFFERS, Ordering::AcqRel) != DIFFERS {
+        log::warn("clear: the game didn't take an aircraft away, so there will be no more news helicopters and military aircraft in this session");
+    }
+}
+
+/// Whether it has turned out that they can't.
+pub fn grounded() -> bool {
+    SEEN.load(Ordering::Acquire) == DIFFERS
 }
 
 /// Deletes `e`, a vehicle this plugin had made, with nobody in it any more. Only on the script thread, and its handle
@@ -94,5 +128,65 @@ pub fn vehicle(e: Entity) -> bool {
         }
         guard(RVA_LEAVE);
         v != 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code(rva: usize) -> &'static [u8] {
+        CODE.iter().find(|(r, _)| *r == rva).unwrap().1
+    }
+
+    /// `want` with `start` over its first bytes.
+    fn with(want: &[u8], start: &[u8]) -> Vec<u8> {
+        [start, &want[start.len()..]].concat()
+    }
+
+    #[test]
+    fn untouched_code_fits() {
+        for (_, want) in CODE {
+            assert!(fits(want, want));
+        }
+    }
+
+    /// As the mod VISF leaves them (read from the running game, 2026-12-31).
+    #[test]
+    fn a_function_another_mod_has_hooked_still_fits() {
+        let (queue, leave) = (code(RVA_QUEUE), code(RVA_LEAVE));
+        assert!(fits(&with(queue, &[0xE9, 0x8B, 0x5D, 0xF4, 0xFE, 0xCC, 0xCC, 0xCC]), queue));
+        assert!(fits(&with(leave, &[0xE9, 0xAB, 0x2B, 0xB9, 0xFA, 0xCC]), leave));
+        // Others fill up with nops, or leave the rest of an instruction as it was
+        assert!(fits(&with(queue, &[0xE9, 0x8B, 0x5D, 0xF4, 0xFE, 0x90, 0x90, 0x90]), queue));
+        assert!(fits(&with(queue, &[0xE9, 0x8B, 0x5D, 0xF4, 0xFE]), queue));
+    }
+
+    #[test]
+    fn other_code_does_not() {
+        let queue = code(RVA_QUEUE);
+        let hooked = with(queue, &[0xE9, 0x8B, 0x5D, 0xF4, 0xFE, 0xCC, 0xCC, 0xCC]);
+        // One byte further on is another one, hooked or not
+        for at in 8..queue.len() {
+            for from in [&hooked[..], queue] {
+                let mut b = from.to_vec();
+                b[at] ^= 1;
+                assert!(!fits(&b, queue), "byte {at}");
+            }
+        }
+        // No jump at the start, something else behind the jump, hardly anything left to know it by, or too little read
+        assert!(!fits(&with(queue, &[0x57]), queue));
+        assert!(!fits(&with(queue, &[0xE9, 0x8B, 0x5D, 0xF4, 0xFE, 0x12, 0x34, 0x56]), queue));
+        assert!(!fits(&with(queue, &[&[0xE9, 0x8B, 0x5D, 0xF4, 0xFE][..], &[0xCC; 20]].concat()), queue));
+        assert!(!fits(&hooked[..12], queue));
+        assert!(!fits(&[], queue));
+    }
+
+    /// What the calls in there lead to is read from it, so a hook mustn't hide them.
+    #[test]
+    fn every_function_is_known_by_more_than_a_jump_hides() {
+        for (rva, want) in CODE {
+            assert!(want.len() >= 5 + LEFT, "{rva:#x}");
+        }
     }
 }

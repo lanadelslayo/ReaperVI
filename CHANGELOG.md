@@ -1,6 +1,13 @@
 # Changelog
 
-Every version of ReaperVI, newest first. v0.8.0, v0.9.0, v0.9.1, v0.10.0, v0.11.0, v0.11.1, v0.11.2, v0.12.0, v0.13.0 and v0.14.0 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
+Every version of ReaperVI, newest first. v0.8.0, v0.9.0, v0.9.1, v0.10.0, v0.11.0, v0.11.1, v0.11.2, v0.12.0, v0.13.0, v0.14.0 and v0.14.1 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
+
+## v0.14.1 (2026-12-31)
+
+Only `ReaperVI.asi` is new, so from v0.14.0 you can just replace that file.
+
+### Fixed
+- **No military aircraft or news helicopters came when another mod had hooked the game's code for removing vehicles**, as VISF does. If they really can't come, the pause menu now says why.
 
 ## v0.14.0 (2026-12-31)
 

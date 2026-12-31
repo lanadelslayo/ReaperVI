@@ -628,11 +628,13 @@ pub struct Shown {
     /// How the invasions stand, and whether the game can say that a mission runs. `None` before the first tick.
     pub invasion: Option<(Stage, bool)>,
     pub support: Support,
+    /// No aircraft can be made (`clear.rs`).
+    pub grounded: bool,
 }
 
 /// Each tick leaves a copy here. They run on threads of their own: when they asked the controllers, a tick
 /// in progress left them with nothing, and the beams' glow and the banners blinked out for that frame.
-static SHOWN: Mutex<Shown> = Mutex::new(Shown { reapers: Vec::new(), banner: None, invasion: None, support: Support::Nobody });
+static SHOWN: Mutex<Shown> = Mutex::new(Shown { reapers: Vec::new(), banner: None, invasion: None, support: Support::Nobody, grounded: false });
 
 pub fn shown() -> Shown {
     SHOWN.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -645,6 +647,7 @@ fn publish(all: &[Controller]) {
         banner: d.as_ref().and_then(|d| d.banner),
         invasion: d.as_ref().map(|d| (d.inv.stage, d.scene.mission.is_some())),
         support: military::support(),
+        grounded: crate::clear::grounded(),
     };
     *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = now;
 }

@@ -285,6 +285,7 @@ impl Page {
 /// Whether Accept would bring the military in (`true`) or send it away, or why it does nothing.
 fn military(cfg: &Config, shown: &Shown) -> Result<bool, &'static str> {
     match shown.support {
+        _ if shown.grounded => Err("They can't come: another mod has changed the part of the game that takes them away again."),
         Support::Coming | Support::Here => Ok(false),
         _ if shown.reapers.is_empty() => Err("There is no Reaper for them to attack."),
         _ if !cfg.fight => Err("They only come while \"They can be hurt\" is on."),
@@ -754,6 +755,12 @@ mod tests {
         assert_eq!(p.press(0, &mut cfg, &with(Support::Coming, &[0])), Some(Ask::Military(false)));
         assert_eq!(p.press(0, &mut cfg, &with(Support::SentAway, &[0])), Some(Ask::Military(true)));
         assert_eq!(p.press(0, &mut cfg, &with(Support::Nobody, &[2])), Some(Ask::Military(true)));
+        // Nobody can come, so it says so instead of "Send away"
+        for s in [Support::Nobody, Support::Coming, Support::SentAway] {
+            let shown = Shown { grounded: true, ..with(s, &[2]) };
+            assert_eq!(p.press(0, &mut cfg, &shown), None);
+            assert!(p.about(&cfg, &shown).contains("another mod"), "{}", p.about(&cfg, &shown));
+        }
         // Left and right do nothing, and neither does it with none of them allowed or Reapers that can't be hurt
         assert_eq!(p.press(1, &mut cfg, &with(Support::Here, &[0])), None);
         cfg.military_aircraft = 0.0;

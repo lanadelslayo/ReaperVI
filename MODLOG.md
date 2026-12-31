@@ -3188,6 +3188,32 @@ A crash during start-up at 00:10 was a different one, inside the launcher (`vodk
 
 The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.14.0-installed.zip`, 812 files, 148,265,221 B, `afd329e303bf65db722689d30ae43e1219960d1059c131e05cbd7fb5f0dcf577`. It has the released plugin and the assets as installed in Vodka Continued.
 
+## 2026-12-31 — No military because another mod had hooked the game's code
+
+**Reported by the user**, with v0.14.0: a Destroyer came, the military was brought in from the menu, and nobody came.
+
+- **Cause:** `src/clear.rs` compares six functions of the game with what it expects before any aircraft is made. Two of them began with a jump into another mod, VISF (`mods\visf.dll`, 5,324,800 B, dated 2026-12-31 12:55): the queue of vehicles to delete, `+0x9EA7E0` (`E9 8B 5D F4 FE CC CC CC`), and the leaving of the natives' lock, `+0x4D9DAB0` (`E9 AB 2B B9 FA CC`). Read from the running game. So `works()` said no at 13:20:48, for the news helicopters as well, and the menu went on offering "Bring in" and "Send away".
+- **What those hooks do** (disassembled from the file): the first turns down up to seven vehicles that VISF keeps for itself and passes all others on; the second does work of its own while the natives' lock is held and passes the call on. The game's own calls go through both, so ours can too.
+- **Fix:** `fits()` takes a function that begins with a jump (`E9`), if at most the 14 bytes after it are filler or unchanged and at least 8 bytes behind that are as expected. Which functions were changed is logged. `craft.rs` now checks that an aircraft is gone; after 10 s the game is asked once more, and after another 10 s no more are made in that session. The menu says why nobody can come.
+- **Backup:** `backup\hooked-delete-20261231\` (the sources before, the installed v0.14.0 plugin, the user's ini and log).
+- **Checks:** the new test failed with the old rule and passes with the new one; 146 passed, 0 failed, 14 ignored; 0 warnings. `ReaperVI.asi` 1,009,664 B, `604923ef67419319cf5b535384f2d264e88e9168fa77f20e81807d63ba406af8`, installed in Vodka Continued. **Not yet seen in the game:** the user wants to try it themselves. Not committed or released; v0.14.0 has this fault for everybody who uses VISF.
+
+## 2026-12-31 — v0.14.1: the military comes again, as a release
+
+**Asked for:** push the military fix and release it on GitHub.
+
+- **Version:** 0.14.1 in `Cargo.toml`, `Cargo.lock`, `app/ReaperVISetup.cs` and `app/app.manifest`; "Unreleased" in `CHANGELOG.md` became v0.14.1. Only `ReaperVI.asi` is new for players.
+- **Backup:** `backup\release-0.14.1-20261231\before\` (the changed sources and documents, the 0.14.0 app, the installed plugin and `ReaperVI.ini`).
+
+**The fix has now been seen in the user's game** (Vodka Continued with VISF, the build `604923ef…` of the section above). At 18:42:52 the log named the two changed functions, `+0x9EA7E0` and `+0x4D9DAB0`, and went on. News helicopters came at 18:43, the military was brought in at 18:45:53, and its missiles hit the Destroyer 33 times up to the time of the release, with no warnings or errors.
+
+**Checks:** 0 warnings; `cargo test --release --offline`: 146 passed, 0 failed, 14 ignored. No identifying details in the package, its `.asi` and `.exe`, the release text or the files in git. **Not done:** the released `ReaperVI.asi` hasn't been started in game (it differs from the tested build in the version number only), and the full setup wasn't run again, because nothing in it changed but the version.
+
+**Found in the same session, not changed:**
+- Against a Destroyer on its own only one jet comes, half of `military_aircraft = 6`. Followed for 40 s, it was within 1 km of the player for about 12 s and otherwise up to 2.4 km out, so the user hadn't noticed any. For the rewrite's Aircraft add-on: pairs that turn back sooner.
+- The first jet and at least one helicopter were gone within about 25 s of the player's death at 18:49:04, with no line in the log that says why. New ones set off from 18:49:48.
+- The Destroyer walked through the raised highway over the river near (-1065, -690), and `leg_impact` logged nothing: it is blind where the map isn't loaded. The rewrite's design deals with this.
+
 ### Pending
 - The user's word on the blasts, the sounds (which flyby, and whether a big fight is too loud) and the searchlights.
 - Stage 2 (laser strikes) once they are happy with stage 1.
