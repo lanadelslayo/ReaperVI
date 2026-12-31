@@ -1,4 +1,5 @@
-"""The military's own things: the missile, the helicopter's rocket pods and rockets, and the sounds of the aircraft.
+"""The military's own things: the missile, the helicopter's rocket pods and rockets, the helicopters' searchlights, and the
+sounds of the aircraft and of a missile that hits.
 
 The shapes, the pictures and the sound of a launch are worked out below, with fixed seeds, so every PC gets the same. The
 missile looks like the one GTA VI's jet fires, whose own model stays black unless the game itself fires it (tried
@@ -6,7 +7,11 @@ missile looks like the one GTA VI's jet fires, whose own model stays black unles
 
 The jet and the helicopter sound as they do in GTA VI. The game's jets can't be heard when they are flown by a mod, and its
 helicopters not beyond some 150 m, so the setup takes their recordings out of the user's own copy of the game (`GAME`) and
-this puts them together to be played by the mod. Without them the sounds are worked out here as well.
+this puts them together to be played by the mod. The same goes for a jet that comes past close by, and for a hit, which
+the game doesn't let you hear a kilometre away. Without the recordings the sounds are worked out here as well.
+
+A searchlight's light is the game's own kind: the game keeps what a lamp shines like in the lamp's archetype file, so the
+setup takes a lamp's (`LAMP_DONOR`) and gives it the settings of a searchlight. None of the game's helicopters has one.
 
 The props and textures are built by `build_reaper_props.py --class military`. The sounds need nothing but Python:
     python tools/build_military.py --sounds <folder> [--game-sounds <folder with the recordings as .wav>]
@@ -16,18 +21,39 @@ import array
 import math
 import pathlib
 import random
+import struct
 import wave
 
 MISSILE = "reaper_mil_missile"
 PODS = "reaper_mil_pods"
 ROCKET = "reaper_mil_rocket"
-MODELS = (MISSILE, PODS, ROCKET)
+# A searchlight for a Destroyer, filmed from some 200 m, and one for the big two, filmed from 700 to 1100 m: how bright it is
+# (candela), how far it reaches (m), how wide it is (degrees from its middle: where it begins to fade, and where it ends)
+# and how much its beam shows in the air. All tried in the game 2026-12-31. With three times
+# as much light, and beams eight to twenty times as strong, they were "far too intense": solid white next to a helicopter
+LAMPS = {
+    "reaper_mil_lamp_near": (7.0e3, 480.0, (3.5, 7.0), 3.0),
+    "reaper_mil_lamp_far": (5.0e4, 1350.0, (3.0, 6.0), 0.3),
+}
+MODELS = (MISSILE, PODS, ROCKET, *LAMPS)
+# The lamp of the game's whose light they get, in `am_lights_misc.#typ`
+# A visible shaft (0x1000) and no shadows (0x80 and 0x100, which the donor has). For a light that casts them the game lists all
+# that stands in its cone, here half the city, in the 3 MB it has for such lists in a frame. With the camera next to a
+# helicopter that ran out, and the game stops itself then (+0x3202C, 2026-12-31).
+LAMP_FLAGS = 0x1000
+LAMP_DONOR = "light_ufo_floaty_proxy_01"
+LAMP_TYP_FLAGS = (0x000B0000, 3)
+# How thick and how long the lamp itself is, and how far in front of its middle the light begins (m): outside of it, or it
+# would stand in its own light
+LAMP_R_M, LAMP_M, LIGHT_AT_M = 0.17, 0.42, 0.3
 TEXTURES = ("mil_missile_diff", "mil_missile_norm", "mil_pods_diff", "mil_pods_norm")
-SOUNDS = ("mil_jet.wav", "mil_heli.wav", "mil_launch.wav")
-# Where GTA VI 1.0.2.1 keeps the sounds of the LAZER (`jet_lazer`) and of the Valkyrie (`valkyrie`)
-GAME = tuple(
-    f"audio.rpf/entries/000072_b01aeadaaeded0b0.rpf/entries/{n}.awc"
-    for n in ("000016_41f7a99979b065f9", "000049_00db8a34aea972f8")
+SOUNDS = ("mil_jet.wav", "mil_heli.wav", "mil_launch.wav", "mil_boom.wav", "mil_flyby.wav")
+# Where GTA VI 1.0.2.1 keeps the sounds of the LAZER (`jet_lazer`), of the Valkyrie (`valkyrie`) and of explosions
+# (`explosions_booms`)
+GAME = (
+    "audio.rpf/entries/000072_b01aeadaaeded0b0.rpf/entries/000016_41f7a99979b065f9.awc",
+    "audio.rpf/entries/000072_b01aeadaaeded0b0.rpf/entries/000049_00db8a34aea972f8.awc",
+    "audio.rpf/entries/000055_9baeb739d689922e.rpf/entries/000187_50fd3738d9b481d5.awc",
 )
 # What each is put together from: the recording's number in there, and how much of it. In this order:
 # `jet_lazer_distant_loop_01`, `jet_lazer_afterburner_loop_01`; `valkyrie_distant_loop_01`, `valkyrie_rear_rotor_loop_01`
@@ -35,6 +61,15 @@ LOOPS = {
     "mil_jet.wav": (("02ef037e", 1.0), ("0845bfa3", 0.7)),
     "mil_heli.wav": (("0a06e378", 1.0), ("178fc2fd", 0.45)),
 }
+# How hard the peaks of one are rounded off, which makes all else of it louder. With 1.8 for the jet, four of them drowned the
+# hits (2026-12-31)
+DRIVE = {"mil_jet.wav": 1.2, "mil_boom.wav": 1.5}
+# A hit: three of the game's explosions on top of each other, each a little later (s) and so loud. And a jet that comes past:
+# its whine, heard as it comes, and its roar, heard once it is past. Chosen by ear from three of each 2026-12-30
+BOOM = (("0e06f763", 0.0, 0.8), ("1a491b67", 0.02, 1.0), ("1c18d210", 0.05, 0.9))
+FLYBY = ("03dbb11b", "026ff08e")
+# Every recording the sounds are made from
+RECORDINGS = tuple(n for parts in LOOPS.values() for n, _ in parts) + tuple(n for n, _, _ in BOOM) + FLYBY
 
 # A rocket pod, by the helicopter's own axes: how far out to the side, from where to where along it, and how high its
 # middle is, how thick it is, and where the arm begins that holds it, inside the cabin's wall (m; the Valkyrie's cabin
@@ -267,6 +302,49 @@ def pods_mesh(vmesh):
     return m
 
 
+def lamp_mesh(vmesh):
+    """The searchlight itself, which shines along +Y: a drum, open at the front, with a flat back."""
+    m = vmesh.Mesh()
+    back, front, r = -LAMP_M / 2, LAMP_M / 2, LAMP_R_M
+    along = lambda round_, v: (v, 0.5 * round_)
+    _lathe(m, [(back, 0.0, 0.0), (back + 0.004, r * 0.72, 0.02), (back + 0.09, r * 0.94, 0.03), (front - 0.05, r, 0.95), (front, r * 1.06, 1.0)],
+           20, uv=along)
+    # The glass, a little inside the rim
+    _lathe(m, [(front, r * 1.06, 1.0), (front - 0.03, r * 0.95, 0.98), (front - 0.029, 0.0, 0.5)], 20, uv=along)
+    return m
+
+
+def lamp_typ(raw: bytes, name: str, props) -> bytes:
+    """The archetype file of a searchlight: the donor's, with its light set to `LAMPS`. The places of the settings in a
+    `CLightAttrDef` were read from the file's own description of it (GTA VI 1.0.2.1)."""
+    candela, reach, cone, shaft = LAMPS[name]
+    types = props.map_types
+    raw = props.patch_archetype_bounds(types.make(raw, LAMP_DONOR, name), name, 3.0, lod_dist=8000.0, hd_dist=0.0)
+    m = types.Meta(raw)
+    m.s = bytearray(raw)
+    at = m.where(types._find(m, types._archetypes(m)[1], name))
+    lights = []
+    extensions, count = m.u64(at + 144), m.u16(at + 152)
+    for k in range(count):
+        p = m.u64(m.where(extensions) + 8 * k)
+        if m.blocks[(p & types.BLOCK_MASK) - 1][0] == types.meta_hash("CExtensionDefLightEffect"):
+            e = m.where(p)
+            lights += [m.where(m.u64(e + 32)) + 672 * n for n in range(m.u16(e + 40))]
+    if len(lights) != 1:
+        raise SystemExit(f"{LAMP_DONOR} has {len(lights)} lights, not one: not the file of GTA VI 1.0.2.1?")
+    half = math.sqrt(0.5)
+    for off, form, *v in (
+        (0, "4f", half, 0.0, 0.0, half), (416, "3f", 0.0, 1.0, 0.0), (428, "3f", 1.0, 0.0, 0.0),  # along +Y
+        (288, "3f", 0.0, LIGHT_AT_M, 0.0), (300, "3f", 0.0, LIGHT_AT_M, 0.0),
+        (320, "I", LAMP_FLAGS), (312, "f", candela), (328, "f", reach), (340, "f", shaft), (440, "2f", *cone),
+        (404, "I", 0),  # no lens flare: the donor's grows with the light, to a white star as big as the helicopter
+        (584, "f", 1.0e4), (653, "4B", 0, 0, 0, 0),  # seen from as far as it reaches, not from 60 m at the most
+        (648, "3B", 225, 238, 255),
+    ):
+        struct.pack_into("<" + form, m.s, lights[0] + off, *v)
+    return types.resource(bytes(m.s), *LAMP_TYP_FLAGS)
+
+
 def build(args, props):
     """`props` is build_reaper_props.py with its VISE modules loaded."""
     out, work = pathlib.Path(args.dgtex_out), pathlib.Path(args.dgtex_out) / "_png_work"
@@ -283,6 +361,10 @@ def build(args, props):
     donor_dr, donor_typ = open(args.donor_dr, "rb").read(), open(args.donor_typ, "rb").read()
     for mesh, name, pic in ((missile_mesh, MISSILE, "mil_missile"), (rocket_mesh, ROCKET, "mil_missile"), (pods_mesh, PODS, "mil_pods")):
         print(props.export_mesh_to_rage(mesh(props.vmesh), name, args.out, donor_dr, donor_typ, tex[pic + "_diff"], tex[pic + "_norm"]))
+    lamp = open(args.lamp_typ, "rb").read()
+    for name in LAMPS:
+        print(props.export_mesh_to_rage(lamp_mesh(props.vmesh), name, args.out, donor_dr, donor_typ, tex["mil_pods_diff"], tex["mil_pods_norm"]))
+        (pathlib.Path(args.out) / "addon" / f"{name}.ztyp").write_bytes(lamp_typ(lamp, name, props))
 
 
 # ---- Sounds --------------------------------------------------------------------------------------
@@ -388,6 +470,118 @@ def recorded(folder: pathlib.Path, parts, seconds=11.0):
     return [v * max(0.0, min(1.0, i / RATE / 0.6, (seconds - i / RATE) / 1.6)) for i, v in enumerate(out)]
 
 
+# ---- A hit, and a jet that comes past. (At the recordings' own rate, as they were chosen)
+
+HIT_RATE = 48000
+SOUND_M_S = 340.0
+
+
+def _recording(folder, number):
+    """One of the game's at `HIT_RATE`, or None."""
+    found = sorted(folder.rglob(f"*{number}.wav")) if folder else []
+    if not found:
+        return None
+    with wave.open(str(found[0]), "rb") as w:
+        if (w.getnchannels(), w.getsampwidth(), w.getframerate()) != (1, 2, HIT_RATE):
+            return None
+        return [v / 32768 for v in array.array("h", w.readframes(w.getnframes()))]
+
+
+def _far(x, hz):
+    """What a distance leaves of a sound."""
+    a = 1.0 - math.exp(-math.tau * hz / HIT_RATE)
+    for _ in range(2):
+        y, out = 0.0, []
+        for v in x:
+            y += a * (v - y)
+            out.append(y)
+        x = out
+    return x
+
+
+def boom_sound(game, seconds=5.0):
+    parts = [(_recording(game, n), t, share) for n, t, share in BOOM]
+    if any(x is None for x, _, _ in parts):
+        # Made up: a blow, and a rumble that rolls away
+        n = int(seconds * HIT_RATE)
+        blow, rumble = _loud(_far(_noise(n, 9), 900.0), 0.5), _loud(_far(_noise(n, 10), 140.0), 0.5)
+        x = [blow[i] * math.exp(-i / HIT_RATE * 7.0) + rumble[i] * math.exp(-i / HIT_RATE * 1.3) for i in range(n)]
+        parts = [(x, 0.0, 1.0)]
+    out = [0.0] * int(seconds * HIT_RATE)
+    for x, t, share in parts:
+        at = int(t * HIT_RATE)
+        for k in range(min(len(x), len(out) - at)):
+            out[at + k] += x[k] * share
+    fade = int(0.25 * HIT_RATE)
+    for k in range(fade):
+        out[-1 - k] *= k / fade
+    return out
+
+
+def flyby_sound(game, speed=170.0, miss=80.0, before=3.5, after=5.5):
+    """A jet that comes past at `speed` (m/s), `miss` m away, `before` s into it: higher as it comes and lower as it goes, as
+    the distance to it changes, its whine ahead of it and its roar behind it, which then comes back from the town."""
+    def level(x):
+        e = math.sqrt(sum(v * v for v in x) / len(x)) or 1.0
+        return [v / e for v in x]
+
+    def loop(x):
+        fade, n = int(0.25 * HIT_RATE), len(x) - int(0.25 * HIT_RATE)
+        return [x[i] * math.sqrt(i / fade) + x[n + i] * math.sqrt(1 - i / fade) if i < fade else x[i] for i in range(n)]
+
+    whine, roar = (_recording(game, n) for n in FLYBY)
+    if whine is None or roar is None:
+        n = 4 * HIT_RATE
+        whine = [math.sin(math.tau * 1850.0 * i / HIT_RATE) + 0.4 * v for i, v in enumerate(_far(_noise(n, 11), 5000.0))]
+        roar = _far(_noise(n, 12), 420.0)
+    whine, roar = level(loop(whine)), level(loop(roar))
+    whine_far, roar_far = _far(whine, 1200.0), _far(roar, 350.0)
+
+    def at(x, k, u):
+        return x[k % len(x)] * (1 - u) + x[(k + 1) % len(x)] * u
+
+    c, n, out = SOUND_M_S, int((before + after) * HIT_RATE), []
+    for i in range(n):
+        # When it is heard, and when that was sent: (t - sent) * c = the distance then
+        t = i / HIT_RATE - before + miss / c
+        p, q, r = c * c - speed * speed, -2 * c * c * t, c * c * t * t - miss * miss
+        sent = (-q - math.sqrt(max(q * q - 4 * p * r, 0.0))) / (2 * p)
+        d = math.hypot(miss, speed * sent)
+        ahead = -speed * sent / d
+        off = min(1.0, max(0.0, (d - miss) / 1100.0))
+        place = (sent + 40.0) * HIT_RATE
+        k = int(place)
+        u = place - k
+        front = max(0.0, 0.35 + 0.65 * ahead) ** 1.5
+        behind = 0.16 + 0.84 * max(0.0, min(1.0, 0.35 - ahead)) ** 1.3
+        out.append((miss / d) ** 1.15 * (0.35 * front * (at(whine, k, u) * (1 - off) + at(whine_far, k, u) * off)
+                                         + behind * (at(roar, k, u) * (1 - off) + at(roar_far, k, u) * off * 1.6)))
+    echo = _far(out, 300.0)
+    for late, share in ((0.42, 0.5), (0.95, 0.33), (1.6, 0.2)):
+        k = int(late * HIT_RATE)
+        for i in range(k, n):
+            out[i] += echo[i - k] * share * 0.8
+    top, fade = max(abs(v) for v in out), int(0.5 * HIT_RATE)
+    out = [math.tanh(v / top * 1.7) for v in out]
+    for k in range(fade):
+        out[k] *= k / fade
+        out[-1 - k] *= k / fade
+    return out
+
+
+def _write(path: pathlib.Path, x, rate):
+    if path.name in DRIVE:
+        top = max(abs(v) for v in x)
+        x = [math.tanh(v / top * DRIVE[path.name]) for v in x]
+    top = max(abs(v) for v in x)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(array.array("h", (int(v / top * 30000) for v in x)).tobytes())
+    print(f"  {path.name}: {len(x) / rate:.1f} s -> {path}")
+
+
 def write_sounds(folder: pathlib.Path, game: pathlib.Path | None = None):
     folder.mkdir(parents=True, exist_ok=True)
     for name, make in zip(SOUNDS, (jet_sound, heli_sound, launch_sound)):
@@ -395,13 +589,9 @@ def write_sounds(folder: pathlib.Path, game: pathlib.Path | None = None):
         if game and name in LOOPS and x is None:
             print(f"  {name}: the game's recordings weren't found, so it is made up instead")
         x = x or make()
-        top = max(abs(v) for v in x)
-        with wave.open(str(folder / name), "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(RATE)
-            w.writeframes(array.array("h", (int(v / top * 30000) for v in x)).tobytes())
-        print(f"  {name}: {len(x) / RATE:.1f} s -> {folder / name}")
+        _write(folder / name, x, RATE)
+    _write(folder / "mil_boom.wav", boom_sound(game), HIT_RATE)
+    _write(folder / "mil_flyby.wav", flyby_sound(game), HIT_RATE)
 
 
 if __name__ == "__main__":

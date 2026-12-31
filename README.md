@@ -59,6 +59,7 @@ This repository ships **code only**. Every model, texture and sound is rebuilt o
   - A bar in the banner shows what is left of it.
   - `reaper_toughness` sets how much they can take, and `fight` turns it off.
 - **News helicopters** (`src/news.rs`). Half a minute after a Reaper has landed one comes to film it, and a second a little later. They circle on your side of it, nose towards it, keep clear of every Reaper and fly over towers in their way. They can be shot down; then another comes after a minute and a half. They leave when the Reapers do. `news_helicopters` sets how many there may be, 0 for none.
+- **Crews and searchlights** (`src/craft.rs`, `src/lamp.rs`). Every aircraft has its crew sitting in it, for those who go and look with a free camera. From dusk to dawn (20:00 to 6:30) the helicopters of the news and of the military light up the Reaper they are there for.
 - **The military joins in** (`src/military.rs`). About 20 seconds after a fight or an invasion has begun, fighter jets and an armed helicopter come by themselves and attack.
   - They go for the hull and legs, never for the weak points, and wear a Reaper down to a third of its health at the most. The rest is up to you. The health bar has a mark there while they are about.
   - The Reapers fire at them: about one shot in three goes to an aircraft, and about half of those bring it down. The port is open meanwhile, which is your chance. Another aircraft comes a minute later.
@@ -113,11 +114,12 @@ It does the whole job, start to finish:
 1. Picks up UE Viewer (`umodel`), which you download yourself from [its author's page](https://www.gildor.org/en/projects/umodel): the setup opens the page if it can't find `umodel_win32.zip` in your Downloads folder or beside the script. Installs Pillow. Downloads the other open-source tools: VISE, OpenRAGE and `vgmstream-cli`.
 2. Extracts Sovereign's mesh, animations and 4K textures from ME3 LE (`BioD_Cat002_080Reapers.pcc`), Harbinger's mesh (`BioD_End001_900Facility.pcc`), and the Destroyer's meshes and textures (`BioD_Gth002_999Reaper.pcc`) and animations (`BioD_Kro002_875Reaper.pcc`). The take-off animation comes from `BioD_ProEar_140Invasion.pcc`.
 3. Extracts and decodes the Reaper audio from ME3 LE: the landing horn, 7 hunting horns, beam charge, Harbinger's laser and growls, the Destroyer's own set (24 clips from Rannoch and Tuchanka), and the capital ships' set (46 clips from the Earth prologue, Thessia and London). If Mass Effect 1 LE is installed beside ME3, Sovereign's take-off from Eden Prime comes from there (`snd_PRO_AL.isb`). The sound of a missile being launched is worked out by the setup itself.
-4. Extracts the game's own recordings of its fighter jet and its military helicopter with OpenRAGE, for the aircraft that join in (if they can't be read, the setup makes up sounds instead), and 3 stock GTA VI files:
+4. Extracts the game's own recordings of its fighter jet and its military helicopter with OpenRAGE, for the aircraft that join in (if they can't be read, the setup makes up sounds instead), and 4 stock GTA VI files:
    - `Prop_Am_Camera_Action_01a.#dr` and `am_electronics.#typ`, the model and archetype templates for the body parts.
    - `le_led_diode_02_red.#dr`, the self-lit shader for the beams and projector cores.
+   - `am_lights_misc.#typ`, the template for the searchlights' light.
 5. Converts everything:
-   - 303 `.zdr` + 303 `.ztyp` props (Sovereign 85, Harbinger 92, Destroyer 123, and the military's missile, rocket pods and rockets)
+   - 305 `.zdr` + 305 `.ztyp` props (Sovereign 85, Harbinger 92, Destroyer 123, and the military's missile, rocket pods and rockets, and two searchlights)
    - 20 `.dgtex` textures
    - `src/reaper_anims.bin`, `src/reaper_des_anims.bin`, `src/reaper_sov_shape.bin`, `src/reaper_har_shape.bin`, `src/reaper_des_shape.bin`, `src/parts_gen.rs`, `src/parts_har.rs` and `src/parts_des.rs`
 6. Compiles `ReaperVI.asi`. If a prebuilt `ReaperVI.asi` sits beside the script (a release) and the sizes are the defaults, it uses that instead and needs no Rust.

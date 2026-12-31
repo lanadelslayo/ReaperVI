@@ -13,6 +13,7 @@ mod glide;
 mod harm;
 mod invasion;
 mod jet;
+mod lamp;
 mod keys;
 mod log;
 mod maptypes;

@@ -3092,3 +3092,88 @@ fixed paths among the changes. The setup hasn't been run from scratch with its n
 | `ReaperVI-Setup.exe` | 57,344 B | `8d881e90132e480b21f82e6d684a0fc25ee7bf24386557336b96b0eeb40d3b1e` |
 
 The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.13.0-installed.zip`, 805 files, 146,936,038 B, `811283e4073b9da0c4e06dcb4471156d035b84960760c599bcca27ff7c1f4d07`. It has the released plugin and the assets as installed in Vodka Continued.
+
+## 2026-12-31 — Git history rewritten, commit IDs changed
+
+- **What:** all commits and tags on GitHub got new IDs (`main` `cde6c36` -> `95f0968`), to take personal details out of the commit data and user-folder paths out of this log. Commit IDs in this log were updated to match. Dates, messages and code are the same at every commit.
+- **Checked:** every old commit compared with its new one, `git fsck` clean, a fresh clone scanned, all 9 releases and their files still there.
+- **Backup:** `_backups\git-history-cleanup-20261231\` (local only).
+- Don't push or merge from a copy made before this date. New commits use the GitHub no-reply address.
+
+## 2026-12-31 — Crews, searchlights, bigger blasts and louder jets, and a video at night
+
+**Asked for** after the user's first own fight with Sovereign: people in the helicopters and jets, "more so the helicopters", for those who look with a free camera; missiles that don't "look and sound like pea shooters" for the damage they do; jets that can be heard. Then, on the evening of 2026-12-30: a showcase video at night without text, and searchlights on the helicopters. The user picked the sound `boom_2`. They haven't picked one of the three flybys yet: `fighter_2` is built in. Tested in the night of 2026-12-30 to 31 on Vodka Continued 1.1.5 with VISE 1.2.2, with the user's permission.
+
+**Backups:** `G:\Game Modding\_backups\saves-20261230-night\` (saves, all plugins and their settings, scripts, `vise.ini`; the plugin installed before was 996,864 B, `0840fea5…`). Source: `backup\military-notes-20261230\before\` and `before2\`; the sounds and how they were made in `sounds\` beside them.
+
+**What changed:**
+- **Crews** (`src/craft.rs`): pilot and co-pilot in the Maverick, the Super Volito and the Valkyrie, a pilot in the LAZER; navy pilots in the military's. They are made visible and removed along with their aircraft, wrecks included.
+- **Searchlights** (`src/lamp.rs`, `LAMPS` and `lamp_typ` in `tools/build_military.py`): a prop on the front strut, turned to the Reaper no faster than 0.35 rad/s and wandering over it. The light itself is a `CLightAttrDef` (672 B) in the archetype file, made from the game's `am_lights_misc.#typ`. Near: 20,000 cd, 480 m, for a Destroyer. Far: 150,000 cd, 1,350 m, for the big two. On from 20:00 to 6:30. A helicopter that is still flying in has none until it is within reach.
+- **Blasts** (`src/military.rs`, `src/takeoff.rs`): size 3 to 7 on a Destroyer, and 9 to 45 on the big two, growing with the player's distance up to 1,500 m. The effect is now `exp_air_veh_heli_lod`.
+- **Sounds:** `mil_boom` for each hit (full loudness up to 1 km, heard up to 5 km), `mil_flyby` for a jet that passes within 1.3 km, and a louder `mil_jet`.
+- **Double count** (`src/fight.rs`, `src/military.rs`): missiles of the military that slipped through the hull no longer count as the player's rockets.
+
+**Two mistakes of mine on the way:**
+- **The first searchlights crashed the game** (00:56, and again at 01:03 and 01:06 when provoked): `int3` at `+0x3202C`. The donor lamp casts shadows (flags `0x1180`). For such a light the game lists everything in its cone, here half the city, in memory of which it has 3,072 KB a frame (allocator `+0x31E30`, list builder `+0x25D8030`). With the camera beside a helicopter that rose from 0.6 to over 3 MB. With `0x100` alone it still crashed; with `0x80` alone it peaked at 2.5 MB. Without shadows (`LAMP_FLAGS = 0x1000`, the visible beam only) it is 0.14 to 0.52 MB, the same as with no lamps.
+- **The first big blasts threw debris as big as houses.** `exp_air_veh_plane` flings aircraft parts that grow with it. That can't be seen at night, and stood out in daylight at size 18 to 30. Twelve effects were compared by day at 1,300 m; `exp_air_veh_heli_lod` is fire, sparks and black smoke only, by day, by night and from 200 m.
+
+A crash during start-up at 00:10 was a different one, inside the launcher (`vodka-continued.exe+0x2df1be`). Its cause isn't known.
+
+**Checks:**
+- 0 warnings; `cargo test --release --offline`: 141 passed, 0 failed, 14 ignored.
+- In game with the final build: a Destroyer and Sovereign by day (no debris; 30 hits by the military) and both again at night for the video. No warnings or errors in `ReaperVI.log`, no crash.
+- With the lamps as they are now, but before the last change of the blasts: four minutes each with Sovereign and Harbinger while the camera hopped from helicopter to helicopter, at most 523 KB of the 3,072. Script-made objects: 136, 141, 136 around two rounds with a Destroyer, so nothing is left behind.
+- The booms fall on their flashes, near ones louder. The recorder's sound runs 1.06 s off the picture, not the 0.3 s its own file says; the cuts allow for that.
+- **Not checked:** the setup from scratch with the new models and sounds, LarpMoreBetter, Harbinger with the new blast effect, a mission that starts meanwhile. How the whole mix sounds is for the user to judge: a big fight is loud and dense.
+
+**Afterwards:** the game closed, saves and `ReaperVI.ini` put back and compared with the backup (identical), HDR on again, test scripts removed. The new build stays installed. Not committed, no release.
+
+**Video:** `captures\night-20261231\reapers-at-night-1440p.mp4` (46.5 s, 72,459,963 B) and `-1080p.mp4` (27,453,301 B). No text, minimap or health bar. The big jumps between frames were looked at: explosions and burning wreckage.
+
+| Installed file | Size | SHA-256 |
+|---|---|---|
+| `ReaperVI.asi` | 1,003,008 B | `705cabb5846e89eed830c50934d8a3b179bd41e656e3f1d25d48e70c23427ef3` |
+| `reaper_mil_lamp_near.ztyp` / `_far.ztyp` | 655,376 B each | `cf9f5cac…` / `d15fb436…` |
+| `reaper_mil_lamp_near.zdr` = `_far.zdr` | 54,096 B | `0ea7416c…` |
+| `mil_boom.wav` | 480,044 B | `1fe5def9…` |
+| `mil_flyby.wav` | 864,044 B | `03a3d200…` |
+| `mil_jet.wav` | 970,244 B | `0c6a5d6f…` |
+| `reaper_vi_audio.luau` | 17,223 B | `1486dae5…` |
+
+## 2026-12-31 — The searchlights were far too bright
+
+**The user, about the night video:** "they look far too intense". While the first dimmer version ran, seen through the KVM: "those look far better".
+
+- **Files:** `LAMPS` and `lamp_typ` in `tools/build_military.py`; the two `reaper_mil_lamp_*.ztyp` in `plugins\ReaperVI_assets\`. The plugin is unchanged.
+- **Backup:** `backup\lamp-brightness-20261231\` (the script and the installed files before).
+- **Beam and light:** near 20,000 to 7,000 cd, and the strength of its shaft 8 to 3; far 150,000 to 50,000 cd, and 2 to 0.3. The far beam was still solid white next to a helicopter with 0.7, which is why it went down once more after the user had seen it.
+- **The white star** around a lamp that shines towards the camera was the donor's lens flare: `+404` names the flare, `0` for none. Two other settings were tried first and didn't change it: `+408` (thought to be its share of the light) and `coronaIntensity` at `+372`. The donor has 100 cd, so its flare had grown with the light. With `0` a small glint is left when one looks into the lamp from right in front of it.
+- **The police searchlight** (asked by the user): the lamps are the mod's own. `_DOES_VEHICLE_HAVE_A_SEARCHLIGHT` said no for the police Maverick, the Buzzard, the Valkyrie, the LAZER, the Maverick and the Super Volito when made by a script, and `SET_VEHICLE_SEARCHLIGHT` did nothing. A police helicopter of the game's own in a chase wasn't checked. The game's files do have a `veh_proxy_searchlight.#dr`.
+
+**Checks:** a Destroyer and Sovereign at night with the final files, about 15 minutes, no warnings or errors in `ReaperVI.log`, no crash. The installed files are the ones built from the script as it is now. Saves, `ReaperVI.ini` and HDR put back as before.
+
+**Not solved:** in one take of the version before the last, the picture was smeared to the right and downwards for half a second. It wasn't in the ten other takes of that session, nor seen in the eleven after it. The minimap can't be hidden by a command; the video is filmed at 3840x2160 and cropped to 82%.
+
+**Video, filmed again:** `captures\night-20261231\reapers-at-night-1440p.mp4` (40.6 s, 56,910,792 B) and `-1080p.mp4` (26,673,754 B). The shot of the burning jet is from the first version; no lamp is in it. The first version is in `first-version-lights-too-bright\` beside them.
+
+| Installed file | Size | SHA-256 |
+|---|---|---|
+| `reaper_mil_lamp_near.ztyp` | 655,376 B | `c9e53f58b205d9d0…` |
+| `reaper_mil_lamp_far.ztyp` | 655,376 B | `8265169f610ce25d…` |
+
+### Pending
+- The user's word on the blasts, the sounds (which flyby) and the searchlights. Released as v0.14.0 in the meantime (below).
+- Stage 2 (laser strikes) once they are happy with stage 1.
+
+## 2026-12-31 — v0.14.0: crews, searchlights, bigger blasts, as a release
+
+**Asked for:** "Push it to GitHub and make a new release", and that nothing in it identifies the user.
+
+- **Version:** 0.14.0 in `Cargo.toml`, `Cargo.lock`, `app/ReaperVISetup.cs` and `app/app.manifest`; "Unreleased" in `CHANGELOG.md` became v0.14.0.
+- **Backup:** `backup\release-0.14.0-20261231\before\` (the source and documents before, the 0.13.0 app, the installed plugin and `ReaperVI.ini`).
+
+**Checks:**
+- 0 warnings; `cargo test --release --offline`: 141 passed, 0 failed, 14 ignored.
+- **Full setup from the release zip** (`st22` in the scratch folder, into a made-up launcher, with Python kept away from `G:\Game Modding`, and the tools an earlier check had downloaded): exit 0 in 489 s. 615 assets, 20 textures and 105 sounds, all identical to the installed ones, the two searchlights and the new `mil_boom` and `mil_flyby` among them. The generated files, `reaper_vi_audio.luau` and `ReaperVI.asi` match too. The link it made to the game's data was removed.
+- **Identifying details:** names, emails, user folders and the PC's name were searched for as plain text and as UTF-16, so inside the `.asi` and the `.exe` as well. None in the package, the repo's files, all versions of them in the history, the commits' authors and messages, the text of every release, and the 27 files attached to the older ones. The search was first tried on a file with such details planted in it.
+- **The released `ReaperVI.asi` hasn't been started in game.** It differs from the build tested on 2026-12-31 (`705cabb5…`) in the version number only.

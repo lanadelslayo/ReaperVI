@@ -1,6 +1,22 @@
 # Changelog
 
-Every version of ReaperVI, newest first. v0.8.0, v0.9.0, v0.9.1, v0.10.0, v0.11.0, v0.11.1, v0.11.2, v0.12.0 and v0.13.0 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
+Every version of ReaperVI, newest first. v0.8.0, v0.9.0, v0.9.1, v0.10.0, v0.11.0, v0.11.1, v0.11.2, v0.12.0, v0.13.0 and v0.14.0 were published as [releases](https://github.com/lanadelslayo/ReaperVI/releases); the other versions are commits in this repository. The full development history, with causes, offsets and test results, is in [`MODLOG.md`](MODLOG.md).
+
+## v0.14.0 (2026-12-31)
+
+Run the setup again for this one: there are new models and sounds as well as `ReaperVI.asi`.
+
+### Added
+- **Crews.** Two people sit in every helicopter and a pilot in every jet, and they can be seen from close by.
+- **Searchlights.** From dusk to dawn the helicopters of the news and of the military light up the Reaper they are there for.
+- **A boom for every missile that hits**, heard from kilometres away, and the roar of a jet that passes near you.
+
+### Changed
+- The military's missiles go off in much bigger fireballs. On Sovereign and Harbinger they grow with your distance, so they can be seen from where those are fought.
+- The jets are louder.
+
+### Fixed
+- Some of the military's missiles went through the hull and were then counted as rockets of yours, with your damage.
 
 ## v0.13.0 (2026-12-30)
 

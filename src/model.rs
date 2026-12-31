@@ -418,5 +418,6 @@ pub fn all_models() -> Vec<&'static str> {
         out.extend(c.model.charged_beam.map(|b| b.name));
     }
     out.extend([crate::trail::MISSILE, crate::trail::ROCKET, crate::military::PODS_NAME]);
+    out.extend(crate::lamp::NAMES);
     out
 }

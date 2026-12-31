@@ -73,6 +73,8 @@ pub mod hash {
     pub const GET_ENTITIES_NEAR_POINT: u64 = 0xF9AC_E1E1_A64A_83B4;
     pub const GET_PED_FROM_INDEXED_ITEM: u64 = 0xBF98_232B_C004_EAAC;
     pub const GET_VEHICLE_FROM_INDEXED_ITEM: u64 = 0xE8C8_E64C_1A87_3751;
+    pub const GET_CLOCK_HOURS: u64 = 0x3D4E_6E66_37D3_0DF7;
+    pub const GET_CLOCK_MINUTES: u64 = 0x47DC_2440_B1E9_DDCE;
     pub const GET_MODEL_DIMENSIONS: u64 = 0x2FAB_5818_2347_222A;
     pub const EXPLODE_VEHICLE: u64 = 0x13A8_9628_8A23_1261;
     pub const APPLY_DAMAGE_TO_PED: u64 = 0x29C0_E72B_968E_A831;
@@ -498,6 +500,15 @@ pub fn entities_near(host: HostPtr, pos: [f32; 3], radius: f32, kind: i32) -> Ve
     out
 }
 
+/// The time of day (6.5: half past six in the morning).
+pub fn hour(host: HostPtr) -> Option<f32> {
+    let of = |what: u64| {
+        let mut c = ViseNativeCtxV1::new();
+        host.call_native(what, &mut c).then(|| c.ret_i32() as f32)
+    };
+    Some(of(hash::GET_CLOCK_HOURS)? + of(hash::GET_CLOCK_MINUTES)? / 60.0)
+}
+
 /// A model's length, width and height (m).
 pub fn model_size(host: HostPtr, model: u64) -> Option<[f32; 3]> {
     let (mut lo, mut hi) = (AlignedVec3::default(), AlignedVec3::default());
@@ -662,12 +673,12 @@ pub fn vise_create(host: HostPtr, person: bool, model: u64, pos: [f32; 3], headi
     host.call_native(if person { hash::VISE_CREATE_PED } else { hash::VISE_CREATE_VEHICLE }, &mut c) && c.ret_i32() == 1
 }
 
-/// Puts `ped` at the controls of `heli`, to stay there whatever goes on, and starts it.
-pub fn seat_pilot(host: HostPtr, ped: Entity, heli: Entity) {
+/// Puts `ped` into `seat` of `heli` (-1: at the controls), to stay there whatever goes on, and starts it.
+pub fn seat_pilot(host: HostPtr, ped: Entity, heli: Entity, seat: i32) {
     let mut c = ViseNativeCtxV1::new();
     c.push_handle(ped);
     c.push_handle(heli);
-    c.push_i32(-1);
+    c.push_i32(seat);
     let _ = host.call_native(hash::SET_PED_INTO_VEHICLE, &mut c);
     let mut c = ViseNativeCtxV1::new();
     c.push_handle(ped);

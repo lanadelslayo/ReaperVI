@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use crate::craft::{self, Craft, Now, Why};
 use crate::flight::{self, Flight, Kind, Lies, Side, Subject};
 use crate::jet::{self, Jet};
+use crate::lamp::Lamp;
 use crate::missile::{Flown, Salvo, PAIR_S, REACH_M};
 use crate::natives::{self, Entity};
 use crate::shape::{self, Mark};
@@ -28,6 +29,8 @@ const HELI: u64 = 0x8BE7_2B31_90F3_264E;
 /// tools/build_military.py).
 pub const PODS_NAME: &str = "reaper_mil_pods";
 const PODS: u64 = 0xFF0C_4DCC_3F46_1BE6;
+/// Where its searchlight hangs, on the front strut of the right skid (m to the right, ahead and up of its middle).
+const LAMP_AT: V3 = [1.2, 2.85, -0.9];
 /// How long after a fight or an invasion began the first sets off (s), and how long after it each of the others.
 const FIRST_S: f32 = 20.0;
 const EACH_S: f32 = 4.0;
@@ -46,9 +49,11 @@ const SPARE_M: f32 = 45.0;
 /// Nor at the ports, which are for the player to hit: this much more room than they need (m).
 const PORT_M: f32 = 8.0;
 /// A rocket, as the game counts explosions. How big the sight of it is, against a Destroyer and one of the big two:
-/// those are fought from a kilometre away, where the game's own size can't be seen.
+/// those are fought from a kilometre away, where the game's own size can't be seen. It goes by how far off the player is,
+/// from the first to the second, and is at its biggest from the last on (m): one that fills a tenth of the picture from
+/// there would swallow a player who stands under it. (6 at the most until 2026-12-31: specks, on a Reaper 2 km tall.)
 const ROCKET: i32 = crate::fight::ROCKET;
-const FIREBALL: [f32; 2] = [2.0, 6.0];
+const FIREBALL: [(f32, f32, f32); 2] = [(3.0, 7.0, 350.0), (9.0, 45.0, 1500.0)];
 /// Where one of the game's own may go off next, and how far ahead of it the player is told of that (s of its way).
 const NEXT_S: f32 = 0.08;
 const SOON_S: f32 = 0.2;
@@ -67,8 +72,15 @@ const SOUNDS: [&str; 2] = ["mil_jet", "mil_heli"];
 /// with its aircraft every `MOVE_S`.
 const LOUD_M: [f32; 2] = [800.0, 160.0];
 const HEARD_M: [f32; 2] = [4000.0, 2500.0];
-/// The same for a missile let go.
+/// The same for a missile let go, and for one that hits: the game's own explosions can't be heard a kilometre away.
 const LAUNCH_M: [f32; 2] = [300.0, 3000.0];
+const BOOM_M: [f32; 2] = [1000.0, 5000.0];
+/// A jet that comes past, once each time: this near (m), with the sound begun this long before it is nearest (s), which
+/// is where its recording is at its loudest. And no other within this time (s).
+const PAST_M: f32 = 1300.0;
+const PAST_S: f32 = 3.9;
+const PAST_AGAIN_S: f32 = 14.0;
+const FLYBY_M: [f32; 2] = [700.0, 3000.0];
 const ROAR_S: f32 = 9.4;
 const MOVE_S: f32 = 0.1;
 
@@ -197,12 +209,29 @@ struct Roar {
     t: Option<f32>,
     second: bool,
     move_t: f32,
+    /// Until it may be heard coming past again (s).
+    past_t: f32,
+}
+
+/// How long until something that flies like this is nearest to the player (s), and how near that is (m).
+fn passes(at: V3, vel: V3, player: V3) -> (f32, f32) {
+    let to: V3 = std::array::from_fn(|k| player[k] - at[k]);
+    let speed2 = vel.iter().map(|v| v * v).sum::<f32>().max(1.0);
+    let t = (0..3).map(|k| to[k] * vel[k]).sum::<f32>() / speed2;
+    (t, far(std::array::from_fn(|k| at[k] + vel[k] * t), player))
+}
+
+/// How big the blast of a missile looks to a player this far off.
+fn fireball(big: bool, off: f32) -> f32 {
+    let (least, most, from) = FIREBALL[big as usize];
+    (most * off / from).clamp(least, most)
 }
 
 struct Plane {
     who: String,
     nth: usize,
     craft: Craft,
+    lamp: Lamp,
     flies: Flies,
     /// The Reaper it attacks, and where that was last.
     foe: usize,
@@ -243,8 +272,8 @@ struct Missile {
     /// That Reaper has gone.
     lost: bool,
     force: f32,
-    /// How big its blast looks.
-    size: f32,
+    /// The Reaper it is for is one of the big two.
+    big: bool,
 }
 
 struct Force {
@@ -338,6 +367,7 @@ impl Force {
     fn gone(&mut self, host: HostPtr) {
         for mut p in self.places.iter_mut().filter_map(|p| p.plane.take()) {
             p.roar.stop(host, matches!(p.flies, Flies::Heli { .. }) as usize, p.nth);
+            p.lamp.away(host);
             p.craft.away(host);
         }
         self.missiles.clear();
@@ -450,7 +480,7 @@ impl Force {
             reaper::emit_audio(host, "mil_launch", flown.at, LAUNCH_M[0], LAUNCH_M[1], config::current().audio_volume);
         }
         self.count += 1;
-        self.missiles.push(Missile { id: self.count, body, flown, mark, aim, lost: false, force: foe.force, size: FIREBALL[!small(&foe.sub) as usize] });
+        self.missiles.push(Missile { id: self.count, body, flown, mark, aim, lost: false, force: foe.force, big: !small(&foe.sub) });
     }
 
     fn fly_missiles(&mut self, host: HostPtr, dt: f32, player: V3) -> Vec<Hit> {
@@ -478,11 +508,14 @@ impl Force {
                     let at = there.filter(|at| !(m.flown.stopped(*at) && blast(*at)));
                     if let Some(at) = at {
                         if m.flown.slipped(at) {
-                            // Nothing there was solid. Its blast is the mod's then, and the game's is out of sight
+                            // Nothing there was solid. Its blast is the mod's then, and the game's is out of sight. That
+                            // may still go off before it is stowed, and is no rocket of the player's
+                            let soon: V3 = std::array::from_fn(|k| at[k] + m.flown.vel[k] * NEXT_S);
+                            crate::fight::went_through(at, soon, ROCKET);
                             trails.over(host, m.id);
                             if far(m.aim, player) > SPARE_M {
                                 natives::add_explosion(host, m.aim, ROCKET, 1.0, 0.15);
-                                crate::takeoff::fireball(host, m.aim, m.size);
+                                goes_off(host, m.aim, m.big, player);
                             }
                             if !m.lost {
                                 hits.push(Hit { id: m.mark.id, at: m.aim, force: m.force });
@@ -508,7 +541,7 @@ impl Force {
                     let at = m.flown.at;
                     trails.over(host, m.id);
                     crate::fight::went_off(at, ROCKET);
-                    crate::takeoff::fireball(host, at, m.size);
+                    goes_off(host, at, m.big, player);
                     if !m.lost && shape::near(m.mark.id, at, BLAST_M) {
                         hits.push(Hit { id: m.mark.id, at, force: m.force });
                     } else {
@@ -536,7 +569,7 @@ impl Force {
             trails.over(host, m.id);
             if far(at, player) > SPARE_M {
                 natives::add_explosion(host, at, ROCKET, 1.0, 0.15);
-                crate::takeoff::fireball(host, at, m.size);
+                goes_off(host, at, m.big, player);
             }
             if hit {
                 hits.push(Hit { id: m.mark.id, at, force: m.force });
@@ -546,6 +579,12 @@ impl Force {
         crate::fight::in_flight(ways);
         hits
     }
+}
+
+/// What is seen and heard of a missile that went off.
+fn goes_off(host: HostPtr, at: V3, big: bool, player: V3) {
+    crate::takeoff::hit(host, at, fireball(big, far(at, player)));
+    reaper::emit_audio(host, "mil_boom", at, BOOM_M[0], BOOM_M[1], config::current().audio_volume);
 }
 
 impl Plane {
@@ -570,9 +609,12 @@ impl Plane {
         let (name, model) = if kind == Kind::Jet { ("jet", JET) } else { ("helicopter", HELI) };
         let who = format!("military: {name} {}", nth + 1);
         log::info(&format!("{who} sets off for {} from {:.0} m away ({:.0} m up)", foe.tag, gap(at, player), at[2]));
-        let craft = Craft::new(who.clone(), model, kind);
+        // (There is one seat in a LAZER)
+        let crew = if kind == Kind::Heli { craft::NAVY_PILOTS } else { &craft::NAVY_PILOTS[..1] };
+        let craft = Craft::new(who.clone(), model, kind, crew);
         Plane {
             craft: if kind == Kind::Heli { craft.with(PODS) } else { craft },
+            lamp: Lamp::new(nth + 3),
             who,
             nth,
             flies,
@@ -622,6 +664,12 @@ impl Plane {
                 }
                 Now::Coming | Now::Flies => {}
             }
+        }
+        if heli == 1 {
+            let sub = Some(self.sub).filter(|_| gone.is_none() && self.leaves.is_none() && self.craft.flies());
+            self.lamp.tick(host, dt, &self.craft.lies(), LAMP_AT, sub.as_ref(), player);
+        } else if gone.is_none() && self.craft.flies() {
+            self.roar.past(host, dt, &self.craft.lies(), player);
         }
         match gone {
             None => self.roar.tick(host, dt, heli, self.nth, self.craft.lies().at, player),
@@ -728,6 +776,18 @@ impl Roar {
         }
     }
 
+    /// A jet that is about to come past the player is heard doing it.
+    fn past(&mut self, host: HostPtr, dt: f32, lies: &Lies, player: V3) {
+        self.past_t -= dt;
+        let (t, near) = passes(lies.at, lies.vel, player);
+        if self.past_t > 0.0 || near > PAST_M || !(PAST_S - 0.4..=PAST_S).contains(&t) {
+            return;
+        }
+        self.past_t = PAST_AGAIN_S;
+        let there: V3 = std::array::from_fn(|k| lies.at[k] + lies.vel[k] * t);
+        reaper::emit_audio(host, "mil_flyby", there, FLYBY_M[0], FLYBY_M[1], config::current().audio_volume);
+    }
+
     fn stop(&mut self, host: HostPtr, heli: usize, nth: usize) {
         if self.t.take().is_some() {
             for second in [false, true] {
@@ -787,6 +847,26 @@ mod tests {
         for d in [500.0, 1000.0, 1500.0, 2000.0] {
             assert!(left(LOUD_M[1], HEARD_M[1], d) < left(LOUD_M[0], HEARD_M[0], d));
         }
+    }
+
+    #[test]
+    fn a_hit_is_seen_and_heard_from_where_it_is_fought() {
+        // A Reaper 2 km tall is fought from some 900 m away, up to 1600 m
+        assert!(left(BOOM_M[0], BOOM_M[1], 900.0) == 1.0 && left(BOOM_M[0], BOOM_M[1], 1600.0) > 0.6);
+        assert_eq!((fireball(true, 900.0), fireball(true, 1600.0)), (27.0, 45.0));
+        // Nearer by, it takes up no more of the picture than from there, down to the least
+        assert_eq!((fireball(true, 450.0), fireball(true, 60.0)), (13.5, 9.0));
+        assert_eq!((fireball(false, 100.0), fireball(false, 350.0), fireball(false, 2000.0)), (3.0, 7.0, 7.0));
+    }
+
+    #[test]
+    fn a_jet_is_heard_coming_past() {
+        // Straight at the player's side, 300 m off, from 1700 m away at 170 m/s
+        let (t, near) = passes([300.0, -1700.0, 0.0], [0.0, 170.0, 0.0], [0.0; 3]);
+        assert!((t - 10.0).abs() < 1e-3 && (near - 300.0).abs() < 1e-2);
+        // One that has been past isn't coming any more
+        assert!(passes([300.0, 100.0, 0.0], [0.0, 170.0, 0.0], [0.0; 3]).0 < 0.0);
+        assert!(left(FLYBY_M[0], FLYBY_M[1], PAST_M) > 0.5);
     }
 
     #[test]

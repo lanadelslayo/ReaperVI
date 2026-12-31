@@ -20,6 +20,7 @@ pub const FIRE: &str = "ent_amb_fire_refinery_stack";
 /// The game's explosions, of which these two look best blown up.
 const BLASTS: &str = "exp_core";
 const BLAST: [&str; 2] = ["exp_air_veh_plane", "exp_grd_petrol_pump"];
+const HIT: &str = "exp_air_veh_heli_lod";
 /// A dense, fast plume, for the vents.
 const VENT: &str = "ent_amb_smoke_factory_stack_thick_lrg";
 const VENT_SIZE: f32 = 2.4;
@@ -75,6 +76,15 @@ pub fn blasts_ready(host: HostPtr) {
 /// The sight of an aircraft that blows up, `size` times as big as the game has it.
 pub fn fireball(host: HostPtr, at: V3, size: f32) {
     blast(host, 0, at, size);
+}
+
+/// The sight of a missile that hits, `size` times as big as the game has it: fire and black smoke and nothing else. The
+/// one of an aircraft throws bits of it about, and those grow with it: at 30 there were plates as big as a house in the
+/// sky around Sovereign.
+pub fn hit(host: HostPtr, at: V3, size: f32) {
+    if natives::ptfx_loaded(host, joaat(BLASTS)) {
+        natives::trigger_ptfx(host, joaat(BLASTS), joaat(HIT), at, size);
+    }
 }
 
 /// The sight of an explosion `size` times as big as the game has it; the `i`th of a row.

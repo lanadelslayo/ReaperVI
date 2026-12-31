@@ -41,7 +41,7 @@ pub struct Subject {
 }
 
 impl Subject {
-    fn big(&self) -> bool {
+    pub fn big(&self) -> bool {
         self.s > 2.0
     }
     /// How far from its middle nothing of it reaches at the height they fly (m).

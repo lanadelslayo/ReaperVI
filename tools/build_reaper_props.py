@@ -1369,7 +1369,7 @@ def main():
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ap = argparse.ArgumentParser(description="Build one Reaper class's RAGE9 props, the .dgtex textures, and its Rust part table (Sovereign also writes the shared animations)")
     ap.add_argument("--class", dest="cls", choices=sorted([*CLASS_PROFILES, "military"]), default="sovereign",
-                    help="\"military\" builds the missile and the rocket pods (tools/build_military.py), which need nothing from ME3")
+                    help="\"military\" builds the missiles, rocket pods and searchlights (tools/build_military.py), which need nothing from ME3")
     ap.add_argument("--vise-dir", default=DEFAULT_VISE_DIR, help="Path to local VISE repo clone")
     ap.add_argument("--psk", default=None, help="Path to extracted SovereignA_MDL.psk or HarbingerA_MDL.psk")
     ap.add_argument("--psa", default=PSA_PATH, help="Path to extracted BioAnimSetData_0.psa")
@@ -1377,6 +1377,8 @@ def main():
     ap.add_argument("--tex-dir", default=TEX_DIR, help="Directory with extracted SovereignA_*_{Diff,Norm,Spec}.png")
     ap.add_argument("--donor-dr", default=DONOR_DR, help="Path to extracted Prop_Am_Camera_Action_01a.#dr")
     ap.add_argument("--donor-typ", default=DONOR_TYP, help="Path to extracted am_electronics.#typ")
+    ap.add_argument("--lamp-typ", default=str(_REPO / ".work" / "donor" / "am_lights_misc.#typ"),
+                    help="Military only: path to extracted am_lights_misc.#typ (the light of the helicopters' searchlights)")
     ap.add_argument("--emissive-donor", default=EMISSIVE_DONOR_DR,
                     help="Path to extracted le_led_diode_02_red.#dr (self-lit shader for the beams and projector cores)")
     ap.add_argument("--stock-pool", required=True, help="Path to GTA VI data/ttdb/props/ttdb_props_1_3.ttpf")

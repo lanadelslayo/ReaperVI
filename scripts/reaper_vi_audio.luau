@@ -27,10 +27,12 @@ local CLIPS: { [string]: string } = {
     sov_laser_a = "reaper_vi_audio/sov_laser_a.wav",
     sov_laser_b = "reaper_vi_audio/sov_laser_b.wav",
     -- The military's, made by the setup (tools/build_military.py): a jet and a helicopter, moved along as they play, and
-    -- a launch
+    -- a launch; a missile that hits, and a jet that comes past
     mil_jet = "reaper_vi_audio/mil_jet.wav",
     mil_heli = "reaper_vi_audio/mil_heli.wav",
     mil_launch = "reaper_vi_audio/mil_launch.wav",
+    mil_boom = "reaper_vi_audio/mil_boom.wav",
+    mil_flyby = "reaper_vi_audio/mil_flyby.wav",
 }
 
 -- These pick one of `<file>_1..n` at random, never the same one twice running: "horn" (hunting,

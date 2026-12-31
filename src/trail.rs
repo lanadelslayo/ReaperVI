@@ -223,7 +223,7 @@ impl Prop {
     }
 
     /// Shows it there, pointing that way.
-    fn show(&mut self, host: HostPtr, at: V3, way: V3) {
+    pub fn show(&mut self, host: HostPtr, at: V3, way: V3) {
         if !handle_valid(self.e) {
             return;
         }

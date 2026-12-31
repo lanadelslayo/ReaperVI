@@ -72,6 +72,8 @@ DONOR_DR_RPF_PATH = "levels.rpf/levels/americas/props/electronics/am_electronics
 DONOR_TYP_RPF_PATH = "levels.rpf/levels/americas/props/electronics/am_electronics_metadata.rpf/am_electronics.#typ"
 # Self-lit (emissive) shader donor for the beam rods and projector cores
 EMISSIVE_DONOR_RPF_PATH = "levels.rpf/levels/americas/props/lighting/am_lights_emitters.rpf/le_led_diode_02_red.#dr"
+# The light of the helicopters' searchlights (LAMP_DONOR in tools/build_military.py)
+LAMP_TYP_RPF_PATH = "levels.rpf/levels/americas/props/lighting/am_lights_misc_metadata.rpf/am_lights_misc.#typ"
 
 
 def audio_pack_names() -> list[str]:
@@ -85,7 +87,7 @@ def audio_pack_names() -> list[str]:
 
 
 def military(what: str):
-    """What tools/build_military.py makes, its "MODELS" or its "SOUNDS", and what it makes the sounds from: "GAME", "LOOPS"."""
+    """What tools/build_military.py makes, its "MODELS" or its "SOUNDS", and what it makes the sounds from: "GAME", "RECORDINGS"."""
     sys.path.insert(0, str(REPO_ROOT / "tools"))
     try:
         import build_military
@@ -778,9 +780,9 @@ def extract_me3_audio(me3_dir: pathlib.Path, vgmstream_exe: pathlib.Path, out_fi
 
 
 def extract_gta6_sounds(openrage_exe: pathlib.Path, gta6_dir: pathlib.Path, out_dir: pathlib.Path, force: bool) -> pathlib.Path | None:
-    """The game's own recordings of the jet and the helicopter, as .wav. None if they can't be had: the sounds are then
+    """The game's own recordings of the jet, the helicopter and explosions, as .wav. None if they can't be had: the sounds are then
     made up by tools/build_military.py."""
-    wanted = [number for parts in military("LOOPS").values() for number, _ in parts]
+    wanted = military("RECORDINGS")
     if force or not all(any(out_dir.rglob(f"*{n}.wav")) for n in wanted):
         out_dir.mkdir(parents=True, exist_ok=True)
         for awc in military("GAME"):
@@ -789,22 +791,22 @@ def extract_gta6_sounds(openrage_exe: pathlib.Path, gta6_dir: pathlib.Path, out_
             except (RuntimeError, OSError) as e:
                 print(f"  {e}")
     if not all(any(out_dir.rglob(f"*{n}.wav")) for n in wanted):
-        needs_attention("GTA VI's own jet and helicopter sounds could not be read from your copy of the game. The military "
-                        "aircraft get made-up sounds instead; everything else is as it should be.")
+        needs_attention("GTA VI's own jet, helicopter and explosion sounds could not be read from your copy of the game. The "
+                        "military gets made-up sounds instead; everything else is as it should be.")
         return None
-    print(f"  GTA VI's own jet and helicopter sounds: ready -> {out_dir}")
+    print(f"  GTA VI's own jet, helicopter and explosion sounds: ready -> {out_dir}")
     return out_dir
 
 
 def extract_gta6_donor(openrage_exe: pathlib.Path, gta6_dir: pathlib.Path, donor_dir: pathlib.Path, force: bool):
-    names = ("Prop_Am_Camera_Action_01a.#dr", "am_electronics.#typ", "le_led_diode_02_red.#dr")
+    names = ("Prop_Am_Camera_Action_01a.#dr", "am_electronics.#typ", "le_led_diode_02_red.#dr", "am_lights_misc.#typ")
     found = [None if force else find_file_recursive(donor_dir, n) for n in names]
     if all(found):
         print(f"  Stock GTA VI donors already extracted: {', '.join(p.name for p in found)}")
         return tuple(found)
 
     donor_dir.mkdir(parents=True, exist_ok=True)
-    for rpf_path in (DONOR_DR_RPF_PATH, DONOR_TYP_RPF_PATH, EMISSIVE_DONOR_RPF_PATH):
+    for rpf_path in (DONOR_DR_RPF_PATH, DONOR_TYP_RPF_PATH, EMISSIVE_DONOR_RPF_PATH, LAMP_TYP_RPF_PATH):
         run_checked([str(openrage_exe), "--game", str(gta6_dir), "extract", rpf_path, "-o", str(donor_dir)])
 
     found = [find_file_recursive(donor_dir, n) for n in names]
@@ -879,6 +881,7 @@ def convert_reaper_assets(
     donor_dr: pathlib.Path,
     donor_typ: pathlib.Path,
     emissive_donor: pathlib.Path,
+    lamp_typ: pathlib.Path,
     stock_pool: pathlib.Path,
     stream_out: pathlib.Path,
     dgtex_out: pathlib.Path,
@@ -908,6 +911,7 @@ def convert_reaper_assets(
             "--donor-dr", str(donor_dr),
             "--donor-typ", str(donor_typ),
             "--emissive-donor", str(emissive_donor),
+            "--lamp-typ", str(lamp_typ),
             "--stock-pool", str(stock_pool),
             "--height", str(height),
             "--out", str(stream_out),
@@ -1391,7 +1395,7 @@ def main():
         audio_final_dir = extract_me3_audio(me3_dir, vgmstream_exe, work_dir / "audio" / "final", force=args.force)
 
     banner(4, total_steps, "Extracting stock GTA VI prop donors with OpenRAGE")
-    donor_dr, donor_typ, emissive_donor = extract_gta6_donor(openrage_exe, gta6_dir, work_dir / "donor", force=args.force)
+    donor_dr, donor_typ, emissive_donor, lamp_typ = extract_gta6_donor(openrage_exe, gta6_dir, work_dir / "donor", force=args.force)
     game_sounds = extract_gta6_sounds(openrage_exe, gta6_dir, work_dir / "game_sounds", force=args.force)
 
     tables_before = part_tables_digest()
@@ -1404,6 +1408,7 @@ def main():
         donor_dr=donor_dr,
         donor_typ=donor_typ,
         emissive_donor=emissive_donor,
+        lamp_typ=lamp_typ,
         stock_pool=stock_pool,
         stream_out=work_dir / "rage9_stream",
         dgtex_out=work_dir / "dgtex_out",

@@ -1,12 +1,13 @@
 //! News helicopters: a while after a Reaper has landed they come in from afar, film it from a safe distance on the
 //! player's side of it, and leave when it does. They can be shot down, and after a time another one comes.
 //!
-//! The helicopters themselves are in `craft.rs`, how they fly in `flight.rs`.
+//! The helicopters themselves are in `craft.rs`, how they fly in `flight.rs`, their searchlights in `lamp.rs`.
 
 use std::sync::Mutex;
 
 use crate::craft::{self, Craft, Now, Why};
 use crate::flight::{self, Flight, Kind, Side, Subject};
+use crate::lamp::Lamp;
 use crate::vise_abi::HostPtr;
 use crate::{clear, log};
 
@@ -14,6 +15,9 @@ type V3 = [f32; 3];
 
 /// The first is a Maverick, which comes in the stripes of a TV station; the second a rival's Super Volito.
 const MODELS: [u64; 2] = [0x7261_F9EA_A39B_720E, 0x1B71_D290_1009_EB57];
+/// Where their searchlights hang: on the front strut of the right skid (m to the right, ahead and up of the
+/// middle; from pictures taken in the game 2026-12-31).
+const LAMP_AT: [V3; 2] = [[1.15, 1.15, -0.6], [1.1, 1.3, -1.0]];
 /// The most there can be.
 pub const MOST: usize = 3;
 /// How long after the first landing each of them sets off (s), and how long after one was shot down the next does.
@@ -35,6 +39,7 @@ pub struct Landed {
 
 struct Heli {
     craft: Craft,
+    lamp: Lamp,
     flight: Flight,
     side: Side,
     /// The Reaper it films, by its number, and for how long.
@@ -102,6 +107,7 @@ pub fn shutdown(host: HostPtr) {
 
 fn all_gone(host: HostPtr, places: &mut Vec<Place>) {
     for mut h in places.drain(..).filter_map(|p| p.heli) {
+        h.lamp.away(host);
         h.craft.away(host);
     }
 }
@@ -114,7 +120,8 @@ impl Heli {
         let at = flight::come_from(to, player, &subs, &mut craft::top_of(host));
         log::info(&format!("news: helicopter {} sets off for {} from {:.0} m away ({:.0} m up)", nth + 1, r.tag, gap(at, player), at[2]));
         Heli {
-            craft: Craft::new(format!("news: helicopter {}", nth + 1), MODELS[nth % MODELS.len()], Kind::Heli),
+            craft: Craft::new(format!("news: helicopter {}", nth + 1), MODELS[nth % MODELS.len()], Kind::Heli, craft::PILOTS),
+            lamp: Lamp::new(nth),
             flight: Flight::towards(at, to),
             side,
             films: r.id,
@@ -131,10 +138,14 @@ impl Heli {
             self.fly(host, dt, nth, all, player, wanted, taken);
         }
         if self.leaves.is_some_and(|(t, _)| t > GONE_S || gap(self.flight.at, player) > GONE_M) {
+            self.lamp.away(host);
             self.craft.away(host);
             return Some(RETRY_S);
         }
-        match self.craft.tick(host, dt, &self.flight.lies(), wanted, player) {
+        let now = self.craft.tick(host, dt, &self.flight.lies(), wanted, player);
+        let films = all.iter().find(|r| r.id == self.films && self.leaves.is_none() && self.craft.flies());
+        self.lamp.tick(host, dt, &self.craft.lies(), LAMP_AT[nth % MODELS.len()], films.map(|r| &r.sub), player);
+        match now {
             Now::Gone(Why::ShotDown | Why::TakenByTheGame) => Some(AGAIN_S),
             Now::Gone(Why::NotMade | Why::NotWanted) => Some(RETRY_S),
             Now::Coming | Now::Flies | Now::Falls => None,

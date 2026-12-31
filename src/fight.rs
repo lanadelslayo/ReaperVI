@@ -94,6 +94,15 @@ pub fn went_off(at: V3, tag: i32) {
     remember_for(at, tag, ON_ITS_WAY_M, WENT_OFF_FOR);
 }
 
+/// One went through the spot it was meant for, which wasn't solid. It is at `now`, and goes off by `soon` if it does.
+pub fn went_through(now: V3, soon: V3, tag: i32) {
+    let steps = (dist(now, soon) / ON_ITS_WAY_M).ceil().max(1.0) as usize;
+    for k in 0..=steps {
+        let t = k as f32 / steps as f32;
+        went_off(std::array::from_fn(|i| now[i] + (soon[i] - now[i]) * t), tag);
+    }
+}
+
 fn remember(at: V3, tag: i32, reach: f32) {
     remember_for(at, tag, reach, OURS_FOR);
 }
@@ -380,6 +389,21 @@ mod tests {
         let left = h.share();
         assert_eq!(h.take_help(20.0), Blow::Nothing);
         assert_eq!(h.share(), left);
+    }
+
+    #[test]
+    fn one_that_went_through_its_spot_is_the_militarys_wherever_it_goes_off() {
+        // Sovereign, 2026-12-30: 3 of 42 went through a spot that wasn't solid and off 27 to 36 m behind it, where they
+        // took 4% as rockets of the player's
+        let (spot, now, soon) = ([-4423.0, 5582.0, 742.0], [-4450.0, 5582.0, 742.0], [-4477.0, 5582.0, 742.0]);
+        went_through(now, soon, 38);
+        for x in [-4450.0, -4459.0, -4463.5, -4470.0, -4480.0] {
+            assert!(is_ours([x, 5585.0, 745.0], 38), "{x}");
+        }
+        assert!(!is_ours([-4459.0, 5582.0, 742.0], 0), "a grenade there is somebody else's");
+        assert!(!is_ours([-4459.0, 5600.0, 742.0], 38) && !is_ours(spot, 38), "a rocket beside its way still counts");
+        std::thread::sleep(Duration::from_millis(1100));
+        assert!(!is_ours([-4459.0, 5582.0, 742.0], 38), "nor for longer than it takes");
     }
 
     #[test]

@@ -15,7 +15,10 @@ use crate::{clear, log, pools, shape, trail};
 
 type V3 = [f32; 3];
 
-const PILOT: u64 = 0x4C77_34F5_0820_B5A9;
+/// Who can sit in one: `s_m_x_aa_airplanepilot_00` and, in a flight suit, `s_m_x_aa_navypilot_00`. The first is at the
+/// controls, the second beside them.
+pub const PILOTS: &[u64] = &[0x4C77_34F5_0820_B5A9; 2];
+pub const NAVY_PILOTS: &[u64] = &[0x6CDD_53B4_F85A_54FC; 2];
 /// How long the game gets for each step of making one (s), and how often it is asked.
 const PATIENCE_S: f32 = 12.0;
 const ASK_S: f32 = 0.2;
@@ -33,7 +36,7 @@ const BLAST: i32 = 6;
 /// How it is with one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Now {
-    /// The game is still making it, or its pilot.
+    /// The game is still making it, or its crew.
     Coming,
     Flies,
     /// Shot down, on its way to the ground.
@@ -54,7 +57,8 @@ pub enum Why {
 enum Stage {
     /// Its model is being loaded, then the game is asked for it; for so long.
     Making(f32),
-    Pilot(f32),
+    /// The game is asked for one of the crew after the other; for so long, and who is next.
+    Crew(f32, usize),
     Flies,
     /// Shot down. `true` once it has struck something on its way.
     Falls(Fall, bool),
@@ -70,7 +74,9 @@ pub struct Craft {
     asked: bool,
     ask_t: f32,
     craft: Entity,
-    pilot: Entity,
+    /// Who is to sit in it, and who does.
+    crew: &'static [u64],
+    people: Vec<Entity>,
     lies: Lies,
     care_t: f32,
     /// How often it has been told to take its wheels in.
@@ -109,7 +115,7 @@ impl Hung {
 /// One that came down. The game doesn't clear these away by itself (`clear.rs`).
 struct Wreck {
     craft: Entity,
-    pilot: Entity,
+    people: Vec<Entity>,
     at: V3,
     age: f32,
     /// The effect of it burning, 0 once it is out.
@@ -144,7 +150,7 @@ pub fn tidy(host: HostPtr, dt: f32, player: V3) {
         l.age += dt;
         let Some(e) = find(host, l.at, l.model, l.kind) else { return l.age < PATIENCE_S };
         log::info("craft: took away one that was no longer wanted when it was made");
-        if l.kind == natives::NEAR_PEDS { take(host, [0, 0], e) } else { take(host, e, [0, 0]) }
+        if l.kind == natives::NEAR_PEDS { take(host, [0, 0], &[e]) } else { take(host, e, &[]) }
         false
     });
     WRECKS.lock().unwrap_or_else(|e| e.into_inner()).retain_mut(|w| {
@@ -159,7 +165,7 @@ pub fn tidy(host: HostPtr, dt: f32, player: V3) {
             natives::stop_ptfx(host, std::mem::take(&mut w.fire));
         }
         if !stays {
-            take(host, w.craft, w.pilot);
+            take(host, w.craft, &w.people);
         }
         stays
     });
@@ -168,19 +174,19 @@ pub fn tidy(host: HostPtr, dt: f32, player: V3) {
 pub fn clear_wrecks(host: HostPtr) {
     for w in WRECKS.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
         natives::stop_ptfx(host, w.fire);
-        take(host, w.craft, w.pilot);
+        take(host, w.craft, &w.people);
     }
 }
 
 /// Takes an aircraft away, whoever is in it first.
-fn take(host: HostPtr, craft: Entity, pilot: Entity) {
-    if natives::handle_valid(pilot) && natives::does_entity_exist(host, pilot) {
-        natives::delete_ped(host, pilot);
+fn take(host: HostPtr, craft: Entity, people: &[Entity]) {
+    for p in people.iter().filter(|p| natives::handle_valid(**p) && natives::does_entity_exist(host, **p)) {
+        natives::delete_ped(host, *p);
     }
     if natives::handle_valid(craft) && natives::does_entity_exist(host, craft) {
         clear::vehicle(craft);
     }
-    OURS.lock().unwrap_or_else(|e| e.into_inner()).retain(|e| *e != craft && *e != pilot);
+    OURS.lock().unwrap_or_else(|e| e.into_inner()).retain(|e| *e != craft && !people.contains(e));
 }
 
 /// One of `model` that was made to order, near `at`, and isn't anybody's yet.
@@ -192,7 +198,8 @@ fn find(host: HostPtr, at: V3, model: u64, kind: i32) -> Option<Entity> {
 }
 
 impl Craft {
-    pub fn new(who: String, model: u64, kind: Kind) -> Craft {
+    /// `crew`: the models of those who sit in it, the pilot first.
+    pub fn new(who: String, model: u64, kind: Kind, crew: &'static [u64]) -> Craft {
         Craft {
             who,
             model,
@@ -201,7 +208,8 @@ impl Craft {
             asked: false,
             ask_t: 0.0,
             craft: [0, 0],
-            pilot: [0, 0],
+            crew,
+            people: Vec::new(),
             lies: Lies::default(),
             care_t: 0.0,
             wheels: 0,
@@ -250,7 +258,7 @@ impl Craft {
 
     /// Whoever flies it.
     pub fn pilot(&self) -> Option<Entity> {
-        Some(self.pilot).filter(|p| self.flies() && natives::handle_valid(*p))
+        self.people.first().copied().filter(|_| self.flies())
     }
 
     /// Where it is and how it lies, also as it falls.
@@ -272,8 +280,8 @@ impl Craft {
         self.still_coming();
         self.strip(host);
         natives::stop_ptfx(host, std::mem::take(&mut self.fire));
-        take(host, self.craft, self.pilot);
-        (self.craft, self.pilot, self.asked) = ([0, 0], [0, 0], false);
+        take(host, self.craft, &std::mem::take(&mut self.people));
+        (self.craft, self.asked) = ([0, 0], false);
     }
 
     /// One frame. `lies`: where it is to be, unless it is falling. Once it says `Gone`, there is nothing left to
@@ -307,37 +315,46 @@ impl Craft {
                     natives::done_with_model(host, self.model);
                     crate::takeoff::Show::get_ready(host); // Its fire, should it be shot down
                     self.asked = false;
-                    self.stage = Stage::Pilot(0.0);
+                    self.stage = Stage::Crew(0.0, 0);
                 }
                 Now::Coming
             }
-            Stage::Pilot(t) => {
-                self.stage = Stage::Pilot(t + dt);
-                if let Some(e) = self.make(host, dt, PILOT, natives::NEAR_PEDS) {
-                    self.pilot = e;
+            Stage::Crew(t, nth) => {
+                self.stage = Stage::Crew(t + dt, nth);
+                let made = self.make(host, dt, self.crew[nth], natives::NEAR_PEDS);
+                if let Some(e) = made {
+                    self.people.push(e);
                     natives::set_entity_as_mission_entity(host, e);
-                    natives::seat_pilot(host, e, self.craft);
+                    natives::seat_pilot(host, e, self.craft, nth as i32 - 1);
+                    // (VISE makes them unseen: until 2026-12-31 every seat looked empty)
+                    natives::set_entity_visible(host, e, true);
                     if self.kind == Kind::Jet {
                         natives::arm_pilot(host, e);
                     }
-                } else if t < PATIENCE_S {
+                    if nth + 1 < self.crew.len() {
+                        (self.stage, self.asked) = (Stage::Crew(0.0, nth + 1), false);
+                    }
+                }
+                if t < PATIENCE_S && self.people.len() < self.crew.len() {
                     self.put(host);
                     return Now::Coming;
                 }
-                natives::done_with_model(host, PILOT);
-                if !natives::handle_valid(self.pilot) {
+                for model in self.crew {
+                    natives::done_with_model(host, *model);
+                }
+                if made.is_none() {
                     self.still_coming();
                 }
                 self.asked = false;
-                let (h, manned) = (self.craft, natives::handle_valid(self.pilot));
-                log::info(&format!("{} is in the air, handle={:#x}:{:#x}{}", self.who, h[0], h[1], if manned { "" } else { ", with nobody in it" }));
+                let (h, manned) = (self.craft, self.people.len());
+                log::info(&format!("{} is in the air, handle={:#x}:{:#x}, {manned} of {} in it", self.who, h[0], h[1], self.crew.len()));
                 self.stage = Stage::Flies;
                 self.put(host);
                 Now::Flies
             }
             Stage::Flies => {
                 let hurt = self.struck || natives::is_entity_dead(host, self.craft) || !natives::is_vehicle_driveable(host, self.craft);
-                if hurt || natives::handle_valid(self.pilot) && natives::is_entity_dead(host, self.pilot) {
+                if hurt || self.people.first().is_some_and(|p| natives::is_entity_dead(host, *p)) {
                     log::info(&format!("{} is shot down, {:.0} m from the player", self.who, gap(self.lies.at, player)));
                     crate::fight::ours_aircraft(self.lies.at);
                     self.strip(host); // Blown off, and it would look new on a wreck
@@ -415,7 +432,7 @@ impl Craft {
     fn still_coming(&self) {
         let (model, kind) = match self.stage {
             Stage::Making(_) => (self.model, natives::NEAR_VEHICLES),
-            Stage::Pilot(_) => (PILOT, natives::NEAR_PEDS),
+            Stage::Crew(_, nth) => (self.crew[nth], natives::NEAR_PEDS),
             _ => return,
         };
         if self.asked {
@@ -430,7 +447,7 @@ impl Craft {
     }
 
     /// Down it is.
-    fn crash(&self, host: HostPtr, player: V3) {
+    fn crash(&mut self, host: HostPtr, player: V3) {
         let at = self.lies.at;
         log::info(&format!("{} hits the ground at ({:.0}, {:.0}, {:.0}), {:.0} m from the player", self.who, at[0], at[1], at[2], gap(at, player)));
         if natives::is_entity_dead(host, self.craft) {
@@ -440,7 +457,7 @@ impl Craft {
         }
         crate::takeoff::fireball(host, at, FIREBALL);
         natives::freeze_entity_position(host, self.craft, false);
-        WRECKS.lock().unwrap_or_else(|e| e.into_inner()).push(Wreck { craft: self.craft, pilot: self.pilot, at, age: 0.0, fire: self.fire });
+        WRECKS.lock().unwrap_or_else(|e| e.into_inner()).push(Wreck { craft: self.craft, people: std::mem::take(&mut self.people), at, age: 0.0, fire: self.fire });
     }
 }
 
