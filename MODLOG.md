@@ -3177,3 +3177,17 @@ A crash during start-up at 00:10 was a different one, inside the launcher (`vodk
 - **Full setup from the release zip** (`st22` in the scratch folder, into a made-up launcher, with Python kept away from `G:\Game Modding`, and the tools an earlier check had downloaded): exit 0 in 489 s. 615 assets, 20 textures and 105 sounds, all identical to the installed ones, the two searchlights and the new `mil_boom` and `mil_flyby` among them. The generated files, `reaper_vi_audio.luau` and `ReaperVI.asi` match too. The link it made to the game's data was removed.
 - **Identifying details:** names, emails, user folders and the PC's name were searched for as plain text and as UTF-16, so inside the `.asi` and the `.exe` as well. None in the package, the repo's files, all versions of them in the history, the commits' authors and messages, the text of every release, and the 27 files attached to the older ones. The search was first tried on a file with such details planted in it.
 - **The released `ReaperVI.asi` hasn't been started in game.** It differs from the build tested on 2026-12-31 (`705cabb5…`) in the version number only.
+
+**Published:** commit `84e82075ac38810b430c0540e509dc98a7aded82` on `main`, tag `v0.14.0`, <https://github.com/lanadelslayo/ReaperVI/releases/tag/v0.14.0>. GitHub's digests match the local files (`backup\release-0.14.0-20261231\`), which are the ones the setup check used.
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `ReaperVI-v0.14.0.zip` (also in `G:\Game Modding\`) | 1,065,341 B | `1ed120ae9397f73284002fbe140873930c627c996353a73f3962bc20d335fd3c` |
+| `ReaperVI.asi` (installed in Vodka Continued too) | 1,003,008 B | `89d65591634db1f3ae284d091e39debf5d59329dc892226da20e3af107ebd0de` |
+| `ReaperVI-Setup.exe` | 57,344 B | `0559cd476bd69a65a0f0054de876b0224d07a35692ca6ef599045c9670eb261c` |
+
+The user's own full copy, not published: `G:\Game Modding\ReaperVI-v0.14.0-installed.zip`, 812 files, 148,265,221 B, `afd329e303bf65db722689d30ae43e1219960d1059c131e05cbd7fb5f0dcf577`. It has the released plugin and the assets as installed in Vodka Continued.
+
+### Pending
+- The user's word on the blasts, the sounds (which flyby, and whether a big fight is too loud) and the searchlights.
+- Stage 2 (laser strikes) once they are happy with stage 1.
